@@ -138,6 +138,24 @@
       ],
       "type": "object"
     },
+    "AgentUiSnapshot": {
+      "properties": {
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "view": {
+          "description": "Complete frozen v1 JSON for the current provisional block, without fences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "view"
+      ],
+      "type": "object"
+    },
     "AnswerAnnotation": {
       "oneOf": [
         {
@@ -1893,6 +1911,17 @@
               ],
               "title": "AgentMessageThreadItemType",
               "type": "string"
+            },
+            "ui": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentUiSnapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unfinished UI after `text`, only on live snapshots and replayed starts."
             }
           },
           "required": [

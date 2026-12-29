@@ -201,7 +201,7 @@ pub(crate) async fn finalize_non_tool_response_item(
     contributor_policy: TurnItemContributorPolicy<'_>,
     item: &ResponseItem,
 ) -> Option<FinalizedTurnItem> {
-    let turn_item = handle_non_tool_response_item(sess, contributor_policy, item).await?;
+    let mut turn_item = handle_non_tool_response_item(sess, contributor_policy, item).await?;
     let (last_agent_message, defers_mailbox_delivery_to_next_turn) = match &turn_item {
         TurnItem::AgentMessage(agent_message) => {
             let combined = agent_message
@@ -224,6 +224,13 @@ pub(crate) async fn finalize_non_tool_response_item(
         }
         _ => (None, false),
     };
+    // Only the display item carries the frozen view. Keep the model's source
+    // in the ResponseItem and in handoffs, not a second copy of the view.
+    if let TurnItem::AgentMessage(message) = &mut turn_item {
+        for codex_protocol::items::AgentMessageContent::Text { text } in &mut message.content {
+            crate::answer_ui::compile_answer(text);
+        }
+    }
     Some(FinalizedTurnItem {
         content_token_count: match item {
             ResponseItem::Message {

@@ -64,9 +64,7 @@
       onresume={() => onundoresume?.(item.id)}
     />
   {/each}
-  {#if !paused}
-    {#each items as item (JSON.stringify([item.key, item.requestId]))}
-      <AttentionToast {item} {paused} />
-    {/each}
-  {/if}
+  {#each items as item (JSON.stringify([item.key, item.requestId]))}
+    <AttentionToast {item} {paused} />
+  {/each}
 </section>

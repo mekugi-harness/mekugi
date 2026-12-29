@@ -2893,7 +2893,7 @@ impl Session {
                 }
                 return;
             }
-            EventMsg::AgentMessageContentDelta(event) => {
+            EventMsg::AgentMessageContentDelta(event) if !event.delta.is_empty() => {
                 if let Err(err) = self
                     .conversation
                     .stream_handoff_delta(&event.item_id, event.delta.clone())

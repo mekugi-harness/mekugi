@@ -99,6 +99,7 @@ if staged_changes justfile .githooks/pre-commit \
     mekugi-webui/app/tsconfig.json mekugi-webui/app/vite.config.ts \
     mekugi-webui/app/svelte.config.js mekugi-webui/app/scripts/story-visuals.mjs \
     mekugi-webui/app/test/storybook-visuals.json codex-rs/app-server-protocol/schema/typescript \
+    'testdata/intelligent-ui-*.json' \
     ':(exclude)mekugi-webui/app/stories/terminal/catalog.json' \
     ':(exclude)mekugi-webui/app/stories/terminal/collect.mjs'; then
     web_story_changed=1

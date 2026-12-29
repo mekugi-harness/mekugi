@@ -306,7 +306,7 @@ impl DraftActivity {
                         i += 1;
                     }
                     let root = &source[start..i];
-                    if matches!(root, "tools" | "fs" | "utils" | "figure")
+                    if matches!(root, "tools" | "fs" | "utils" | "ui")
                         && (start == 0 || bytes[start - 1] != b'.')
                         && let Some((method, after_call)) = parse_member_call(source, i)
                     {
@@ -401,7 +401,7 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
             Some("Preparing edits")
         }
         ("utils", "replaceFile" | "updateJson") => Some("Preparing edits"),
-        ("figure", "help") => Some("Checking visualization capabilities"),
+        ("ui", "help") => Some("Checking visualization capabilities"),
         ("tools", "schedule_wakeup") => Some("Scheduling a wake-up"),
         ("tools", "wait_command") => Some("Waiting for a command"),
         ("tools", "exec_command") => Some("Preparing a command"),

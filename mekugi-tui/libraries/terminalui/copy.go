@@ -63,13 +63,18 @@ type CopySpan struct {
 	CopyFragment
 }
 
-func copyInline(source string) CopyFragment {
+func (p *Painter) copyInline(source string) CopyFragment {
 	source = textsanitize.Safe(source, false)
 	var f CopyFragment
 	var text strings.Builder
 	text.Grow(len(source))
 	bold := -1
 	for i := 0; i < len(source); {
+		if math, end := p.mathSpan(source, i); end != 0 {
+			text.WriteString(math)
+			i = end
+			continue
+		}
 		if source[i] == '[' {
 			if label, target, end, ok := markdownLink(source[i:]); ok {
 				start := text.Len()

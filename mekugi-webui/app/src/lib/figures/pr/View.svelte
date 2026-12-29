@@ -2,17 +2,21 @@
   import type { Model } from "./model";
   import type { Source } from "../shared/model";
   import StatusView from "../status/View.svelte";
-  let { model }: { model: Model } = $props();
+  let { model, preview }: { model: Model; preview: boolean } = $props();
 </script>
 
 {#snippet link(source: Source)}
-  <a
-    href={source.url}
-    target="_blank"
-    rel="noopener noreferrer"
-    class="inline-flex min-h-11 min-w-11 items-center text-accent-ink underline underline-offset-4 sm:min-h-8"
-    >{source.label}</a
-  >
+  {#if preview}
+    <span>{source.label}</span>
+  {:else}
+    <a
+      href={source.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex min-h-11 min-w-11 items-center text-accent-ink underline underline-offset-4 sm:min-h-8"
+      >{source.label}</a
+    >
+  {/if}
 {/snippet}
 
 <div class="flex flex-col gap-2">
@@ -48,7 +52,7 @@
     </div>
   {/if}
   {#if typeof model.checks === "string"}<p class="text-muted">{model.checks}</p>
-  {:else}<StatusView model={model.checks} />{/if}
+  {:else}<StatusView model={model.checks} {preview} />{/if}
   {#if model.commit || model.observed}
     <div class="flex flex-wrap gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted">
       {#if model.commit}<span>Commit <code>{model.commit}</code></span>{/if}

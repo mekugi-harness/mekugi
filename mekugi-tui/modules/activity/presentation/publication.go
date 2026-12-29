@@ -14,8 +14,10 @@ import (
 // It carries no original host source or retained output handles.
 type Entry struct {
 	Facts
-	Revision uint64
-	Values   []Value
+	Revision     uint64
+	Values       []Value
+	DraftView    string // Active UI tail, separate from committed Markdown.
+	QuestionBody string // Assistant Markdown above an async question group.
 }
 
 func (e Entry) ActivityFacts() Facts { return e.Facts }

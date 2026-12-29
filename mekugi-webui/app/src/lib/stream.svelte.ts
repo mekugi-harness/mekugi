@@ -2,6 +2,7 @@ import { untrack } from "svelte";
 import { EditReceipts, editReceipt, type Receipt } from "./edit-receipts";
 import { commandValues, resolveCommandPath } from "./command";
 import { appendReply, replyContent, streamingProse } from "./follow-ups";
+import { patchUi } from "./figures/ui/patch";
 import { reasoningTitle } from "./kinds";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
@@ -490,6 +491,13 @@ export function itemToEntry(
     }
     case "agentMessage":
       if (item.delivery === "async" && item.questions?.length) {
+        // Native delivery keeps display blocks above the batch, separate
+        // from the plain strings used to identify and answer questions.
+        const first = item.questions[0].question;
+        const end = item.text.startsWith("```mekugi-view\n")
+          ? item.text.indexOf("\n\n" + first)
+          : -1;
+        const prefix = end < 0 ? "" : item.text.slice(0, end + 2);
         return {
           ...base,
           kind: "question",
@@ -497,10 +505,10 @@ export function itemToEntry(
             {
               kind: "question",
               verb: "Question",
-              questions: item.questions.map(({ header, question }) => ({
+              questions: item.questions.map(({ header, question }, index) => ({
                 header: header ?? undefined,
                 question,
-                text: question,
+                text: index === 0 && prefix ? prefix + question : undefined,
               })),
             },
           ],
@@ -509,6 +517,7 @@ export function itemToEntry(
       return {
         ...base,
         kind: "assistant",
+        ...(live && item.ui ? { ui: item.ui } : {}),
         text: live && !item.delivery ? streamingProse(item.text, false, item.scanFrom) : item.text,
         running: live || undefined,
       };
@@ -2478,6 +2487,16 @@ export class Stream {
         break;
       }
     }
+    // Full resume pages already include unfinished starts; the server
+    // does not replay those separately after the snapshot.
+    for (const item of activeTurn?.items ?? []) {
+      if (
+        item.type === "agentMessage" &&
+        !item.delivery &&
+        (item.ui || (item.completedAtMs == null && item === activeTurn?.items.at(-1)))
+      )
+        this.#liveItemIds.add(item.id);
+    }
     if (this.activeTurnId !== activeTurn?.id) this.retryNotice = undefined;
     if (this.latestDelivery?.turnId) {
       const tracked = this.#turns.find((t) => t.id === this.latestDelivery?.turnId);
@@ -3485,10 +3504,13 @@ export class Stream {
       case "item/agentMessage/delta": {
         if (notification.params.threadId !== id) return;
         if (notification.params.turnId === this.activeTurnId) this.retryNotice = undefined;
-        this.#appendItemDelta(notification.params.turnId, notification.params.itemId, (item) => {
-          if (item.type === "agentMessage")
-            return { ...item, ...appendReply(item, notification.params.delta) };
-          return item;
+        const { turnId, itemId, delta, ui } = notification.params;
+        if (ui && !this.#liveItemIds.has(itemId)) return;
+        this.#appendItemDelta(turnId, itemId, (item) => {
+          if (item.type !== "agentMessage") return item;
+          const tail = patchUi(item.ui, notification.params, () => void this.refresh());
+          if (!delta && tail === item.ui) return item;
+          return { ...item, ...(delta ? appendReply(item, delta) : {}), ui: tail };
         });
         break;
       }

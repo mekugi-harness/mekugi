@@ -1599,7 +1599,6 @@ async fn global_scope_contains_only_allowed_items() {
         "escape",
         "exit",
         "eval",
-        "figure",
         "fs",
         "generatedImage",
         "globalThis",
@@ -1613,6 +1612,7 @@ async fn global_scope_contains_only_allowed_items() {
         "stream_settled",
         "text",
         "tools",
+        "ui",
         "undefined",
         "unescape",
         "utils",
@@ -3206,28 +3206,19 @@ async fn wait_reports_missing_cell_separately_from_runtime_results() {
 }
 
 #[tokio::test]
-async fn execute_tracks_figure_help_and_figure_usage_counts() {
+async fn execute_freezes_interpolated_ui_data_and_tracks_usage() {
     let service = InProcessCodeModeSession::new();
     let script = r#"
-        text(figure.help());
-        text(figure.help("table"));
-        text(figure.help("nonexistent_kind"));
-        figure({ type: "table", title: "T", columns: ["a"], rows: [[1]] });
-        figure({
-            version: 2,
-            type: "table",
-            title: "T2",
-            columns: ["a"],
-            rows: [[2]]
-        });
-        figure({
-            type: "report",
-            title: "R",
-            blocks: [{ type: "text", text: "b" }]
-        });
-        try {
-            figure({ type: "unknown_type" });
-        } catch (_) {}
+        ui.help();
+        ui.help("diagram");
+        ui.help("nonexistent_kind");
+        const data = [{name:'; </Text><Badge>injected</Badge>', change:30}];
+        const spans = [{ start: 1, end: 5 }];
+        ui`const rows = ${data}; <Table data={rows}/>
+           <Cards>{rows.map(row => <Card title={row.name}><Text>{row.change}</Text></Card>)}</Cards>
+           <Timeline title="Jobs"><Lane label="Tests" spans={${spans}}/></Timeline>`;
+        data[0].name = "mutated";
+        try { ui`<script/>`; } catch (_) {}
     "#;
     let response = execute(
         &service,
@@ -3240,6 +3231,7 @@ async fn execute_tracks_figure_help_and_figure_usage_counts() {
     .await;
     let RuntimeResponse::Result {
         error_text,
+        content_items,
         figure_usage,
         ..
     } = response
@@ -3247,18 +3239,32 @@ async fn execute_tracks_figure_help_and_figure_usage_counts() {
         panic!("expected RuntimeResponse::Result, got {response:?}");
     };
     assert_eq!(error_text, None);
+    let [FunctionCallOutputContentItem::InputFigure { json }] = content_items.as_slice() else {
+        panic!("expected one frozen interface, got {content_items:?}");
+    };
+    let view: JsonValue = serde_json::from_str(json).unwrap();
+    assert_eq!(view["type"], "ui");
+    assert_eq!(view["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(view["nodes"][0]["kind"], "Table");
+    assert_eq!(
+        view["nodes"][0]["props"]["columns"],
+        serde_json::json!(["name", "change"])
+    );
+    assert_eq!(view["nodes"][1]["children"][0]["kind"], "Repeat");
+    assert_eq!(view["nodes"][2]["props"]["axis"]["max"], 5);
+    assert_eq!(
+        view["bindings"][0][1][0]["name"],
+        "; </Text><Badge>injected</Badge>"
+    );
     assert_eq!(
         figure_usage,
         codex_code_mode_protocol::CodeModeFigureUsage {
             help_index: 1,
             help_by_type: 1,
             help_unknown: 1,
-            valid: 3,
+            valid: 1,
             rejected: 1,
-            retained: 0,
-            omitted: 0,
-            receipts_omitted: 0,
-            reports: 1,
+            ..Default::default()
         }
     );
 }

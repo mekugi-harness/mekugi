@@ -22,6 +22,8 @@
   Stop allows immediate preview edits and inserts the reconciled final
   text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.
+- Render compiled assistant views inline. Keep controls local to the
+  displayed block as text streams. Render option previews without actions.
 - Show “Hook running” above the composer while a hook is running in the
   active turn, including after the final reply. Requests for input or
   approval take priority.

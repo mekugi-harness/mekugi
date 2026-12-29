@@ -1035,7 +1035,11 @@ export class AcpMachineState {
         if (!agentId || !sessionId || !update || !projection) return;
         const session = this.getOrCreateSession(agentId, sessionId);
         const prevProjection = session.projection;
-        const nextProjection = projection.applyAcpSessionUpdate(prevProjection, update);
+        const nextProjection = projection.applyAcpSessionUpdate(prevProjection, update, () => {
+          if (!session.loading && this.connection === "open") {
+            void this.#refreshSnapshot(session);
+          }
+        });
         session.projection = nextProjection;
         if (update.sessionUpdate === "session_info_update" && update.title?.trim()) {
           session.title = nextProjection.title;

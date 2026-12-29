@@ -466,6 +466,22 @@ Inspect `process.jsonl` for timestamps, PID, build and exit evidence; read
 `stderr.previous.log` before `stderr.log` for the retained tail. Stderr is bounded
 to 1 MiB per server. These files are unsanitized and expire after 14 inactive days.
 
+To check inline answers through a live ACP provider, stage the native
+runtime first. Run once with `agy` and once with `gemini`:
+
+```sh
+MEKUGI_ANSWER_TEST_BIN="$PWD/bin/native/mekugi-app-server" \
+  MEKUGI_ANSWER_LIVE=agy just test ./internal/acpbridge \
+    -tags=e2e -run '^TestLiveProviderAnswer$' -count=1 -v
+```
+
+Each run sends a slider and formula example, consumes quota and can
+leave a saved chat. Sign into AGY or sync a paid Gemini account first.
+The test uses a temporary copy of Gemini cookies and disables workspace
+context. It checks streamed delivery, reconnect and a history refresh.
+A provider may deliver a complete block without a separate preview.
+The test does not call external tools.
+
 For **Gemini Web**, check Task mode separately from answer delivery.
 A model ID alone does not identify the mode. This offline test checks
 the Task fields, image references and follow-up turns sent through ACP:

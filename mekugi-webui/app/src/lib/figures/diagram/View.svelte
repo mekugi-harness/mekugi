@@ -3,7 +3,8 @@
   import { onMount } from "svelte";
   import type { Model } from "./model";
   import { layout } from "./layout";
-  let { model, selectedNode }: { model: Model; selectedNode?: string } = $props();
+  let { model, preview, selectedNode }: { model: Model; preview: boolean; selectedNode?: string } =
+    $props();
   const uid = $props.id();
   let host: HTMLDivElement;
   let width = $state(0);
@@ -35,7 +36,7 @@
   {:else if drawing}
     <div class="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
       <span>{model.nodes.length} nodes · {model.edges.length} connections</span>
-      {#if dense}<button
+      {#if dense && !preview}<button
           type="button"
           class="min-h-11 rounded px-2 font-medium text-accent-ink hover:bg-accent-tint"
           aria-expanded={expanded}
@@ -43,7 +44,7 @@
         >{/if}
     </div>
     <div
-      class="overflow-auto rounded-lg border border-border bg-ground/40"
+      class="overflow-auto rounded-lg bg-ground/40"
       use:panFigure
       class:cursor-grab={drawing.width + 26 > width || (!expanded && dense)}
       class:compact={!expanded}
@@ -52,6 +53,7 @@
     >
       <div
         class="relative mx-auto"
+        inert={preview}
         style:width={drawing.width + 24 + "px"}
         style:height={drawing.height + 24 + "px"}
       >
@@ -118,8 +120,13 @@
         {/each}
       </div>
     </div>
-    {#if expanded && dense}
-      <ul class="mt-2 text-sm text-muted">
+    {#if preview || (expanded && dense)}
+      <ul class={preview ? "sr-only" : "mt-2 text-sm text-muted"}>
+        {#if preview}
+          {#each model.nodes as node (node.id)}
+            <li>{node.label}{node.detail ? ": " + node.detail : ""}</li>
+          {/each}
+        {/if}
         {#each model.edges as edge, i (i)}
           <li>
             {name(edge.from)}
@@ -129,32 +136,34 @@
         {/each}
       </ul>
     {/if}
-    <div aria-live="polite" class="mt-2 text-sm">
-      {#if active}
-        <div data-diagram-detail>
-          <strong>{active.label}</strong>
-          {#if active.detail}<p>{active.detail}</p>{/if}
-          {#each ["from", "to"] as side (side)}
-            {@const links = model.edges.filter(
-              (e) => (side === "from" ? e.to : e.from) === active?.id,
-            )}
-            <p class="text-muted">
-              {side === "from" ? "Incoming" : "Outgoing"}: {links
-                .map((e) =>
-                  [
-                    name(side === "from" ? e.from : e.to),
-                    e.label,
-                    e.style === "dashed" ? "dashed" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                )
-                .join(", ") || "None"}
-            </p>
-          {/each}
-        </div>
-      {:else}<p class="text-xs text-muted">Select a node to inspect its connections.</p>{/if}
-    </div>
+    {#if !preview}
+      <div aria-live="polite" class="mt-2 text-sm">
+        {#if active}
+          <div data-diagram-detail>
+            <strong>{active.label}</strong>
+            {#if active.detail}<p>{active.detail}</p>{/if}
+            {#each ["from", "to"] as side (side)}
+              {@const links = model.edges.filter(
+                (e) => (side === "from" ? e.to : e.from) === active?.id,
+              )}
+              <p class="text-muted">
+                {side === "from" ? "Incoming" : "Outgoing"}: {links
+                  .map((e) =>
+                    [
+                      name(side === "from" ? e.from : e.to),
+                      e.label,
+                      e.style === "dashed" ? "dashed" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  )
+                  .join(", ") || "None"}
+              </p>
+            {/each}
+          </div>
+        {:else}<p class="text-xs text-muted">Select a node to inspect its connections.</p>{/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -164,9 +173,8 @@
   }
   .node {
     position: absolute;
-    background: var(--surface);
+    background: var(--raised);
     color: var(--text);
-    border: 1px solid var(--control);
     border-radius: 10px;
     font: 600 14px/20px var(--font-sans);
     text-align: center;
@@ -184,12 +192,9 @@
   .node[data-tone="warning"] {
     color: var(--pill-warning-ink);
   }
-  .node[data-tone]:not([data-tone="neutral"]) {
-    border-color: currentColor;
-  }
   .node:hover,
   .node[aria-pressed="true"] {
     background: var(--accent-tint);
-    box-shadow: 0 0 0 1px var(--accent-ink);
+    color: var(--accent-ink);
   }
 </style>

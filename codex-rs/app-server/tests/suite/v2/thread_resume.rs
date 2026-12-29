@@ -17,6 +17,7 @@ use app_test_support::write_chatgpt_auth;
 use chrono::Utc;
 use codex_app_server_protocol::ActivePermissionProfile;
 use codex_app_server_protocol::AgentMessageDeltaNotification;
+use codex_app_server_protocol::AgentUiSnapshot;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ClientInfo;
@@ -4339,13 +4340,18 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
                     responses::ev_message_item_added("progress", ""),
                     responses::ev_assistant_message("progress", "Checking"),
                     responses::ev_message_item_added("msg-2", ""),
-                    responses::ev_output_text_delta("Still working"),
+                    responses::ev_output_text_delta("Still working\n"),
+                    responses::ev_output_text_delta("```mekugi-ui\n<Text>Load"),
                 ]),
             },
             StreamingSseChunk {
                 gate: Some(running_turn_gate),
                 body: responses::sse(vec![
-                    responses::ev_assistant_message("msg-2", "Done"),
+                    responses::ev_output_text_delta("ing</Text>\n```\n"),
+                    responses::ev_assistant_message(
+                        "msg-2",
+                        "Still working\n```mekugi-ui\n<Text>Loading</Text>\n```\n",
+                    ),
                     responses::ev_completed("resp-2"),
                 ]),
             },
@@ -4447,12 +4453,29 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
         primary.read_notification("item/agentMessage/delta"),
     )
     .await??;
-    assert_eq!(live_delta.delta, "Still working");
+    assert_eq!(live_delta.delta, "Still working\n");
+    assert_eq!(live_delta.ui, None);
+    let preview: AgentMessageDeltaNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_notification("item/agentMessage/delta"),
+    )
+    .await??;
+    assert_eq!(preview.item_id, "msg-2");
+    assert_eq!(preview.delta, "");
+    let patch = preview.ui.expect("partial text before the closing fence");
+    assert_eq!((patch.revision, patch.start, patch.remove), (1, 0, 0));
+    let view: serde_json::Value = serde_json::from_str(&patch.insert)?;
+    assert_eq!(view["type"], "ui");
+    assert!(patch.insert.contains("Load"));
     let mut in_progress_item = original_start.item;
-    let ThreadItemPayload::AgentMessage { text, .. } = &mut in_progress_item.payload else {
+    let ThreadItemPayload::AgentMessage { text, ui, .. } = &mut in_progress_item.payload else {
         panic!("expected an agent message");
     };
     text.push_str(&live_delta.delta);
+    *ui = Some(AgentUiSnapshot {
+        revision: patch.revision,
+        view: patch.insert,
+    });
     // Only notifications omit media. Resume history retains the original input.
     let ThreadItemPayload::UserMessage { content, .. } = &mut live_items[0].payload else {
         panic!("expected user message");
@@ -4525,11 +4548,7 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
         primary.read_notification("item/started"),
     )
     .await??;
-    assert!(matches!(
-        replayed_start.item.payload,
-        ThreadItemPayload::AgentMessage { id, text, .. }
-            if id == "msg-2" && text == "Still working"
-    ));
+    assert_eq!(replayed_start.item, *full_live_items.last().unwrap());
 
     let metadata_resume_id = primary
         .send_thread_resume_request(ThreadResumeParams {
@@ -4690,6 +4709,18 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
     release_running_turn
         .send(())
         .expect("release the running model response");
+    let completed: ItemCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_notification("item/completed"),
+    )
+    .await??;
+    let ThreadItemPayload::AgentMessage { id, text, ui, .. } = completed.item.payload else {
+        panic!("expected the sealed agent message");
+    };
+    assert_eq!(id, "msg-2");
+    assert_eq!(ui, None);
+    assert!(text.starts_with("Still working\n```mekugi-view\n"));
+    assert!(text.contains("Loading"));
     timeout(
         DEFAULT_READ_TIMEOUT,
         primary.read_stream_until_notification_message("turn/completed"),

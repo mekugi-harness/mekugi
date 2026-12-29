@@ -8,8 +8,10 @@
   import AgyMark from "./AgyMark.svelte";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, resolveCommandPath, type CommandFileLookup } from "./command";
+  import Code from "./Code.svelte";
   import Composer from "./Composer.svelte";
   import { detailLinks, type DetailLink } from "./detail-link";
+  import { uiHostActions, type UiHostAction } from "./figures/ui/actions";
   import DetailsPanel from "./DetailsPanel.svelte";
   import { matchReviewedFile, workspacePath } from "./diff";
   import type DiffPanelComponent from "./DiffPanel.svelte";
@@ -39,6 +41,7 @@
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
+  import { codeBlock } from "./ui/styles";
   import SessionTitle from "./SessionTitle.svelte";
   import { selectAcp, show, view } from "./view.svelte";
 
@@ -617,6 +620,32 @@
     return composer?.addReference(text, description, source) ?? false;
   }
 
+  setContext(uiHostActions, (action: UiHostAction) => {
+    switch (action.kind) {
+      case "open_change":
+        openChanges([action.changeId]);
+        break;
+      case "open_file":
+        selectedEntry = undefined;
+        selectedLink = {
+          kind: "file",
+          path: action.path,
+          label: action.path,
+          range: action.line ? { first: action.line, last: action.line } : undefined,
+        };
+        showInspector("details");
+        break;
+      case "reference":
+        addReference(action.text, "Answer UI", "ui");
+        break;
+      case "draft_prompt":
+        composer?.draftPrompt(action.text);
+        break;
+      case "submit_choice":
+        break;
+    }
+  });
+
   const currentSession = $derived(!!session && session.thread === displayed);
   const displayedStateId = $derived(acpStream?.stateId ?? displayed);
   const remotePinned = $derived(
@@ -999,14 +1028,14 @@
       role={oneOff ? "tabpanel" : undefined}
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
     >
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div class="thread-content @container flex min-h-0 min-w-0 flex-1 flex-col">
         {#if !acpStream && semantic.hookReviewError}
           <div class="px-4 py-2">
             <Alert>{semantic.hookReviewError}</Alert>
           </div>
         {/if}
         {#if activeStream.error}
-          <div class="mx-auto w-full max-w-column px-6 pt-3 max-sm:px-4">
+          <div class="thread-column pt-3">
             <Alert>{activeStream.error}</Alert>
           </div>
         {/if}
@@ -1048,9 +1077,7 @@
           />
         {/key}
         {#if !acpStream && hasPrompts}
-          <div
-            class="mx-auto grid max-h-[50dvh] w-full max-w-column gap-2 overflow-y-auto px-6 pt-2 max-sm:px-4"
-          >
+          <div class="thread-column grid max-h-[50dvh] gap-2 overflow-y-auto pt-2">
             {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
               <Prompt
                 item={approval}
@@ -1087,14 +1114,12 @@
           </div>
         {/if}
         {#if acpStream && (acpPermissions.length > 0 || currentQuestion)}
-          <div
-            class="mx-auto grid max-h-[50dvh] w-full max-w-column gap-2 overflow-y-auto px-6 pt-2 max-sm:px-4"
-          >
+          <div class="thread-column grid max-h-[50dvh] gap-2 overflow-y-auto pt-2">
             {#each acpPermissions as perm (perm.requestId)}
               <div
                 role="region"
                 aria-label="Permission request"
-                class="flex flex-col gap-2.5 rounded-control border border-accent/40 bg-raised px-3.5 py-3 shadow-xs"
+                class="flex flex-col gap-2.5 rounded-control bg-raised px-3.5 py-3"
               >
                 <div class="flex min-w-0 items-center justify-between gap-2">
                   <div class="min-w-0">
@@ -1113,15 +1138,15 @@
                 </div>
                 {#if perm.params.toolCall?.rawInput}
                   {@const raw = perm.params.toolCall.rawInput as Record<string, unknown>}
-                  {@const detailText =
-                    typeof raw === "string"
-                      ? raw
-                      : typeof raw?.details === "string"
-                        ? raw.details
-                        : JSON.stringify(raw, null, 2)}
-                  {#if detailText}
+                  {@const details = typeof raw === "string" ? raw : raw.details}
+                  {@const json = typeof details !== "string"}
+                  {@const text = json ? JSON.stringify(raw, null, 2) : details}
+                  {#if text}
                     <pre
-                      class="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-control border border-rule bg-surface px-3 py-2 font-mono text-xs text-ink">{detailText}</pre>
+                      class="{codeBlock} max-h-48 px-3 py-2 whitespace-pre-wrap wrap-anywhere"><Code
+                        code={text}
+                        lang={json ? "json" : undefined}
+                      /></pre>
                   {/if}
                 {/if}
                 <div class="flex flex-wrap items-center gap-1.5">

@@ -31,7 +31,7 @@ external service dependencies:
   `schedule_wakeup`, `switch_project`) with nested
   `tools.request_user_input_async`, `tools.send_message_to_user_async`,
   native `fs`, `utils`, `tools.exec_command`, `tools.write_stdin`, and
-  `figure(spec)`, and writes emitted figures directly into `acpbridge`'s figure
+  `ui`, and writes frozen views directly into `acpbridge`'s figure
   directory. `acpbridge` attaches the server via ACP `mcpServers` (passing
   per-session `X-Mekugi-Workdir` from the session `cwd`) so `agy` works out of
   the box without deploying or running an external `mekugi-mcp` service.
@@ -46,8 +46,8 @@ external service dependencies:
 - **Lean system prompt append**: pass a concise, token-lean guidance block via
   `_meta.antigravity.systemPrompt.append` instructing `agy` to batch
   workspace inspection and edits inside `mekugi-mcp` `exec` cells, use
-  `figure(spec)` for diagrams/tables/reports and emit
-  `[Figure: <title>](mekugi:figure/<id>)` on its own line, and avoid verbose
+  the `ui` tag for composed views and emit
+  the returned `mekugi:figure/` link on its own line, and avoid verbose
   tool narration.
 - **Auto-review and human approvals**: enable `_meta.antigravity.autoReview`
   by default (configurable per agent) instead of blanket

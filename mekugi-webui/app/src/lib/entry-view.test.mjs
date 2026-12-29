@@ -34,6 +34,30 @@ const tags = (html, name) => html.split(`>${name}<`).length - 1;
 const text = (html) =>
   html.replace(/<!--[^]*?-->/g, "").replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, "");
 
+test("assistant draft, async message and question bodies render the same interactive block", () => {
+  const slider = { kind: "Slider", props: { label: "Years", value: { ref: "n" }, onChange: "n" } };
+  const spec = { type: "ui", version: 1, state: { n: 1 }, nodes: [slider] };
+  const draft = JSON.stringify({
+    ...spec,
+    nodes: [slider, { kind: "Pending", props: { for: "Math" } }],
+  });
+  const message = { type: "agentMessage", id: "one", text: "" };
+  const question = "```mekugi-view\n" + JSON.stringify(spec) + "\n```\n\nHow long?";
+  const asyncMessage = { ...message, text: question, delivery: "async" };
+  for (const item of [
+    { ...message, ui: { revision: 3, view: draft } },
+    asyncMessage,
+    { ...asyncMessage, questions: [{ id: "choose", question: "How long?" }] },
+  ]) {
+    const entry = itemToEntry(item, 1, 1, "turn", "/root", !!item.ui, "thread");
+    const html = render(EntryView, { props: { entry, owner: "/root" } }).body;
+    assert.equal(html.match(/type="range"/g)?.length, 1);
+    if (item.ui) assert.match(html, /data-kind="Pending"/);
+    assert.doesNotMatch(text(html), /mekugi-view|onChange/);
+    if (!item.ui) assert.match(text(html), /How long\?/);
+  }
+});
+
 test("transcript shows approval independently of command completion", () => {
   const rendered = ["pending", "approved", "approvedForSession", "denied", undefined].map(
     (approval) =>

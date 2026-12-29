@@ -33,6 +33,15 @@ func TestUISnapshotSideFollowUp(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/side-follow-up.txt", rows, 42)
 }
 
+func TestUISnapshotSideIntelligentAnswer(t *testing.T) {
+	view := presentation.SideView{
+		Question: "How many replicas?",
+		Answer:   []presentation.Answer{{Text: "Estimate\n```mekugi-view\n" + previewUI + "\n```"}},
+	}
+	frame := terminalview.Side(view, &terminalui.Painter{Theme: diffrender.DarkTheme}, "Answered", 62, 12, 0)
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/side-intelligent-answer.txt", append(frame.Rows, "plain after dock"), 62)
+}
+
 func TestSideScrollAndCopy(t *testing.T) {
 	frame := terminalview.Side(followUp, &terminalui.Painter{}, followUp.Status, 60, 4, 100)
 	if frame.Scroll != len(frame.CopyAnswer)-2 || !strings.Contains(frame.Rows[1], followUp.History[0].Question) {

@@ -18,6 +18,10 @@ func Render(p *terminalui.Painter, f *Figure, available int) []string {
 	if p == nil {
 		p = &terminalui.Painter{}
 	}
+	if f.Kind == "ui" {
+		rows, _ := new(UIState).render(p, f, available, -1, false)
+		return rows
+	}
 	return (&painter{Painter: p}).figureRows(f, available)
 }
 
@@ -40,9 +44,16 @@ func (p *painter) figureRows(f *Figure, available int) []string {
 	for _, line := range f.Lines {
 		write(line)
 	}
-	if len(f.Bars) > 0 {
+	lines = append(lines, figureBars(f.Bars, width)...)
+	lines = p.appendFigureTable(lines, f, width)
+	return p.finishFigure(lines, f, width)
+}
+
+func figureBars(bars []FigureBar, width int) []string {
+	var lines []string
+	if len(bars) > 0 {
 		label, value, peak := 0, 0, 0.0
-		for _, b := range f.Bars {
+		for _, b := range bars {
 			label = max(label, ansi.StringWidth(b.Label))
 			value = max(value, ansi.StringWidth(b.Text))
 			peak = max(peak, math.Abs(b.Value))
@@ -52,14 +63,14 @@ func (p *painter) figureRows(f *Figure, available int) []string {
 		if stacked {
 			room = min(32, width-value-1)
 		}
-		for _, b := range f.Bars {
+		for _, b := range bars {
 			if width < 24 || room < 4 {
-				write(b.Label + ": " + b.Text)
+				lines = append(lines, terminalui.Wrap(b.Label+": "+b.Text, width, false)...)
 				continue
 			}
 			prefix := ""
 			if stacked {
-				write(b.Label)
+				lines = append(lines, terminalui.Wrap(b.Label, width, false)...)
 			} else {
 				prefix = b.Label + strings.Repeat(" ", label-ansi.StringWidth(b.Label)+1)
 			}
@@ -70,8 +81,7 @@ func (p *painter) figureRows(f *Figure, available int) []string {
 			lines = append(lines, prefix+strings.Repeat("█", fill)+strings.Repeat(" ", room-fill+1)+b.Text)
 		}
 	}
-	lines = p.appendFigureTable(lines, f, width)
-	return p.finishFigure(lines, f, width)
+	return lines
 }
 
 func (p *painter) appendFigureTable(lines []string, f *Figure, width int) []string {

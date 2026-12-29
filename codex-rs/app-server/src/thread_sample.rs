@@ -549,6 +549,7 @@ mod tests {
             memory_citation: None,
             delivery: None,
             questions: None,
+            ui: None,
         });
         let cmp = ThreadItem::untimed(ThreadItemPayload::ContextCompaction {
             id: "c1".into(),

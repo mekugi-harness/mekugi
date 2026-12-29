@@ -659,6 +659,10 @@
     field?.focus();
   }
 
+  export function draftPrompt(next: string) {
+    void rewrite(next);
+  }
+
   async function rewrite(next: string) {
     text = next;
     caret = next.length;
@@ -706,7 +710,7 @@
   }
 </script>
 
-<div class="@container mx-auto w-full max-w-column px-6 pt-2 pb-4 max-sm:px-4 max-sm:pb-safe-2">
+<div class="thread-column @container pt-2 pb-4 max-sm:pb-safe-2">
   {#if error}
     <div class="mb-2">
       <ComposerError bind:error focus={() => field?.focus()} />
@@ -740,7 +744,7 @@
     }}
   />
   <p
-    class="mb-1.5 truncate px-1 text-small text-muted"
+    class="mb-1.5 truncate text-small text-muted"
     class:sr-only={(acpStream || !semantic.away) && !progress}
     role="status"
   >
@@ -825,7 +829,7 @@
                 : prediction
                   ? ""
                   : asking
-                    ? "Answer the prompt above, or write a follow-up…"
+                    ? "Answer above or follow up…"
                     : stoppable
                       ? "Steer the active turn…"
                       : `Message ${addressee}`}
@@ -986,10 +990,10 @@
   {/if}
   {#if settingsError}<Alert class="mt-2 wrap-anywhere">{settingsError}</Alert>{/if}
   {#if unavailable && unavailable !== machine.state.text}
-    <p class="mt-1.5 px-1 text-small text-muted">{unavailable}</p>
+    <p class="mt-1.5 text-small text-muted">{unavailable}</p>
   {/if}
   <p
-    class="mt-1.5 px-1 text-small text-muted"
+    class="mt-1.5 text-small text-muted"
     class:sr-only={!notice || !!activeStream.retryNotice}
     role="status"
   >

@@ -5452,7 +5452,7 @@ async fn code_mode_wait_can_terminate_and_continue(
         r#"// @exec: {{"max_output_tokens": 100}}
 text("phase 1");
 yield_control();
-figure({{type:"table",title:"private",columns:["x"],rows:[[1]]}});
+ui`<Table title="private" data={{[{{x:1}}]}}/>`;
 text("0123456789012345678901234567890123456789");
 {termination_wait}
 text("phase 2");
@@ -5516,7 +5516,7 @@ text("phase 2");
     let second_request = second_completion.single_request();
     let second_items = function_tool_output_items(&second_request, "call-2");
     assert_eq!(second_items.len(), 3);
-    assert_eq!(text_item(&second_items, 1), "[figure: table]");
+    assert_eq!(text_item(&second_items, 1), "[figure: ui]");
     assert_regex_match(
         concat!(
             r"(?s)\A",
@@ -9596,21 +9596,20 @@ async fn code_mode_figure_rejection_is_pure_and_bounded() -> Result<()> {
         "Check figures",
         r#"
 const spec = {type:"table",title:"private",columns:["x"],rows:[[1]]};
-figure(spec);
+ui`<Table data={${spec.rows}}/>`;
 let calls = 0;
 const trap = () => { calls++; return spec; };
 const cyclic = {...spec};
 cyclic.rows = [cyclic];
 for (const value of [
-  JSON.stringify(spec), null, [], trap, new Proxy(spec,{ownKeys:trap,get:trap}),
+  trap, new Proxy(spec,{ownKeys:trap,get:trap}),
   {...spec,get title(){return trap()}}, {...spec,toJSON:trap}, cyclic,
   {...spec,rows:new Array(4294967295)}, {...spec,rows:[[1,,2]]},
   {...spec,rows:[[Infinity]]}, {...spec,rows:[[NaN]]}, {...spec,rows:[[trap]]},
   {...spec,rows:[[undefined]]}, {...spec,rows:[[Symbol()]]}, {...spec,rows:[[1n]]},
-  {...spec,title:"https://private.example/".repeat(5000)},
-  {...spec,type:"data:private;base64,AAAA"}
+  {...spec,title:"https://private.example/".repeat(5000)}
 ]) {
-  try { figure(value); } catch (e) {
+  try { ui`<Table data={${value}}/>`; } catch (e) {
     if (typeof e !== "string" || !e || e.length > 80 || e.includes("private")) {
       throw Error("unexpected figure diagnostic");
     }
@@ -9619,15 +9618,15 @@ for (const value of [
   throw Error("accepted invalid figure");
 }
 text(String(calls));
-figure(spec);
+ui`<Table data={${spec.rows}}/>`;
 "#,
     )
     .await?;
     let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
     assert_eq!(items.len(), 4, "{items:?}");
-    assert_eq!(text_item(&items, 1), "[figure: table]");
+    assert_eq!(text_item(&items, 1), "[figure: ui]");
     assert_eq!(text_item(&items, 2), "0");
-    assert_eq!(text_item(&items, 3), "[figure: table]");
+    assert_eq!(text_item(&items, 3), "[figure: ui]");
     Ok(())
 }
 
@@ -9641,9 +9640,9 @@ async fn code_mode_figure_receipts_reset_after_yield(disabled: &'static [Feature
     let test = builder.build_with_auto_env(&server).await?;
     let code = r#"// @exec: {"max_output_tokens":7}
 const spec = {type:"table",title:"private",columns:["x"],rows:[[1]]};
-text("A"); figure(spec); text("B"); figure(spec);
+text("A"); ui`<Table data={${spec.rows}}/>`; text("B"); ui`<Table data={${spec.rows}}/>`;
 yield_control();
-figure({type:"bar",title:"secret",items:[{label:"x",value:1}]});
+ui`<BarChart title="secret" data={[{label:"x",value:1}]} x="label" y="value"/>`;
 "#;
     responses::mount_sse_once(
         &server,
@@ -9666,7 +9665,7 @@ figure({type:"bar",title:"secret",items:[{label:"x",value:1}]});
     let first = custom_tool_output_items(&follow.single_request(), "call-1");
     assert_eq!(first.len(), 5, "{first:?}");
     assert_eq!(text_item(&first, 1), "A");
-    assert_eq!(text_item(&first, 2), "[figure: table]");
+    assert_eq!(text_item(&first, 2), "[figure: ui]");
     assert_eq!(text_item(&first, 3), "B");
     assert_eq!(
         text_item(&first, 4),
@@ -9683,7 +9682,7 @@ figure({type:"bar",title:"secret",items:[{label:"x",value:1}]});
     test.submit_turn("wait for remaining figures").await?;
     let second = function_tool_output_items(&wait.completion.single_request(), "call-2");
     assert_eq!(second.len(), 2, "{second:?}");
-    assert_eq!(text_item(&second, 1), "[figure: bar]");
+    assert_eq!(text_item(&second, 1), "[figure: ui]");
     Ok(())
 }
 
@@ -9697,7 +9696,7 @@ async fn code_mode_figure_preserves_json_fields(disabled: &'static [Feature]) ->
         &server,
         "Emit a table and a command result",
         r#"// @exec: {"max_output_tokens":120}
-figure({type:"table",title:"private",columns:["x"],rows:[[1]]});
+ui`<Table title="private" data={[{x:1}]}/>`;
 text({output:"B".repeat(5000),exit_code:1,command:"echo " + "p".repeat(275)});
 "#,
         code_mode_test_builder(disabled),
@@ -9705,7 +9704,7 @@ text({output:"B".repeat(5000),exit_code:1,command:"echo " + "p".repeat(275)});
     .await?;
     let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
     assert_eq!(items.len(), 3, "{items:?}");
-    assert_eq!(text_item(&items, 1), "[figure: table]");
+    assert_eq!(text_item(&items, 1), "[figure: ui]");
     let result: Value = serde_json::from_str(text_item(&items, 2))?;
     assert_eq!(result["exit_code"], 1);
     assert_eq!(result["command"], format!("echo {}", "p".repeat(275)));
@@ -9732,10 +9731,9 @@ async fn code_mode_figure_report_replay_is_inert(disabled: &'static [Feature]) -
 const path = {};
 const runs = Number(await fs.readFile(path,"utf8")) + 1;
 await fs.writeFile(path,String(runs));
-figure({{type:"report",title:["Frozen","evidence"].join(" "),blocks:[
-  {{type:"metrics",title:"Invocations",items:[{{label:"Runs",value:runs}}]}},
-  {{type:"status",title:"Validation",items:[{{label:"Build",state:"passed"}}]}}
-]}});
+const title = ["Frozen","evidence"].join(" ");
+ui`<Heading>{{${{title}}}}</Heading>
+<Metric label="Runs" value={{${{runs}}}}/>`;
 "#,
         serde_json::to_string(&marker)?
     );
@@ -9744,7 +9742,7 @@ figure({{type:"report",title:["Frozen","evidence"].join(" "),blocks:[
     let first = follow.single_request();
     let items = custom_tool_output_items(&first, "call-1");
     assert_eq!(items.len(), 3, "{items:?}");
-    assert_eq!(text_item(&items, 1), "[figure: report]");
+    assert_eq!(text_item(&items, 1), "[figure: ui]");
     assert!(text_item(&items, 2).contains("report-runs"));
     assert_eq!(std::fs::read_to_string(&marker)?, "1");
     let path = initial.codex.rollout_path().expect("saved report");
@@ -9763,8 +9761,14 @@ figure({{type:"report",title:["Frozen","evidence"].join(" "),blocks:[
         }
     }
     assert_eq!(reports.len(), 1);
-    assert_eq!(reports[0]["title"], "Frozen evidence");
-    assert_eq!(reports[0]["blocks"][1]["counts"]["passed"], 1);
+    assert_eq!(
+        reports[0]["bindings"],
+        serde_json::json!([["uiSlot1", "Frozen evidence"], ["uiSlot2", 1]])
+    );
+    assert_eq!(
+        reports[0]["nodes"][1]["props"]["value"],
+        serde_json::json!({"ref":"uiSlot2"})
+    );
     let next = responses::mount_sse_once(
         &server,
         sse(vec![
@@ -9776,7 +9780,7 @@ figure({{type:"report",title:["Frozen","evidence"].join(" "),blocks:[
     resumed.submit_turn("Continue").await?;
     for request in [first, next.single_request()] {
         let body = request.body_json().to_string();
-        assert!(body.contains("[figure: report]"));
+        assert!(body.contains("[figure: ui]"));
         assert!(!body.contains("Frozen evidence"));
         assert!(!body.contains("code-mode-figure:call-1"));
     }

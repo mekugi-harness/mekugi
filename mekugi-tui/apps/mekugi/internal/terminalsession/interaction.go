@@ -97,6 +97,11 @@ func (in FrameInput) Dispatch(state *Interaction, event Input) iter.Seq[InputEff
 		case NoInput:
 			return
 		case PasteStart, PasteInput, PasteEnd:
+			if in.Main != nil && in.Shell != nil && in.answerKeys() {
+				if view := in.displayedTranscript(); view != nil && view.AnswerFocused() {
+					return
+				}
+			}
 			if in.Main != nil && in.Main.Menu.pastePreset(event) {
 				return
 			}
@@ -143,11 +148,40 @@ func (in FrameInput) Dispatch(state *Interaction, event Input) iter.Seq[InputEff
 				return
 			}
 			if pointer, ok := ParseMouse(event.Text); ok {
+				if !pointer.Release && pointer.Button&32 == 0 && in.Main != nil {
+					if view := in.displayedTranscript(); view != nil {
+						view.BlurAnswer()
+					}
+				}
 				in.mouse(state, pointer, yield)
 			}
 			return
 		}
 		key := event.Text
+		if in.Main != nil && in.Shell != nil && !state.Prefix && state.Selection == nil && in.answerKeys() {
+			if view := in.displayedTranscript(); view != nil && view.AnswerKey(key) {
+				state.resizeUntil = time.Time{}
+				if action := view.TakeAnswerAction(); action != nil {
+					switch action.Kind {
+					case "draft_prompt":
+						if len(action.Args) > 0 {
+							if s, ok := action.Args[0].(string); ok && s != "" {
+								view.BlurAnswer()
+								yield(InputEffect{Paste: &Input{Text: s}})
+							}
+						}
+					case "reference":
+						if len(action.Args) > 0 {
+							if s, ok := action.Args[0].(string); ok && s != "" {
+								view.BlurAnswer()
+								yield(InputEffect{Paste: &Input{Text: s}})
+							}
+						}
+					}
+				}
+				return
+			}
+		}
 		if in.Main != nil && in.Main.Menu.capturesInput() {
 			in.send(state, key, yield)
 			return

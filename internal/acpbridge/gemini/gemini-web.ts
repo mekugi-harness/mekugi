@@ -257,7 +257,7 @@ export type GeminiConversationDetail = {
     images?: GeminiPreview[];
     thoughts?: string[];
     tools?: GeminiConversationTool[];
-    wakeupTurn?: string;
+    receiptTicket?: string;
     steps?: GeminiConversationStep[];
   }[];
   continuation: GeminiContinuation;
@@ -691,8 +691,7 @@ export function decodeProcessSessionFrame(b64: string): ProcessSessionFrame | nu
     const rcid = pbFirstString(candidate, 1);
     if (rcid) frame.rcid = rcid;
     const content = nestedMessage(candidate, 2);
-    const text = content && pbFirstString(content, 1);
-    if (text) frame.text = text;
+    if (content?.has(1)) frame.text = pbFirstString(content, 1);
     const summary = nestedMessage(candidate, 37, 1);
     const thought = summary && pbFirstString(summary, 1);
     if (thought) frame.thought = thought;
@@ -1566,9 +1565,8 @@ export class GeminiWebClient implements Provider {
             ? rawParts
                 .filter((p): p is string => typeof p === "string")
                 .join("\n")
-                .trim()
             : typeof rawParts === "string"
-              ? rawParts.trim()
+              ? rawParts
               : "";
           const cleaned = cleanGeminiMarkdown(rawReplyText);
           const stripped = stripAutoContinueMarker(cleaned);
@@ -1580,16 +1578,17 @@ export class GeminiWebClient implements Provider {
         }
       }
       const { steps, thoughts, tools } = extractTurnSteps(rawTurn, firstCand, rid || chosenRcid);
-      if (replyText || thoughts.length > 0 || tools.length > 0) {
+      const receiptTicket = userText.match(
+        /\nFor schedule_wakeup, pass ticket="([a-f0-9]{24}:[a-f0-9]{32})" for this turn only\.\n<\/mekugi-session-context>$/,
+      )?.[1];
+      if (replyText || thoughts.length > 0 || tools.length > 0 || receiptTicket) {
         messages.push({
           id: chosenRcid || `${rid || crypto.randomUUID()}:a`,
           role: "assistant",
           text: replyText,
           thoughts: thoughts.length > 0 ? thoughts : undefined,
           tools: tools.length > 0 ? tools : undefined,
-          wakeupTurn: userText.match(
-            /\nFor schedule_wakeup, pass ticket="[a-f0-9]{24}:([a-f0-9]{32})" for this turn only\.\n<\/mekugi-session-context>$/,
-          )?.[1],
+          receiptTicket,
           steps: steps.length > 0 ? steps : undefined,
         });
       }
@@ -2100,6 +2099,7 @@ export class GeminiWebClient implements Provider {
     const tools = new Map<string, { callId: string; status: "in_progress" | "completed" }>();
     const seenCards = new Set<string>();
     let lastText = "";
+    let candidateId: string | undefined;
     let lastThought = "";
     let lastContinuationKey = "";
     let receivedRid = false;
@@ -2255,7 +2255,7 @@ export class GeminiWebClient implements Provider {
                   if (delta) yield { type: "thought", text: delta };
                 }
 
-                if (frame.text) {
+                if (frame.text !== undefined) {
                   const cleaned = cleanGeminiMarkdown(frame.text);
                   // Gemini can send an error as a candidate, then repeat or revise
                   // it in the final frame. Don't publish it as an answer.
@@ -2264,26 +2264,15 @@ export class GeminiWebClient implements Provider {
                     GENERIC_BACKEND_REJECTION_RE.test(cleaned.trim())
                   ) {
                     pendingRejectionText = cleaned.trim();
-                  } else if (cleaned && cleaned !== lastText) {
-                    pendingRejectionText = "";
-                    // Preserve whitespace-only increments. A shorter snapshot
-                    // cannot retract text already sent through append-only ACP.
-                    let delta = "";
-                    if (cleaned.startsWith(lastText)) {
-                      delta = cleaned.slice(lastText.length);
-                    } else if (!lastText.startsWith(cleaned) && lastText.trimEnd() !== cleaned.trimEnd()) {
-                      let prefixLen = 0;
-                      const maxPrefix = Math.min(lastText.length, cleaned.length);
-                      while (prefixLen < maxPrefix && lastText.charCodeAt(prefixLen) === cleaned.charCodeAt(prefixLen)) {
-                        prefixLen++;
-                      }
-                      delta = prefixLen > 0 && lastText.slice(prefixLen).trim() === ""
-                        ? cleaned.slice(prefixLen)
-                        : cleaned;
-                    }
-                    if (delta) {
+                  } else {
+                    const switched = !!candidateId && !!frame.rcid && candidateId !== frame.rcid;
+                    candidateId = frame.rcid || candidateId;
+                    if (switched || cleaned !== lastText) {
+                      pendingRejectionText = "";
+                      const append = !switched && cleaned.startsWith(lastText);
+                      const text = append ? cleaned.slice(lastText.length) : cleaned;
                       lastText = cleaned;
-                      yield { type: "append", text: delta };
+                      yield { type: append ? "append" : "replace", text, candidateId };
                     }
                   }
                 }
@@ -2411,14 +2400,21 @@ export function parseUsageLimitsPayload(
 export function cleanGeminiMarkdown(text: string): string {
   if (!text) return "";
   if (!text.includes("googleusercontent.com/")) return text;
+  // Whitespace and URLs inside a code block are source, not citations.
+  if (text.includes("```")) {
+    return text.split(/(^[ ]{0,3}`{3,}[^\n]*\n[\s\S]*?(?:^[ ]{0,3}`{3,}[ \t]*$|(?![\s\S])))/m)
+      .map((part, i) => i % 2 ? part : stripCitationLinks(part)).join("");
+  }
+  return stripCitationLinks(text).replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function stripCitationLinks(text: string): string {
   return text
     .replace(/https?:\/\/googleusercontent\.com\/generated_video_content\/(\d+)/g,
       "![Generated video](gemini-video/$1.mp4)")
     .replace(/^[ \t]*https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[A-Za-z0-9_-]+[ \t]*$/gm, "")
     .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[A-Za-z0-9_-]+?\d+(?=[A-Z][a-z])/g, "")
-    .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[^\s)\]]+/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[^\s)\]]+/g, "");
 }
 
 function extractTurnSteps(

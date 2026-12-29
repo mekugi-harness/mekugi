@@ -133,6 +133,18 @@ func directQuestionView(question binding.Question) prompt.QuestionView {
 	return view
 }
 
+// Older messages contain just the plain-text rendering of the questions.
+// The structured Asked row still owns those prompts and their answers.
+func directQuestionBody(text, firstQuestion string) string {
+	if !strings.HasPrefix(text, "```mekugi-view\n") {
+		return ""
+	}
+	if body, _, ok := strings.Cut(text, "\n\n"+firstQuestion); ok {
+		return body
+	}
+	return ""
+}
+
 func projectAsyncQuestion(rec *directItemRecord) {
 	var states, body []string
 	var questions []activity.Question

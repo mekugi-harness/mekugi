@@ -1642,6 +1642,7 @@ test("ACP wake-ups, pins and unanswered questions rank with native activity", as
       tool: "request_user_input_async",
       args: { questions: [{ question: "Ship?" }] },
     },
+    rawOutput: { ids: ["q1"] },
   });
   assert.equal(first(), "acp:gemini:chat");
   emit({

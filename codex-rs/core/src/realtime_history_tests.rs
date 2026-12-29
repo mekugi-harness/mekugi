@@ -61,6 +61,7 @@ fn assistant_delta(item_id: &str, delta: &str) -> EventMsg {
         turn_id: "turn-1".to_string(),
         item_id: item_id.to_string(),
         delta: delta.to_string(),
+        ui: None,
     })
 }
 

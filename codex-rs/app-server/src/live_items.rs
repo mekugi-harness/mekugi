@@ -1,5 +1,6 @@
 //! Unfinished typed notifications supplement the persisted history builder.
 //! A fresh handle per turn isolates stale command callbacks from later turns.
+use codex_app_server_protocol::AgentUiSnapshot;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadItem;
@@ -74,8 +75,41 @@ impl Pending {
             }
             ServerNotification::AgentMessageDelta(notification) => {
                 self.update_item(&notification.turn_id, &notification.item_id, |item| {
-                    if let ThreadItemPayload::AgentMessage { text, .. } = &mut item.payload {
+                    let ThreadItemPayload::AgentMessage { text, ui, .. } = &mut item.payload else {
+                        return;
+                    };
+                    if !notification.delta.is_empty() {
                         text.push_str(&notification.delta);
+                        *ui = None;
+                    }
+                    let Some(patch) = &notification.ui else {
+                        return;
+                    };
+
+                    // Retain only the latest valid tail for resume, not the patch stream.
+                    let (revision, view) = ui.as_ref().map_or((0, ""), |snapshot| {
+                        (snapshot.revision, snapshot.view.as_str())
+                    });
+                    let start = patch.start as usize;
+                    let remove = patch.remove as usize;
+                    let Some(end) = start.checked_add(remove) else {
+                        return;
+                    };
+                    if revision.checked_add(1) != Some(patch.revision)
+                        || view.get(start..end).is_none()
+                        || view.len() - remove + patch.insert.len()
+                            > codex_code_mode::MAX_FIGURE_JSON_BYTES
+                    {
+                        return;
+                    }
+                    if let Some(snapshot) = ui {
+                        snapshot.view.replace_range(start..end, &patch.insert);
+                        snapshot.revision = patch.revision;
+                    } else {
+                        *ui = Some(AgentUiSnapshot {
+                            revision: patch.revision,
+                            view: patch.insert.clone(),
+                        });
                     }
                 });
             }
@@ -217,6 +251,8 @@ fn excess_output_bytes(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codex_app_server_protocol::AgentMessageDeltaNotification;
+    use codex_app_server_protocol::AgentUiPatch;
     use codex_app_server_protocol::ItemCompletedNotification;
     use pretty_assertions::assert_eq;
 
@@ -235,6 +271,68 @@ mod tests {
             agent_message("a", "done"),
         )));
         assert_eq!(live.snapshot(), vec![second]);
+    }
+
+    #[test]
+    fn live_ui_tracks_only_contiguous_utf8_splices_until_commit() {
+        let live = LiveItems::new("turn-1");
+        let start = started(agent_message("a", ""));
+        live.observe(&ServerNotification::ItemStarted(start));
+        let delta = |text: &str, ui| {
+            live.observe(&ServerNotification::AgentMessageDelta(
+                AgentMessageDeltaNotification {
+                    thread_id: "thread-1".into(),
+                    turn_id: "turn-1".into(),
+                    item_id: "a".into(),
+                    delta: text.into(),
+                    ui,
+                },
+            ));
+        };
+        let patch = |revision, start, remove, insert: &str| {
+            Some(AgentUiPatch {
+                revision,
+                start,
+                remove,
+                insert: insert.into(),
+            })
+        };
+        let initial = codex_code_mode::compile_ui("<Text>界</Text>").unwrap();
+        let offset = u32::try_from(initial.find('界').unwrap()).unwrap();
+        delta("", patch(1, 1, 0, "no base"));
+        assert_eq!(live.snapshot(), vec![started(agent_message("a", ""))]);
+        delta("", patch(1, 0, 0, &initial));
+        delta("", patch(1, 0, 0, "duplicate"));
+        delta("", patch(3, offset, 0, "gap"));
+        delta("", patch(2, offset + 1, 0, "split start"));
+        delta("", patch(2, offset, 2, "split end"));
+        delta("", patch(2, offset, u32::MAX, "out of bounds"));
+        let oversized = "x".repeat(codex_code_mode::MAX_FIGURE_JSON_BYTES);
+        delta("", patch(2, offset, 0, &oversized));
+        delta("", patch(2, offset, 3, "β"));
+        let draft = |text: &str, revision, view| {
+            let mut expected = started(agent_message("a", text));
+            let ThreadItemPayload::AgentMessage { ui, .. } = &mut expected.item.payload else {
+                panic!("expected an agent message");
+            };
+            *ui = Some(AgentUiSnapshot { revision, view });
+            expected
+        };
+        let revised = initial.replace('界', "β");
+        assert_eq!(live.snapshot(), vec![draft("", 2, revised.clone())]);
+
+        // One chunk seals a block and starts its successor at revision 1.
+        let sealed = format!("```mekugi-view\n{revised}\n```\n");
+        delta(&sealed, patch(1, 0, 0, &initial));
+        assert_eq!(live.snapshot(), vec![draft(&sealed, 1, initial)]);
+
+        let fallback = "```jsx\n<Text>界";
+        delta(fallback, None);
+        let final_message = agent_message("a", &format!("{sealed}{fallback}"));
+        assert_eq!(live.snapshot(), vec![started(final_message.clone())]);
+        live.observe(&ServerNotification::ItemCompleted(completed(final_message)));
+        delta("", patch(1, 0, 0, "late"));
+        assert!(live.snapshot().is_empty());
     }
 
     #[test]
@@ -284,6 +382,7 @@ mod tests {
             memory_citation: None,
             delivery: None,
             questions: None,
+            ui: None,
         }
     }
 }

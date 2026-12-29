@@ -6,7 +6,14 @@ import * as report from "./figures/report/model";
 import * as status from "./figures/status/model";
 import * as steps from "./figures/steps/model";
 import * as timeline from "./figures/timeline/model";
-import { parseSources, type Source } from "./figures/shared/model";
+import * as ui from "./figures/ui/model";
+import {
+  isRecord,
+  isCell,
+  maxFigureBytes,
+  parseSources,
+  type Source,
+} from "./figures/shared/model";
 
 type FamilyModel =
   | cards.Model
@@ -16,7 +23,8 @@ type FamilyModel =
   | report.Model
   | status.Model
   | steps.Model
-  | timeline.Model;
+  | timeline.Model
+  | ui.Model;
 type FamilyFigure = {
   kind: "family";
   title: string;
@@ -122,20 +130,11 @@ export type ParsedFigure =
     })
   | FallbackFigure;
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 const cleanText = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
 
 const nonBlankId = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim().length > 0 ? v : undefined;
-
-const isCell = (v: unknown): v is FigureCell =>
-  v === null ||
-  typeof v === "string" ||
-  typeof v === "boolean" ||
-  (typeof v === "number" && Number.isFinite(v));
 
 function isAcyclic(nodes: DiagramNode[], edges: DiagramEdge[]): boolean {
   const indegree = new Map<string, number>();
@@ -166,6 +165,8 @@ function isAcyclic(nodes: DiagramNode[], edges: DiagramEdge[]): boolean {
 }
 
 export function parseFigure(raw: string): ParsedFigure {
+  if (raw.length > maxFigureBytes || new TextEncoder().encode(raw).length > maxFigureBytes)
+    return { kind: "fallback", message: "Figure exceeds 64 KiB" };
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -174,6 +175,14 @@ export function parseFigure(raw: string): ParsedFigure {
   }
   if (!isRecord(data)) {
     return { kind: "fallback", message: "Figure unavailable (invalid payload)" };
+  }
+  // Only a top-level payload may create local state. Reports and composed
+  // figures both use parseRecord for their non-interactive leaf schema.
+  if (data.type === "ui") {
+    const model = ui.parse(data, parseRecord);
+    return model
+      ? { kind: "family", title: cleanText(data.title) ?? "", version: 1, model }
+      : { kind: "fallback", message: "Unsupported or invalid interactive view" };
   }
   return parseRecord(data);
 }

@@ -87,6 +87,7 @@ type directItemRecord struct {
 	completionActivityID string
 	hookRunID            string
 	asyncQuestion        *prompt.CallView
+	uiTail               *directUITail
 	followUpTail         string
 	followUps            []sessionpresentation.FollowUp
 	spilledText          string
@@ -258,6 +259,7 @@ type directNativeConnection struct {
 	btwThread                string
 	btwMainThread            string
 	btw                      conversation.SideAnswer
+	btwTail                  *directUITail
 	btwCompletedAnswer       string
 	btwRunning               bool
 	workspace                string
@@ -1118,6 +1120,9 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			Answer:    slices.Clone(c.btw.Answer),
 			Alert:     c.btw.Alert,
 			Truncated: c.btw.Truncated,
+		}
+		if c.btwTail != nil {
+			view.BTW.DraftView = c.btwTail.View
 		}
 	}
 

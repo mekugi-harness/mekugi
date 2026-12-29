@@ -1,0 +1,8 @@
+"\x1b[38;2;242;192;120;1mRelease channels\x1b[m                                                            "
+"Channel  [Edge]  Stable                Status  ‹ All ›                      "
+"\x1b[2mAlt+I interact\x1b[m                                                              "
+"[ ] Notify                             Tag  [test]                          "
+"[ Clear tag ]                                                               "
+"▸ Notes                                                                     "
+"Selected Edge / test                                                        "
+"Next reply                                                                  "

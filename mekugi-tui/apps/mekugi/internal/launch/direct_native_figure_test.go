@@ -131,6 +131,35 @@ func formatDirectFigure(raw string) string {
 	return renderFigure(projectedFigure(raw), directFigureWidth)
 }
 
+func TestIntelligentFigureTransport(t *testing.T) {
+	const raw = `{"type":"ui","version":1,"state":{"value":2},"nodes":[{"kind":"Slider","props":{"label":"Workers","value":{"ref":"value"},"onChange":"value"}},{"kind":"Text","children":[{"kind":"Value","props":{"value":"Count: "}},{"kind":"Value","props":{"value":{"ref":"value"}}}]}]}`
+	const fence = "```mekugi-view\n" + raw + "\n```"
+	for _, test := range []struct {
+		name  string
+		child bool
+		entry presentation.Entry
+	}{
+		{"figure", false, projectedFigure(raw)},
+		{"delegate", true, presentation.Entry{Seq: 1, Agent: "/root/worker", Kind: "final", Text: fence, Restored: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			view := terminalview.NewView()
+			view.Conversation, view.FeedOnly, view.ChildrenOnly = true, true, test.child
+			view.Update(&presentation.Publication{Entries: []presentation.Entry{test.entry}}, terminalview.Display{MainCaller: "/root", Caller: test.entry.Agent})
+			render := func() string { return ansi.Strip(strings.Join(view.Render(65, 12, view.Now()), "\n")) }
+			if got := render(); !strings.Contains(got, "Count: 2") {
+				t.Fatalf("initial projection:\n%s", got)
+			}
+			if !view.AnswerKey("\x1bi") || !view.AnswerKey("\x1b[C") {
+				t.Fatal("cannot adjust projected control")
+			}
+			if got := render(); !strings.Contains(got, "Count: 3") {
+				t.Fatalf("adjusted projection:\n%s", got)
+			}
+		})
+	}
+}
+
 func TestFigureResize(t *testing.T) {
 	for _, tc := range inlineFigureStoryCases() {
 		entry := projectedFigure(tc.payload)

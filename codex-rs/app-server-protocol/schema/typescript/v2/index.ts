@@ -28,6 +28,8 @@ export type { AgentMessageDelivery } from "./AgentMessageDelivery";
 export type { AgentMessageDeltaNotification } from "./AgentMessageDeltaNotification";
 export type { AgentMessageDisplay } from "./AgentMessageDisplay";
 export type { AgentMessageModeration } from "./AgentMessageModeration";
+export type { AgentUiPatch } from "./AgentUiPatch";
+export type { AgentUiSnapshot } from "./AgentUiSnapshot";
 export type { AllowDenyRequirement } from "./AllowDenyRequirement";
 export type { AnalyticsConfig } from "./AnalyticsConfig";
 export type { AnswerAnnotation } from "./AnswerAnnotation";

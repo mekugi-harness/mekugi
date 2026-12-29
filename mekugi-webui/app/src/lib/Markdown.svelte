@@ -2,6 +2,7 @@
   import { getContext, mount, unmount } from "svelte";
   import { commandFileLookup, type CommandFileLookup } from "./command";
   import { detailLinks, parseDetailLink, type DetailLink } from "./detail-link";
+  import { formula } from "./math";
   import MarkdownImage from "./MarkdownImage.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
   import { highlightWithin } from "./highlight";
@@ -43,7 +44,7 @@
       ? renderInline(text, context)
       : userMessage
         ? userBlock(text, spans)
-        : block(text, context, breaks),
+        : block(text, context, breaks, streaming),
   );
   const imageStream = getContext<(() => MarkdownImages) | undefined>(markdownImages);
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
@@ -53,6 +54,30 @@
     selectedImage?.trigger.focus({ preventScroll: true });
     selectedImage = undefined;
   }
+  // Markdown replaces its HTML on each delta. Move already typeset expressions
+  // into matching slots rather than parsing and laying them out from scratch.
+  let formulas: HTMLElement[] = [];
+  const typeset = (rendered: string, pending: boolean) => (node: HTMLElement) => {
+    const previous = formulas;
+    formulas = rendered.includes("data-tex=")
+      ? Array.from(node.querySelectorAll<HTMLElement>("[data-tex]"))
+      : [];
+    const stop = formulas.map((target, i) => {
+      const prior = previous[i];
+      const tex = target.dataset.tex!;
+      const display = target.hasAttribute("data-display");
+      if (
+        prior?.firstElementChild &&
+        prior.dataset.tex === tex &&
+        prior.hasAttribute("data-display") === display
+      ) {
+        if (prior !== target) target.replaceChildren(prior.firstElementChild);
+        return;
+      }
+      return formula(tex, display, pending)(target);
+    });
+    return () => stop.forEach((cancel) => cancel?.());
+  };
   const images =
     (rendered: string, id: string | undefined, pending: boolean) => (node: HTMLElement) => {
       if (pending || !rendered.includes("data-markdown-image")) return;
@@ -204,6 +229,7 @@
 {:else}
   <div
     class={["prose", quiet && "text-sm text-muted"]}
+    {@attach typeset(html, streaming)}
     {@attach fences(html)}
     {@attach headers(html, codeHeaders)}
     {@attach images(html, itemId, streaming)}

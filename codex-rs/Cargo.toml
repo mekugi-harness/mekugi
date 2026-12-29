@@ -17,6 +17,7 @@ members = [
     "install-context",
     "code-mode",
     "code-mode-host",
+    "answer-ui",
     "code-mode-protocol",
     "code-mode-runtime",
     "plugin-host",
@@ -145,6 +146,7 @@ codex-backend-client = { path = "backend-client" }
 codex-build-info = { path = "build-info" }
 codex-client = { path = "codex-client" }
 codex-code-mode = { path = "code-mode" }
+codex-answer-ui = { path = "answer-ui" }
 codex-code-mode-protocol = { path = "code-mode-protocol" }
 codex-code-mode-runtime = { path = "code-mode-runtime" }
 codex-plugin-host = { path = "plugin-host" }

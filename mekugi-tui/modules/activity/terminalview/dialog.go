@@ -13,6 +13,7 @@ import (
 	activitymodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 
 	markdownsyntax "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/markdownsyntax"
@@ -144,7 +145,11 @@ func (p *Painter) DialogPage(block Block, width int) terminalui.DialogPage {
 			if block.ReplyDetails != "" {
 				body = block.ReplyDetails
 			}
-			rows = append(rows, p.Markdown(body, width, block.Kind == "summary")...)
+			if block.Kind == "final" || block.ReplyDetails != "" {
+				rows = append(rows, figureview.Answer(&p.Painter, body, width, nil)...)
+			} else {
+				rows = append(rows, p.Markdown(body, width, block.Kind == "summary")...)
+			}
 			for _, row := range rows {
 				add(terminalui.DialogLine{Text: row})
 			}

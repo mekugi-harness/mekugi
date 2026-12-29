@@ -37,7 +37,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - {{ image_helper }}
 - `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
-- `figure(spec)`: prefer over Markdown/Mermaid for comparisons, plans and charts. Start with `text(figure.help())` or `text(figure.help("bar"))` for ranked values.
+- `ui` tagged template for computed data: `` ui`const rows=${data}; <Table data={rows}/>` ``. Components: `text(ui.help())`.
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
 {{ all_tools }}"#;
 const LEGACY_ALL_TOOLS: &str =

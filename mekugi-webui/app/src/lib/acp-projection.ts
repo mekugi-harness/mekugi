@@ -1,3 +1,5 @@
+import { patchUi } from "./figures/ui/patch";
+import { unifiedDiff } from "./diff";
 import { appendReply, replyContent, streamingProse } from "./follow-ups";
 import { wakeTime } from "./format";
 import {
@@ -84,6 +86,9 @@ export type AcpProjectedItem =
       text: string;
       segments: AcpTextSegment[];
       scanFrom?: number;
+      generation?: number;
+      sequence?: number;
+      ui?: AcpSnapshotItem["ui"];
       streaming?: boolean;
     }
   | {
@@ -241,6 +246,12 @@ function parseStandaloneFigureLine(
   return undefined;
 }
 
+// Legacy Markdown and raw MCP arguments carry v1 figures, never compiled views.
+function isLegacyFigure(raw: string): boolean {
+  const parsed = parseFigure(raw);
+  return parsed.kind !== "fallback" && (parsed.kind !== "family" || parsed.model.family !== "ui");
+}
+
 function isFigureFenceInfo(info: string): boolean {
   return (info.split(/\s+/, 1)[0]?.toLowerCase() ?? "") === "mekugi-figure";
 }
@@ -283,7 +294,7 @@ export function parseAcpFigureSegments(source: string): AcpTextSegment[] {
       }
       if (isFigureFenceInfo(fence.info) && closeStart !== undefined && closeEnd !== undefined) {
         const raw = source.slice(fence.lineEnd, closeStart).trim();
-        if (raw && parseFigure(raw).kind !== "fallback") {
+        if (raw && isLegacyFigure(raw)) {
           foundFigure = true;
           flushMarkdown(i);
           segments.push({ kind: "figure", raw });
@@ -419,47 +430,11 @@ export function buildUnifiedDiffBlock(
   oldText: string | null | undefined,
   newText: string,
 ): AcpDiffBlock {
-  const before = oldText ?? "";
-  const isCreate = oldText === null || oldText === undefined;
-  const oldLines = isCreate ? [] : before.length ? before.split("\n") : [];
-  const newLines = newText.length ? newText.split("\n") : [];
-
-  let prefix = 0;
-  const minLen = Math.min(oldLines.length, newLines.length);
-  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++;
-
-  let suffix = 0;
-  while (
-    suffix < minLen - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-  ) {
-    suffix++;
-  }
-
-  const ctx = 3;
-  const hunkOldStart = Math.max(0, prefix - ctx);
-  const hunkNewStart = Math.max(0, prefix - ctx);
-  const oldChangedEnd = oldLines.length - suffix;
-  const newChangedEnd = newLines.length - suffix;
-  const hunkOldEnd = Math.min(oldLines.length, oldChangedEnd + ctx);
-  const hunkNewEnd = Math.min(newLines.length, newChangedEnd + ctx);
-
-  const lines: string[] = [];
-  if (hunkOldStart < hunkOldEnd || hunkNewStart < hunkNewEnd) {
-    const oldCount = hunkOldEnd - hunkOldStart;
-    const newCount = hunkNewEnd - hunkNewStart;
-    lines.push(`@@ -${hunkOldStart + 1},${oldCount} +${hunkNewStart + 1},${newCount} @@`);
-    for (let i = hunkOldStart; i < prefix; i++) lines.push(` ${oldLines[i]}`);
-    for (let i = prefix; i < oldChangedEnd; i++) lines.push(`-${oldLines[i]}`);
-    for (let i = prefix; i < newChangedEnd; i++) lines.push(`+${newLines[i]}`);
-    for (let i = oldChangedEnd; i < hunkOldEnd; i++) lines.push(` ${oldLines[i]}`);
-  }
-
   return {
     path,
-    beforePath: isCreate ? undefined : path,
+    beforePath: oldText == null ? undefined : path,
     afterPath: path,
-    diff: lines.join("\n"),
+    diff: unifiedDiff(oldText, newText),
   };
 }
 
@@ -668,7 +643,10 @@ export function snapshotItemsToProjectedItems(
           id: item.id,
           text,
           segments: parseAcpFigureSegments(text),
-          streaming: false,
+          streaming: !!item.streaming,
+          generation: item.generation,
+          sequence: item.sequence,
+          ui: item.ui,
         });
         break;
       }
@@ -976,12 +954,67 @@ export function appendAcpUserMessage(
 export function applyAcpSessionUpdate(
   state: AcpProjectionState,
   update: AcpSessionUpdate,
+  recover?: () => void,
 ): AcpProjectionState {
   if (!update || typeof update !== "object") return state;
 
   switch (update.sessionUpdate) {
     case "agent_message_chunk": {
       const chunk = contentBlockText(update.content);
+      if (update.itemId && update.sequence && update.generation) {
+        const { itemId, generation, sequence, reset } = update;
+        let index = state.items.length - 1;
+        while (index >= 0 && state.items[index].id !== itemId) index--;
+        const found = state.items[index];
+        const old = found?.kind === "assistant" ? found : undefined;
+        const current = old?.generation ?? 0;
+        if (generation < current || (generation === current && sequence <= (old?.sequence ?? 0)))
+          return state;
+        // Full replacements start new patch bases. Missing splices can only
+        // be recovered from the bridge, not by applying later byte offsets.
+        if (
+          reset
+            ? sequence !== 1
+            : sequence !== (old?.sequence ?? 0) + 1 || (old && generation !== current)
+        ) {
+          recover?.();
+          return state;
+        }
+        const prev = reset ? undefined : old;
+        const { text, scanFrom } = appendReply(prev ?? { text: "" }, chunk);
+        let missed = false;
+        const ui = patchUi(
+          update.clear ? undefined : prev?.ui,
+          { delta: chunk, ui: update.ui },
+          () => {
+            missed = true;
+          },
+        );
+        if (missed || (update.ui && ui?.revision !== update.ui.revision)) {
+          recover?.();
+          return state;
+        }
+        const item: AcpProjectedItem = {
+          kind: "assistant",
+          id: itemId,
+          generation,
+          sequence,
+          text,
+          scanFrom,
+          ui,
+          segments: !chunk && prev ? prev.segments : parseAcpFigureSegments(text),
+          streaming: !!update.streaming,
+        };
+        if (!old)
+          return {
+            ...state,
+            seq: state.seq + 1,
+            items: [...stopTrailingStreaming(state.items), item],
+          };
+        const items = state.items.slice();
+        items[index] = item;
+        return { ...state, items };
+      }
       if (!chunk) return state;
       const last = state.items.at(-1);
       if (last && last.kind === "assistant") {
@@ -1309,50 +1342,35 @@ export interface AcpProjectedTranscript {
   hasEarlier: boolean;
 }
 
-function parseAsyncQuestionOutput(
-  outputText?: string,
-): { ids: string[]; previewFigures: Record<string, string> } | undefined {
-  if (!outputText) return undefined;
-  const trimmed = outputText.trim();
-  if (!trimmed.startsWith("{")) return undefined;
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!Array.isArray(parsed.ids) || !parsed.ids.every((id) => typeof id === "string")) {
-      return undefined;
-    }
-    const previewFigures: Record<string, string> = {};
-    const rawFigures = asJsonRecord(parsed.preview_figures);
-    if (rawFigures) {
-      for (const [k, v] of Object.entries(rawFigures)) {
-        if (typeof v === "string") previewFigures[k] = v;
-      }
-    }
-    return { ids: parsed.ids, previewFigures };
-  } catch {
-    return undefined;
-  }
+// Old direct MCP tools persisted both arguments and the result. A restored
+// call needs its real acknowledgement, not an ID inferred from page order.
+function directReceipt(item: Extract<AcpProjectedItem, { kind: "tool_call" }>) {
+  if (item.status !== "completed") return;
+  const raw = asJsonRecord(item.rawOutput);
+  if (raw?.isError === true) return;
+  return asJsonRecord(raw?.text) ?? asJsonRecord(item.outputText);
 }
 
 function normalizeAcpQuestionOptions(
   rawOptions: unknown,
   questionId: string,
-  previewFigures: Record<string, string>,
+  previewFigures: Record<string, unknown> | undefined,
 ): QuestionOption[] | undefined {
   if (!Array.isArray(rawOptions) || !rawOptions.length) return undefined;
   const out: QuestionOption[] = [];
   for (let idx = 0; idx < rawOptions.length; idx++) {
     const opt = asJsonRecord(rawOptions[idx]);
     if (!opt || typeof opt.label !== "string" || !opt.label.trim()) continue;
-    const frozenFigure = previewFigures[`${questionId}:${idx}`];
+    const frozenFigure = previewFigures?.[`${questionId}:${idx}`];
     let preview: QuestionOption["preview"];
-    if (frozenFigure) {
+    if (typeof frozenFigure === "string" && frozenFigure) {
       preview = { kind: "figure", figure: frozenFigure };
     } else if (opt.preview_figure && typeof opt.preview_figure === "object") {
       const figObj = opt.preview_figure as Record<string, unknown>;
       const raw = JSON.stringify(
         typeof figObj.version === "number" ? figObj : { version: 1, ...figObj },
       );
-      if (parseFigure(raw)) preview = { kind: "figure", figure: raw };
+      if (isLegacyFigure(raw)) preview = { kind: "figure", figure: raw };
     } else if (typeof opt.preview === "string" && opt.preview.length > 0) {
       preview = { kind: "text", text: opt.preview };
     }
@@ -1409,11 +1427,11 @@ export function asyncMessages(item: Extract<AcpProjectedItem, { kind: "tool_call
     return messages;
   }
   const message = item.mcp?.args?.message;
-  return item.status !== "failed" &&
-    item.mcp?.tool === "send_message_to_user_async" &&
+  return item.mcp?.tool === "send_message_to_user_async" &&
+    directReceipt(item)?.accepted === true &&
     typeof message === "string" &&
     message.trim()
-    ? [message.trim()]
+    ? [message.trim().replaceAll("mekugi-view", "mekugi\\-view")]
     : [];
 }
 
@@ -1445,7 +1463,6 @@ export function projectAcpTranscript(
       itemId: string;
     }
   >();
-  let fallbackQuestionNum = 1;
   let seq = 1;
   let turnNum = 0;
   let currentTurnId: string | undefined;
@@ -1541,10 +1558,13 @@ export function projectAcpTranscript(
     turnId: string,
     questions: Question[],
     hidden: boolean,
-    running: boolean,
+    body?: string,
   ) => {
-    const summaries = questions.map((question) => {
-      const summary = { header: question.header, question: question.question };
+    const summaries = questions.map((question, i) => {
+      const text = i === 0 && body ? body + "\n\n" + question.question : undefined;
+      // Keep one interactive copy. Only the picker can show a paged-out body.
+      if (hidden && text) question.text = text;
+      const summary = { header: question.header, question: question.question, text };
       unsettled.set(question.id, { question, summary, entrySeq: hidden ? 0 : seq, turnId, itemId });
       return summary;
     });
@@ -1561,7 +1581,7 @@ export function projectAcpTranscript(
         turnId,
         itemId,
         kind: "question",
-        running,
+        running: false,
         values: [{ kind: "question", verb: "Ask", questions: summaries }],
       });
   };
@@ -1689,7 +1709,7 @@ export function projectAcpTranscript(
                 options: questionOptions(q.options),
               })),
               hidden,
-              false,
+              ti.text,
             );
           } else if (!hidden && ti.text) pushMessage(itemId, turnId, ti.text, false);
           continue;
@@ -1712,44 +1732,33 @@ export function projectAcpTranscript(
       }
       continue;
     }
-    if (
-      item.kind === "tool_call" &&
-      item.status !== "failed" &&
-      item.mcp?.tool === "request_user_input_async"
-    ) {
-      const rawQuestions = item.mcp.args?.questions;
-      if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
-        const parsedOut = parseAsyncQuestionOutput(item.outputText);
+    if (item.kind === "tool_call" && item.mcp?.tool === "request_user_input_async") {
+      const receipt = directReceipt(item);
+      const ids = receipt?.ids;
+      const raw = item.mcp.args?.questions;
+      if (
+        Array.isArray(raw) &&
+        raw.length &&
+        Array.isArray(ids) &&
+        ids.length === raw.length &&
+        ids.every((id) => typeof id === "string" && /^q[1-9]\d*$/.test(id)) &&
+        new Set(ids).size === ids.length
+      ) {
+        const previews = asJsonRecord(receipt?.preview_figures);
         const questions: Question[] = [];
-        for (let qi = 0; qi < rawQuestions.length; qi++) {
-          const qObj = asJsonRecord(rawQuestions[qi]);
-          if (!qObj || typeof qObj.question !== "string" || !qObj.question.trim()) continue;
-          const qId = parsedOut?.ids[qi] ?? `q${fallbackQuestionNum++}`;
-          const numMatch = /^q(\d+)$/.exec(qId);
-          if (numMatch) {
-            fallbackQuestionNum = Math.max(fallbackQuestionNum, Number(numMatch[1]) + 1);
-          }
-          const header = typeof qObj.header === "string" ? qObj.header : undefined;
-          const question: Question = {
-            id: qId,
-            header,
-            question: qObj.question,
-            options: normalizeAcpQuestionOptions(
-              qObj.options,
-              qId,
-              parsedOut?.previewFigures ?? {},
-            ),
-          };
-          questions.push(question);
+        for (const [idx, arg] of raw.entries()) {
+          const q = asJsonRecord(arg);
+          if (!q || typeof q.question !== "string" || !q.question.trim()) break;
+          const id = ids[idx];
+          questions.push({
+            id,
+            header: typeof q.header === "string" ? q.header : undefined,
+            question: q.question,
+            options: normalizeAcpQuestionOptions(q.options, id, previews),
+          });
         }
-        if (questions.length) {
-          ask(
-            item.toolCallId,
-            turnId,
-            questions,
-            hidden,
-            item.status === "pending" || item.status === "in_progress",
-          );
+        if (questions.length === ids.length) {
+          ask(item.toolCallId, turnId, questions, hidden);
           continue;
         }
       }
@@ -1783,18 +1792,24 @@ export function projectAcpTranscript(
         agentKind !== "acp" && (!next || next.kind === "user")
           ? projectReply(item, agentKind, !!item.streaming || (!next && !!activeTurnId))
           : item;
-      for (let i = 0; i < segments.length; i++) {
-        const seg = segments[i];
+      const parts: AcpTextSegment[] =
+        item.ui && segments.at(-1)?.kind !== "markdown"
+          ? [...segments, { kind: "markdown", text: "" }]
+          : segments;
+      for (let i = 0; i < parts.length; i++) {
+        const seg = parts[i];
         if (seg.kind === "markdown") {
-          const tail = i === segments.length - 1;
-          if (!seg.text && !(tail && followUps)) continue;
+          const tail = i === parts.length - 1;
+          if (!seg.text && !(tail && (followUps || item.ui))) continue;
           entries.push({
             seq: seq++,
             position: seq - 1,
             turnId,
-            itemId: `${item.id}:t:${i}`,
+            // Keep controls mounted across patches, not across replacements.
+            itemId: `${item.id}:t:${i}${item.generation ? ":" + item.generation : ""}`,
             kind: "final",
             text: seg.text,
+            ...(tail && item.ui ? { ui: item.ui } : {}),
             followUps: tail ? followUps : undefined,
             running: item.streaming && tail,
           });

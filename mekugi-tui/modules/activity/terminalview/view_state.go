@@ -47,6 +47,7 @@ func (v *View) FreezeTranscript() *View {
 	frozen.runGeneration = 0
 	frozen.conversationItems, frozen.conversationOrdered, frozen.conversationHeld = nil, nil, nil
 	frozen.syntaxWindow = nil
+	frozen.answers = v.answers.freeze()
 	frozen.outputVersions, frozen.outputCache = maps.Clone(v.outputVersions), maps.Clone(v.outputCache)
 	frozen.completed, frozen.collapsed = maps.Clone(v.completed), maps.Clone(v.collapsed)
 	frozen.Paced, frozen.Passed, frozen.Events = maps.Clone(v.Paced), maps.Clone(v.Passed), maps.Clone(v.Events)
@@ -86,8 +87,9 @@ func (v *View) Update(publication *presentation.Publication, display Display) {
 		v.Runs = nil
 	}
 	sameFeed := v.publication != nil && v.Display.Attachment == display.Attachment && v.Display.Thread == display.Thread
-	if !sameFeed && len(v.reveals) > 0 {
+	if !sameFeed && (len(v.reveals) > 0 || len(v.answers.blocks) > 0) {
 		v.reveals, v.Runs = nil, nil
+		v.answers = answerViews{}
 	}
 	v.Display = display
 	v.Painter.MainCaller = display.MainCaller
@@ -223,6 +225,7 @@ func (v *View) forget(seq uint64) {
 	delete(v.Passed, seq)
 	delete(v.Paced, seq)
 	delete(v.reveals, seq)
+	delete(v.answers.blocks, seq)
 	v.Disclosure.Remove(seq)
 	v.InvalidateRuns(seq)
 }

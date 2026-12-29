@@ -8,6 +8,7 @@
   import { basename, duration, progressText } from "./format";
   import { outputLanguage } from "./highlight";
   import { failed, isUser, reasoningBody } from "./kinds";
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import FigureView from "./FigureView.svelte";
   import { inline, referenceContext } from "./markdown";
@@ -364,10 +365,10 @@
               {#if traffic.kind === "start" && traffic.to !== owner}
                 <Excerpt text={body} noun="task" />
               {:else if reply && first?.summary}
-                <Markdown text={first.summary} context={replyContext} />
+                <AssistantMarkdown text={first.summary} context={replyContext} />
                 <details class="group/disclosure">
                   <summary class="{summary} {caret} min-h-6 text-small text-muted">Details</summary>
-                  <Markdown text={first.details ?? body} context={replyContext} />
+                  <AssistantMarkdown text={first.details ?? body} context={replyContext} />
                 </details>
               {:else if reply}
                 <Excerpt text={first?.details ?? body} />
@@ -417,9 +418,10 @@
       {:else if prose}
         <Message.Root>
           <Message.Content class="document text-base leading-[1.5625]"
-            ><Markdown
+            ><AssistantMarkdown
               text={entry.text ?? ""}
               itemId={entry.itemId}
+              ui={entry.ui}
               streaming={entry.running}
               codeHeaders={!activeTurn && !entry.running}
             /></Message.Content
@@ -549,12 +551,12 @@
                     </Message.Header>
                     {#if value.summary}
                       {@const context = referenceContext(value.body ?? "")}
-                      <Markdown text={value.summary} {context} />
+                      <AssistantMarkdown text={value.summary} {context} />
                       <details class="group/disclosure">
                         <summary class="{summary} {caret} min-h-6 text-small text-muted"
                           >Details</summary
                         >
-                        <Markdown text={value.details ?? value.body ?? ""} {context} />
+                        <AssistantMarkdown text={value.details ?? value.body ?? ""} {context} />
                       </details>
                     {:else}
                       <Excerpt

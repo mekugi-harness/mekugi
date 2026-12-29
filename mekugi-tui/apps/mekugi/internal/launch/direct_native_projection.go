@@ -246,6 +246,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			switch threadID {
 			case c.btwThread:
 				c.btwRunning = false
+				c.btwTail = nil
 				c.btwRetrying = false
 				c.btw.Status, c.btw.Alert = p.Turn.Status, p.Turn.Status == "failed"
 				if p.Turn.Status == "completed" && len(c.btw.Answer) != 0 {
@@ -322,15 +323,23 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "item/agentMessage/delta":
 		var p struct {
-			ThreadID string `json:"threadId"`
-			TurnID   string `json:"turnId"`
-			ItemID   string `json:"itemId"`
-			Delta    string `json:"delta"`
+			ThreadID string         `json:"threadId"`
+			TurnID   string         `json:"turnId"`
+			ItemID   string         `json:"itemId"`
+			Delta    string         `json:"delta"`
+			UI       *directUIPatch `json:"ui"`
 		}
-		if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
+		if json.Unmarshal(msg.Params, &p) == nil && (p.Delta != "" || p.UI != nil) {
 			c.mu.Lock()
 			if p.ThreadID != "" && p.ThreadID == c.btwThread {
-				c.btw.Append(p.ItemID, p.Delta, false)
+				if p.Delta != "" {
+					c.btw.Append(p.ItemID, p.Delta, false)
+					c.btwTail = nil
+				}
+				if !c.applyAgentUILocked(&c.btwTail, p.ThreadID, p.TurnID, p.ItemID, p.UI) && p.Delta == "" {
+					c.mu.Unlock()
+					return
+				}
 				if c.btwRetrying && c.btwRunning && !c.btw.Alert {
 					c.btw.Status = "Running"
 					c.btwRetrying = false
@@ -346,10 +355,27 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					msgKind = "text"
 				}
 				rec := c.ensureItemLocked(threadID, p.TurnID, p.ItemID, "agentMessage", msgKind)
-				rec.appendAgentText(p.Delta)
+				if rec.entry.ItemComplete && !rec.entry.Restored {
+					c.mu.Unlock()
+					return
+				}
+				if p.Delta != "" {
+					rec.appendAgentText(p.Delta)
+					rec.uiTail, rec.entry.DraftView = nil, ""
+				}
+				if !c.applyAgentUILocked(&rec.uiTail, threadID, p.TurnID, p.ItemID, p.UI) && p.Delta == "" {
+					c.mu.Unlock()
+					return
+				}
+				if rec.uiTail != nil {
+					rec.entry.DraftView = rec.uiTail.View
+				}
+				rec.entry.ItemComplete, rec.entry.OutputComplete, rec.entry.Restored = false, false, false
 				rec.entry.Live = true
 				rec.entry.Running = true
-				refreshProjectedValues(rec)
+				if p.Delta != "" {
+					refreshProjectedValues(rec)
+				}
 				rec.entry.Revision++
 			}
 			c.publishLocked()
@@ -1238,7 +1264,7 @@ func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns
 	c.setFollowUpsLocked(threadID, nil)
 	for _, turn := range turns {
 		for _, rawItem := range turn.Items {
-			c.upsertWireItemLocked(threadID, turn.ID, rawItem, true)
+			c.projectWireItemLocked(threadID, turn.ID, rawItem, true, turn.Status == "inProgress")
 		}
 		if turn.Status != "inProgress" {
 			c.finishAgentWaitsLocked(threadID, turn.ID, turn.Status)
@@ -1369,14 +1395,26 @@ func projectDirectError(rec *directItemRecord, diagnostic string) {
 // directly into activity.Entry publications. Unknown / server-owned inline card
 // item payloads render directly from their server fields without Go backend state.
 func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, raw jsontext.Value, complete bool) string {
+	return c.projectWireItemLocked(threadID, turnID, raw, complete, false)
+}
+
+func (c *directNativeConnection) projectWireItemLocked(threadID, turnID string, raw jsontext.Value, complete, liveSnapshot bool) string {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return ""
 	}
 	itemType := decodeJSONString(fields["type"])
 	itemID := decodeJSONString(fields["id"])
+	var tail *directUITail
+	if itemType == "agentMessage" && (!complete || liveSnapshot) {
+		tail = directSnapshotTail(itemID, fields["ui"])
+		if tail != nil {
+			complete = false
+		}
+	}
 	if threadID != "" && threadID == c.btwThread {
 		if itemType == "agentMessage" {
+			c.btwTail = tail
 			if text := decodeJSONString(fields["text"]); text != "" {
 				c.btw.Append(itemID, text, complete)
 			}
@@ -1461,6 +1499,10 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	if itemType == "collabAgentToolCall" && !complete && !rec.waitCompleted.IsZero() {
 		return itemType // A delayed start cannot replace a settled wait.
 	}
+	if itemType == "agentMessage" && !complete && kind != "question" && rec.uiTail != nil &&
+		decodeJSONString(fields["text"]) == "" && (tail == nil || tail.Revision <= rec.uiTail.Revision) {
+		return itemType // A queued start can predate the resumed live snapshot.
+	}
 	rec.entry.Kind = kind
 	rec.entry.Live = !complete
 	rec.entry.Running = !complete
@@ -1538,7 +1580,13 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			}
 		}
 	case "agentMessage":
+		rec.uiTail, rec.entry.DraftView = tail, ""
+		rec.entry.Restored = false
+		if tail != nil {
+			rec.entry.DraftView = tail.View
+		}
 		if kind == "question" {
+			rec.entry.QuestionBody = directQuestionBody(decodeJSONString(fields["text"]), asyncQuestions[0].Question)
 			c.observeAsyncQuestionsLocked(rec, nativeID, asyncQuestions)
 			break
 		}

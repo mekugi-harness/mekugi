@@ -27,6 +27,22 @@ Check the native approval protocol separately:
 just test-native --test-filter suite::v2::shell_guard
 ```
 
+To hold an answer mid-heading, edit the same slider in the terminal and
+browser, then finish the calculation and check focus and state, stage
+the runtime and run `just webui` first. This fixture uses a gated local
+provider. It attaches the browser while the heading is incomplete.
+
+```sh
+PATH="$PWD/bin/native:$PATH" MEKUGI_TEST_WEBUI_BROWSER=1 \
+  just test ./mekugi-tui/apps/mekugi/internal/launch \
+    -run '^TestProgressiveAnswerThroughNativeBrowser$' -tags=codex_e2e
+```
+
+The Storybook **Visualizations** group includes Progressive answers
+(Step through), Mathematics and Async question. In Step through, change
+the slider before advancing to the calculation. Both the chart and the
+formula should reflect your edit.
+
 Compile all tagged launch fixtures (`mekugi-tui/apps/mekugi/internal/launch/*_codex_e2e_test.go`) without
 running them:
 

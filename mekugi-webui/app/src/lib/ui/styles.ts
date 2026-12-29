@@ -42,17 +42,17 @@ export const chip =
 
 // Reply suggestions wrap instead of truncating the text being submitted.
 export const followUpChip =
-  "inline-flex min-h-9 max-w-full items-center gap-2 rounded-full bg-raised px-3.5 py-1.5 text-left text-sm font-medium text-ink transition-colors hover:enabled:bg-active focus-visible:bg-active aria-expanded:bg-active disabled:cursor-default disabled:text-muted pointer-coarse:min-h-11 max-sm:min-h-11";
+  "inline-flex min-h-9 max-w-full items-center gap-2 rounded-full bg-raised px-3.5 py-1.5 text-left text-sm font-medium text-ink outline-none transition-colors hover:enabled:bg-active focus-visible:bg-active aria-expanded:bg-active disabled:cursor-default disabled:text-muted pointer-coarse:min-h-11 max-sm:min-h-11";
 
 // Transcript actions remain visible and directly reachable.
 export const rowAction =
-  "flex size-7 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-active hover:text-ink max-sm:size-11 pointer-coarse:size-11";
+  "flex size-7 shrink-0 items-center justify-center rounded-control outline-none transition-colors hover:bg-active hover:text-ink focus-visible:bg-active focus-visible:text-ink max-sm:size-11 pointer-coarse:size-11";
 
 // Empty sections use quiet spacing rather than another frame.
 export const emptyBox = "px-3.5 py-2.5 text-muted";
 
 // Code, output and file text on a raised well; callers pad it.
-export const codeBlock = "overflow-auto rounded-card border border-rule bg-composer text-code";
+export const codeBlock = "overflow-auto rounded-card bg-composer text-code";
 
 // Keyboard shortcut badge used in quick-switcher and menu footers.
 export const kbd =

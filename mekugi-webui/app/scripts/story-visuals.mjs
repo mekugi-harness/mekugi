@@ -12,6 +12,7 @@ const visualInputs = [
   "mekugi-webui/app/{package.json,bun.lock,tsconfig.json,vite.config.ts,svelte.config.js}",
   "mekugi-webui/app/scripts/story-visuals.mjs",
   "codex-rs/app-server-protocol/schema/typescript/**/*",
+  "testdata/intelligent-ui-*.json",
 ];
 const cases = {
   desktop: { width: 1280, height: 800, theme: "dark" },

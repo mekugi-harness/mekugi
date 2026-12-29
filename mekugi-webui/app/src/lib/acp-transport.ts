@@ -1,3 +1,5 @@
+import type { AgentUiSnapshot } from "@codex-protocol/v2/AgentUiSnapshot";
+import type { AgentUiPatch } from "@codex-protocol/v2/AgentUiPatch";
 import { endpointURL, TransportError, type RPCErrorPayload } from "./transport";
 
 export const acpSubprotocol = "mekugi.acp.v1" as const;
@@ -147,6 +149,10 @@ export type AcpCodeModeOp =
   | { kind: "figure"; id: string; title: string };
 
 export interface AcpSnapshotItem {
+  ui?: AgentUiSnapshot;
+  generation?: number;
+  sequence?: number;
+  streaming?: boolean;
   kind: "user" | "thought" | "assistant" | "tool";
   id: string;
   text?: string;
@@ -289,6 +295,13 @@ export interface AcpAvailableCommand {
 }
 
 export interface AcpSessionUpdate {
+  itemId?: string;
+  generation?: number;
+  sequence?: number;
+  streaming?: boolean;
+  ui?: AgentUiPatch;
+  reset?: boolean;
+  clear?: boolean;
   sessionUpdate: string;
   content?: AcpContentBlock | AcpToolContent[];
   toolCallId?: string;

@@ -3,9 +3,11 @@
   import Attachments from "./Attachments.svelte";
   import Code from "./Code.svelte";
   import FigureView from "./FigureView.svelte";
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import { isMarkdownPreview } from "./markdown";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { getContext, onDestroy, setContext, tick, untrack } from "svelte";
+  import { uiHostActions, type UiHostAction, type UiHostActionHandler } from "./figures/ui/actions";
   import type { Approval, QuestionCall } from "./protocol";
   import { streams } from "./stream.svelte";
   import { semantic, questionDraft, questionAnswers, type QuestionAnswer } from "./semantic.svelte";
@@ -45,6 +47,31 @@
   const approval = $derived("choices" in item ? item : undefined);
   // Keyed prompts retain their originating control view's input and outcomes.
   const promptState = untrack(() => semantic.prompt(item.id));
+  const parentHostAction = getContext<UiHostActionHandler | undefined>(uiHostActions);
+  setContext(uiHostActions, (action: UiHostAction) => {
+    if (action.kind !== "submit_choice") {
+      parentHostAction?.(action);
+      return;
+    }
+    if (!call || disabled) return;
+    const targetQ =
+      (action.questionId
+        ? call.questions.find((q) => q.id === action.questionId)
+        : call.questions[questionIndex]) ?? call.questions[0];
+    if (!targetQ) return;
+    const draft = promptState.drafts[targetQ.id] ?? questionDraft(targetQ);
+    promptState.drafts[targetQ.id] = draft;
+    const optionIndex = targetQ.options?.findIndex(
+      (opt) => opt.label === action.value || opt.description === action.value,
+    );
+    if (optionIndex !== undefined && optionIndex >= 0) {
+      draft.choice = optionIndex;
+    } else {
+      draft.choice = targetQ.options?.length ?? 0;
+      draft.text = action.value;
+    }
+    void submitAnswers(targetQ.id);
+  });
   $effect.pre(() => {
     const questions = call?.questions ?? [];
     untrack(() => {
@@ -162,7 +189,7 @@
   const text = "my-2 whitespace-pre-wrap";
   const note = "my-2 text-small text-muted";
   const option =
-    "flex min-h-11 cursor-pointer items-start gap-2.5 rounded-control px-2 py-2 hover:bg-active has-checked:bg-active";
+    "flex min-h-11 cursor-pointer items-start gap-2.5 rounded-control px-2 py-2 hover:bg-active has-checked:bg-active has-focus-visible:bg-active has-focus-visible:text-accent-ink";
   const radio = "mt-1 size-4 flex-none accent-accent";
   const written = "my-2 mb-3 grid gap-2";
   const answerBox = `${input} resize-y`;
@@ -285,9 +312,13 @@
             <legend class="font-semibold">
               <Markdown text={question.header || "Question"} inline />
             </legend>
-            {#if question.question && question.question.trim() !== question.header?.trim()}
+            {#if question.text || (question.question && question.question.trim() !== question.header?.trim())}
               <div class="my-2">
-                <Markdown text={question.question} breaks />
+                {#if question.text}
+                  <AssistantMarkdown text={question.text} breaks />
+                {:else}
+                  <Markdown text={question.question} breaks />
+                {/if}
               </div>
             {/if}
             <div
@@ -355,9 +386,9 @@
                       tabindex="0"
                       role="region"
                       aria-label="Preview figure"
-                      class="max-h-96 overflow-auto rounded-control border border-rule bg-surface p-3 wrap-anywhere"
+                      class="max-h-96 overflow-auto rounded-control bg-surface p-3 wrap-anywhere"
                     >
-                      <FigureView raw={preview.figure} bare />
+                      <FigureView raw={preview.figure} preview />
                     </div>
                   {:else if isMarkdownPreview(preview.text)}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
@@ -365,9 +396,9 @@
                       tabindex="0"
                       role="region"
                       aria-label="Preview text"
-                      class="max-h-64 overflow-auto rounded-control border border-rule bg-surface p-3 wrap-anywhere"
+                      class="max-h-64 overflow-auto rounded-control bg-surface p-3 wrap-anywhere"
                     >
-                      <Markdown text={preview.text} breaks />
+                      <Markdown text={preview.text} context={{ localOnly: true }} breaks />
                     </div>
                   {:else}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
@@ -375,7 +406,7 @@
                       tabindex="0"
                       role="region"
                       aria-label="Preview text"
-                      class="max-h-64 overflow-auto rounded-control border border-rule bg-surface p-3 text-code whitespace-pre-wrap wrap-anywhere">{preview.text}</pre>
+                      class="max-h-64 overflow-auto rounded-control bg-surface p-3 text-code whitespace-pre-wrap wrap-anywhere">{preview.text}</pre>
                   {/if}
                 </section>
               {/if}
@@ -456,6 +487,12 @@
   article {
     container-type: inline-size;
     container-name: question;
+  }
+  article :global(:focus-visible) {
+    outline: none;
+  }
+  article :global(:focus-visible:not(input, textarea)) {
+    background-color: var(--active);
   }
   .question-layout {
     display: grid;

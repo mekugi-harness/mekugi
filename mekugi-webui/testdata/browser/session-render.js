@@ -557,16 +557,15 @@ async (page) => {
             (innerWidth >= 640 || (box.width >= 44 && box.height >= 44));
         }, name)) throw new Error("Expected a touch-safe icon button with tooltip: " + name);
       }
-      const transcript = await reply.evaluate(async (prose, tablet) => {
+      const transcript = await reply.evaluate(async (prose) => {
         await document.fonts.ready;
         const [paragraph, reference] = prose.querySelectorAll("p");
         const block = prose.querySelector("pre");
         const bounds = prose.getBoundingClientRect();
-        const scrubber = document.querySelector('[aria-label="Message and answer navigator"]');
-        const rail = scrubber?.getBoundingClientRect();
         const table = prose.querySelector("table").getBoundingClientRect();
         const composer = document.getElementById("composer-text")
           .closest('[data-slot="prompt-input"]').getBoundingClientRect();
+        const rail = document.querySelector('[aria-label="Scrub messages and answers"]');
         const range = document.createRange();
         range.selectNodeContents(paragraph);
         const proseLines = new Set(Array.from(range.getClientRects(), (r) => r.top)).size;
@@ -578,9 +577,9 @@ async (page) => {
           width: innerWidth,
           height: innerHeight,
           proseWidth: Math.round(bounds.width),
-          // On tablet, the navigator reserves 5rem instead of the normal 1.5rem.
-          aligned: (!tablet || (rail?.width > 0 && rail.right <= bounds.left)) &&
-            Math.abs(bounds.left - composer.left - (tablet ? 56 : 0)) <= 1 &&
+          railClear: innerWidth < 640 ? !rail?.offsetWidth :
+            !!rail?.offsetWidth && rail.getBoundingClientRect().right < bounds.left,
+          aligned: Math.abs(bounds.left - composer.left) <= 1 &&
             Math.abs(bounds.right - composer.right) <= 1,
           contained: bounds.left >= 0 && bounds.right <= innerWidth &&
             document.documentElement.scrollWidth === innerWidth &&
@@ -589,7 +588,7 @@ async (page) => {
             block.getBoundingClientRect().right <= bounds.right,
           codeScrolls,
         };
-      }, device === "Tablet");
+      });
       const resetFits = await reset.evaluate((button) => {
         const bounds = button.getBoundingClientRect();
         return bounds.left >= 0 && bounds.right <= innerWidth && button.scrollWidth <= button.clientWidth;
@@ -652,7 +651,8 @@ async (page) => {
       const label = `${device}, ${palette}, ${transcript.width}×${transcript.height}`;
       for (const [check, passed] of Object.entries({
         "transcript contained": transcript.contained,
-        "composer and transcript share a column except for the tablet scrubber": transcript.aligned,
+        "composer and transcript share a column": transcript.aligned,
+        "navigator clears the reading column": transcript.railClear,
         "context reset label fits": resetFits,
         "code block scrolls locally": transcript.codeScrolls,
         "code block has its own action": await reply.getByRole("button", { name: "Copy code" })

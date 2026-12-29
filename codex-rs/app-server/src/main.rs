@@ -1,5 +1,7 @@
 #![recursion_limit = "256"]
 
+mod answer_ui_worker;
+
 use clap::Parser;
 use codex_app_server::AppServerCodeModeHostArgs;
 use codex_app_server::AppServerRuntimeOptions;
@@ -101,6 +103,9 @@ struct AppServerArgs {
     #[arg(long = "code-mode-mcp", hide = true)]
     code_mode_mcp: bool,
 
+    #[arg(long, hide = true)]
+    answer_ui_worker: bool,
+
     /// Bind address for `--code-mode-mcp` (defaults to `127.0.0.1:0`).
     #[arg(
         long = "code-mode-mcp-listen",
@@ -110,7 +115,7 @@ struct AppServerArgs {
     )]
     code_mode_mcp_listen: String,
 
-    /// Directory where `--code-mode-mcp` persists emitted `figure(spec)` JSON files.
+    /// Directory where `--code-mode-mcp` persists frozen UI JSON files.
     #[arg(long = "code-mode-mcp-figure-dir", value_name = "DIR", hide = true)]
     code_mode_mcp_figure_dir: Option<PathBuf>,
 
@@ -149,6 +154,7 @@ fn main() -> anyhow::Result<()> {
             managed_daemon,
             plugin_mcp_launch,
             code_mode_mcp,
+            answer_ui_worker,
             code_mode_mcp_listen,
             code_mode_mcp_figure_dir,
             code_mode_mcp_workdir,
@@ -168,6 +174,9 @@ fn main() -> anyhow::Result<()> {
                 let _ = rendezvous_path;
                 anyhow::bail!("--protected-socket-path is only supported on Unix");
             }
+        }
+        if answer_ui_worker {
+            return tokio::task::spawn_blocking(answer_ui_worker::run).await?;
         }
         if environment_facts {
             let target_cwd = match cwd {

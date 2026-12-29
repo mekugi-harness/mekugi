@@ -6,10 +6,12 @@
   import DiagramView from "./figures/diagram/View.svelte";
   import MeasurementsView from "./figures/measurements/View.svelte";
   import PrView from "./figures/pr/View.svelte";
+  import UIView from "./figures/ui/View.svelte";
   import ReportView from "./figures/report/View.svelte";
   import StatusView from "./figures/status/View.svelte";
   import StepsView from "./figures/steps/View.svelte";
   import TimelineView from "./figures/timeline/View.svelte";
+  import TableHeader from "./figures/shared/TableHeader.svelte";
   import Sources from "./figures/shared/View.svelte";
   import FigureDiagram from "./FigureDiagram.svelte";
   import FigureTrend from "./FigureTrend.svelte";
@@ -30,17 +32,26 @@
 
   let {
     raw = "",
+    block,
     embedded,
     bare = false,
+    preview = false,
+    flat = false,
     selectedNode,
   }: {
     raw?: string;
+    block?: number;
     embedded?: ParsedFigure;
     bare?: boolean;
+    preview?: boolean;
+    flat?: boolean;
     selectedNode?: string;
   } = $props();
 
-  const figure = $derived(embedded ?? parseFigure(raw));
+  // A streamed answer replaces its part wrappers on every delta. Keep
+  // the parsed view (and its local state) until its source actually changes.
+  const source = $derived(raw);
+  const figure = $derived(embedded ?? parseFigure(source));
   const maxAbs = $derived(
     figure.kind === "bar" ? Math.max(0, ...figure.items.map((item) => Math.abs(item.value))) : 0,
   );
@@ -51,8 +62,11 @@
   let copyState = $state<{ kind: "md" | "json"; status: "copied" | "failed" } | null>(null);
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const sortKey = $derived(
+    flat && figure.kind === "table" ? JSON.stringify(figure.columns) : figure,
+  );
   $effect(() => {
-    void figure;
+    void sortKey;
     tableSort = null;
   });
 
@@ -77,7 +91,10 @@
   );
   const expandable = $derived(isExpandableFigure(figure));
   const inlineStatus = $derived(isInlineStatusFigure(figure));
-  const showToolbar = $derived(!bare && !inlineStatus && figure.kind !== "fallback");
+  const composed = $derived(figure.kind === "family" && figure.model.family === "ui");
+  const showToolbar = $derived(
+    !bare && !preview && !composed && !inlineStatus && figure.kind !== "fallback",
+  );
 
   function toggleSort(column: number) {
     tableSort = nextSortState(tableSort, column);
@@ -102,7 +119,7 @@
   }
 
   const actionButtonClass =
-    "inline-flex h-6 shrink-0 items-center gap-1 rounded-control px-1.5 text-tiny font-medium text-muted transition-colors hover:bg-active hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent max-sm:h-8 max-sm:px-2";
+    "inline-flex h-6 shrink-0 items-center gap-1 rounded-control px-1.5 text-tiny font-medium text-muted transition-colors hover:bg-active hover:text-ink focus-visible:bg-active focus-visible:text-ink max-sm:h-8 max-sm:px-2";
 </script>
 
 {#snippet actionBar(isLightbox: boolean)}
@@ -182,41 +199,18 @@
         {/each}
       </div>
     {:else if figure.kind === "table"}
-      <div use:panFigure class="overflow-x-auto">
-        <table aria-label={figure.title} class="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr class="border-b border-border text-muted">
-              {#each figure.columns as col, c (c)}
-                <th
-                  scope="col"
-                  aria-sort={tableSort?.column === c
-                    ? tableSort.direction === "asc"
-                      ? "ascending"
-                      : "descending"
-                    : "none"}
-                  class="min-w-16 px-2 py-1 font-medium"
-                >
-                  <button
-                    type="button"
-                    class="group/sort inline-flex items-center gap-1 text-left font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    onclick={() => toggleSort(c)}
-                  >
-                    <span>{col}</span>
-                    <span
-                      aria-hidden="true"
-                      class={[
-                        "text-tiny leading-none transition-opacity",
-                        tableSort?.column === c
-                          ? "text-accent-ink opacity-100"
-                          : "opacity-0 group-hover/sort:opacity-70 group-focus-visible/sort:opacity-70",
-                      ]}
-                    >
-                      {tableSort?.column === c ? (tableSort.direction === "asc" ? "↑" : "↓") : "↕"}
-                    </span>
-                  </button>
-                </th>
-              {/each}
-            </tr>
+      <div use:panFigure class={["overflow-auto", flat && "max-h-96"]}>
+        <table
+          aria-label={figure.title || "Data"}
+          class={["w-full border-collapse text-left", flat ? "text-sm" : "text-xs"]}
+        >
+          <thead class={["border-b border-border text-muted", flat && "sticky top-0 bg-raised"]}>
+            <TableHeader
+              columns={figure.columns}
+              sort={tableSort}
+              onsort={preview ? undefined : toggleSort}
+              class="min-w-16 px-2 py-1 font-medium"
+            />
           </thead>
           <tbody>
             {#each sortedLegacyRows as row, r (r)}
@@ -234,35 +228,40 @@
         </table>
       </div>
     {:else if figure.kind === "trend"}
-      <FigureTrend {figure} />
+      <FigureTrend {figure} {preview} />
     {:else if figure.kind === "family"}
-      {#if figure.model.family === "cards"}<CardsView model={figure.model} />
+      {#if figure.model.family === "ui"}
+        {#key block ?? figure}<UIView model={figure.model} {preview} />{/key}
+      {:else if figure.model.family === "cards"}<CardsView model={figure.model} {preview} />
       {:else if figure.model.family === "diagram"}<DiagramView
           model={figure.model}
+          {preview}
           {selectedNode}
         />
       {:else if figure.model.family === "measurements"}<MeasurementsView model={figure.model} />
-      {:else if figure.model.family === "pr"}<PrView model={figure.model} />
-      {:else if figure.model.family === "report"}<ReportView model={figure.model} />
+      {:else if figure.model.family === "pr"}<PrView model={figure.model} {preview} />
+      {:else if figure.model.family === "report"}<ReportView model={figure.model} {preview} />
       {:else if figure.model.family === "status"}<StatusView
           model={figure.model}
+          {preview}
+          rows={sortedRichRows}
           sort={tableSort}
-          onsort={toggleSort}
+          onsort={preview ? undefined : toggleSort}
         />
-      {:else if figure.model.family === "steps"}<StepsView model={figure.model} />
-      {:else if figure.model.family === "timeline"}<TimelineView model={figure.model} />
+      {:else if figure.model.family === "steps"}<StepsView model={figure.model} {preview} />
+      {:else if figure.model.family === "timeline"}<TimelineView model={figure.model} {preview} />
       {/if}
     {:else}
-      <FigureDiagram {figure} {selectedNode} />
+      <FigureDiagram {figure} {selectedNode} {preview} />
     {/if}
     {#if figure.note}
       <p class="mt-2 text-xs text-muted">{figure.note}</p>
     {/if}
     {#if figure.sources}
       {#if figure.kind === "family" && figure.model.family === "cards"}
-        <CardLinks links={figure.sources} />
+        <CardLinks links={figure.sources} {preview} />
       {:else}
-        <Sources sources={figure.sources} />
+        <Sources sources={figure.sources} {preview} />
       {/if}
     {/if}
   {/if}
@@ -271,11 +270,12 @@
 <figure
   class={[
     "min-w-0 [overflow-wrap:anywhere] text-sm text-ink",
-    bare
-      ? ""
-      : embedded
-        ? "border-t border-border pt-3"
-        : "my-2 rounded-lg border border-border bg-surface/60 p-3",
+    !bare &&
+      !preview &&
+      !embedded &&
+      (composed || figure.kind === "fallback"
+        ? "rounded-xl bg-raised/60 p-4 max-sm:p-3"
+        : "my-2 rounded-lg bg-raised/60 p-3"),
   ]}
 >
   {#if figure.kind === "fallback"}
@@ -293,7 +293,7 @@
         </span>
         {@render actionBar(false)}
       </figcaption>
-    {:else}
+    {:else if figure.title || figure.unit}
       <figcaption class="mb-2 font-semibold">
         {figure.title}{#if figure.unit}<span class="ml-1 text-xs font-normal text-muted"
             >({figure.unit})</span
@@ -318,7 +318,7 @@
 
 {#if expanded && figure.kind !== "fallback"}
   <Dialog fullscreen title={figure.title} onclose={() => (expanded = false)}>
-    <div class="min-w-0 [overflow-wrap:anywhere] text-sm text-ink">
+    <div class="expanded min-w-0 [overflow-wrap:anywhere] text-sm text-ink">
       <div class="mb-2 flex items-center justify-end gap-2">
         {#if figure.unit}
           <span class="mr-auto text-xs text-muted">({figure.unit})</span>
@@ -341,3 +341,11 @@
     </div>
   </Dialog>
 {/if}
+
+<style>
+  figure :global(:focus-visible),
+  .expanded :global(:focus-visible) {
+    outline: none;
+    background-color: var(--active);
+  }
+</style>

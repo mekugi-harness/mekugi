@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import schedule from "../../../../testdata/intelligent-ui-cards.json" with { type: "json" };
 const projectAcpToEntries = (projection, figures, activeTurnId) =>
   projectAcpTranscript(projection, figures, activeTurnId).entries;
 
@@ -229,6 +230,25 @@ test("applyAcpSessionUpdate projects thought, tool_call, tool_call_update, plan,
   const finalized = finalizeAcpStreaming(state);
   assert.equal(finalized.items[4].kind, "assistant");
   assert.equal(finalized.items[4].streaming, false);
+});
+
+test("ACP recognizes ui.help but does not fold a view publication into help", () => {
+  for (const code of ["text(ui.help())", "text(ui.help()); ui`<Text>Done</Text>`"]) {
+    const state = applyAcpSessionUpdate(createAcpProjectionState(), {
+      sessionUpdate: "tool_call",
+      toolCallId: "help",
+      title: "MCP Tool exec",
+      kind: "execute",
+      status: "completed",
+      rawInput: { Arguments: { code }, ServerName: "mekugi-code-mode", ToolName: "exec" },
+      rawOutput: "Wall time: 0.01 seconds\\nScript completed\\nOutput:\\nComponents",
+    });
+    const values = projectAcpToEntries(state, new Map())[0]?.values;
+    assert.equal(
+      values?.some((v) => v.label === "visualization capabilities"),
+      !code.includes("Done"),
+    );
+  }
 });
 
 test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell commands, patches, script failures, and emitted figures like Codex", () => {
@@ -1938,4 +1958,215 @@ test("exec and wait receipts retain async questions and messages across the visi
     );
     assert.equal(after.entries.at(-1).kind, "question_reply");
   }
+});
+
+test("nested receipts keep one admitted question body on replay, never in reply labels", () => {
+  const figure = JSON.stringify(schedule.view);
+  const body = "```mekugi-view\n" + figure + "\n```";
+  const title = "Which runner?";
+  const preview = { kind: "figure", figure };
+  const tool = {
+    toolCallId: "cell",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawOutput: { text: '{"ids":["q42","q43"]}' },
+    mekugiItems: [
+      { type: "agentMessage", delivery: "async", id: "update", text: "Comparison ready." },
+      {
+        type: "agentMessage",
+        delivery: "async",
+        id: "ask",
+        text: body,
+        questions: [
+          { id: "q42", question: title, options: [{ label: "Parallel", preview }] },
+          { id: "q43", question: "Rebuild?", options: null },
+        ],
+      },
+    ],
+  };
+  for (const state of [
+    applyAcpSessionUpdate(createAcpProjectionState(), { sessionUpdate: "tool_call", ...tool }),
+    {
+      ...createAcpProjectionState(),
+      items: snapshotItemsToProjectedItems([{ ...tool, kind: "tool", id: "cell" }]),
+    },
+  ]) {
+    const result = projectAcpTranscript(state, {});
+    assert.deepEqual(
+      result.entries.map((e) => e.kind),
+      ["final", "question"],
+    );
+    assert.equal(result.entries[0].text, "Comparison ready.");
+    const [summary, second] = result.entries[1].values[0].questions;
+    assert.equal(summary.text, body + "\n\n" + title);
+    assert.equal(summary.question, title);
+    assert.equal(second.text ?? second.question, "Rebuild?");
+    const [first] = result.questions[0].questions;
+    assert.equal(first.question, title);
+    assert.equal(first.text, undefined);
+    const hidden = appendAcpUserMessage(state, "What about lint?");
+    const paged = projectAcpTranscript(hidden, {}, undefined, "build", 1);
+    assert.deepEqual(
+      paged.entries.map((e) => e.kind),
+      ["user"],
+    );
+    assert.equal(paged.questions[0].questions[0].text, summary.text);
+    assert.deepEqual(first.options[0].preview, preview);
+    const answered = appendAcpUserMessage(
+      state,
+      '<question_answers>[{"id":"q42","choice":1}]</question_answers>',
+    );
+    for (const tail of [1, undefined]) {
+      const after = projectAcpTranscript(answered, {}, undefined, "build", tail);
+      assert.deepEqual(
+        after.questions[0].questions.map((q) => q.id),
+        ["q43"],
+      );
+      const anchor = after.entries.at(-1).questionReply;
+      assert.equal(anchor.items[0].label, title);
+      assert.equal(anchor.targetItemId, result.entries[1].itemId);
+    }
+  }
+});
+
+function directQuestion(rawOutput, status = "completed") {
+  const state = applyAcpSessionUpdate(createAcpProjectionState(), {
+    sessionUpdate: "tool_call",
+    toolCallId: "ask",
+    title: "MCP Tool request_user_input_async",
+    status,
+    rawInput: {
+      server: "mekugi-code-mode",
+      tool: "request_user_input_async",
+      args: {
+        questions: [
+          {
+            question: "Which runner?",
+            options: [{ label: "Parallel", preview_figure: schedule.view }],
+          },
+        ],
+      },
+    },
+    rawOutput,
+  });
+  return appendAcpUserMessage(state, "Keep working.");
+}
+
+test("direct ACP history cannot invent question IDs or introduce views from arguments", () => {
+  for (const state of [
+    directQuestion(undefined),
+    directQuestion({ ids: [] }),
+    directQuestion({ ids: ["q2", "q3"] }),
+    directQuestion({ ids: ["q0"] }),
+    directQuestion({ ids: ["q2"], isError: true }),
+    directQuestion({ ids: ["q2"] }, "in_progress"),
+    directQuestion({ ids: ["q2"] }, "failed"),
+  ]) {
+    for (const tail of [1, undefined])
+      assert.deepEqual(projectAcpTranscript(state, {}, undefined, "build", tail).questions, []);
+  }
+  const saved = directQuestion({ text: '{"ids":["q2"]}' });
+  const [question] = projectAcpTranscript(saved, {}).questions[0].questions;
+  assert.equal(question.id, "q2");
+  assert.equal(question.options[0].preview, undefined);
+  const source = "```mekugi-figure\n" + JSON.stringify(schedule.view) + "\n```";
+  assert.deepEqual(parseAcpFigureSegments(source), [{ kind: "markdown", text: source }]);
+  const message = source.replace("mekugi-figure", "mekugi-view");
+  for (const accepted of [true, false]) {
+    const state = applyAcpSessionUpdate(createAcpProjectionState(), {
+      sessionUpdate: "tool_call",
+      toolCallId: "message",
+      status: "completed",
+      title: "MCP Tool send_message_to_user_async",
+      rawInput: {
+        server: "mekugi-code-mode",
+        tool: "send_message_to_user_async",
+        args: { message },
+      },
+      rawOutput: { accepted },
+    });
+    const entry = projectAcpToEntries(state, {}).find((e) => e.kind === "final");
+    assert.equal(
+      entry?.text,
+      accepted ? message.replace("mekugi-view", "mekugi\\-view") : undefined,
+    );
+  }
+});
+
+test("ACP answer patches resume by item, ignore stale revisions and request a snapshot on gaps", () => {
+  const seed = {
+    kind: "assistant",
+    id: "a-1",
+    text: "",
+    streaming: true,
+    generation: 2,
+    sequence: 7,
+    ui: { revision: 3, view: "金額: 42" },
+  };
+  let state = { ...createAcpProjectionState(), items: snapshotItemsToProjectedItems([seed]) };
+  const update = {
+    sessionUpdate: "agent_message_chunk",
+    itemId: seed.id,
+    streaming: true,
+    generation: 2,
+    sequence: 8,
+    ui: { revision: 4, start: 8, remove: 2, insert: "40" },
+  };
+  let gaps = 0;
+  const recover = () => gaps++;
+  const key = projectAcpToEntries(state, {}).at(-1).itemId;
+  state = applyAcpSessionUpdate(state, update, recover);
+  assert.equal(projectAcpToEntries(state, {}).at(-1).itemId, key);
+  assert.equal(projectAcpToEntries(state, {}).at(-1).ui.view, "金額: 40");
+  assert.equal(applyAcpSessionUpdate(state, update, recover), state);
+  assert.equal(applyAcpSessionUpdate(state, { ...update, sequence: 10 }, recover), state);
+  assert.equal(gaps, 1);
+  const next = applyAcpSessionUpdate(
+    state,
+    {
+      ...update,
+      generation: 3,
+      sequence: 1,
+      reset: true,
+      ui: undefined,
+      content: { type: "text", text: "Corrected" },
+    },
+    recover,
+  );
+  assert.equal(next.items[0].ui, undefined);
+  assert.equal(next.items[0].text, "Corrected");
+  assert.notEqual(projectAcpToEntries(next, {}).at(-1).itemId, key);
+  assert.equal(applyAcpSessionUpdate(next, update, recover), next);
+  assert.equal(gaps, 1);
+});
+
+test("ACP keeps a provisional view after a standalone figure and across tool updates", () => {
+  const view = '{"type":"ui","version":1}';
+  const update = {
+    sessionUpdate: "agent_message_chunk",
+    itemId: "a-0",
+    generation: 1,
+    sequence: 1,
+    streaming: true,
+    content: { type: "text", text: "[Chart](mekugi:figure/fig_abcd1234)\n" },
+    ui: { revision: 1, start: 0, remove: 0, insert: view },
+  };
+  let state = applyAcpSessionUpdate(createAcpProjectionState(), update);
+  assert.equal(projectAcpToEntries(state, {}).at(-1).ui.view, view);
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "later",
+    title: "Later",
+  });
+  state = applyAcpSessionUpdate(state, {
+    ...update,
+    sequence: 2,
+    ui: undefined,
+    clear: true,
+    streaming: false,
+    content: { type: "text", text: "Done" },
+  });
+  assert.equal(state.items.length, 2);
+  assert.equal(state.items[0].ui, undefined);
+  assert.equal(state.items[0].text, update.content.text + "Done");
 });

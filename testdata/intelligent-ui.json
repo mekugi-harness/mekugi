@@ -1,0 +1,129 @@
+{
+  "source": "const checks = [{\"name\":\"Build\",\"before\":10,\"after\":13,\"change\":30},{\"name\":\"Tests\",\"before\":8,\"after\":9,\"change\":12.5},{\"name\":\"Lint\",\"before\":20,\"after\":19,\"change\":-5}];\nconst [min,setMin] = useState(10);\nconst slow = checks.filter(c => c.change >= min);\n<Slider label=\"Threshold\" min={0} max={50} step={5} unit=\"%\" value={min} onChange={setMin}/>\n<Text>{slow.length} at or above threshold</Text>\n<BarChart title=\"Slowdown\" data={slow} x=\"name\" y=\"change\" unit=\"%\"/>\n<Table title=\"Check times\" data={slow}/>",
+  "view": {
+    "version": 1,
+    "type": "ui",
+    "title": "",
+    "state": {
+      "min": 10
+    },
+    "bindings": [
+      [
+        "checks",
+        [
+          {
+            "name": "Build",
+            "before": 10,
+            "after": 13,
+            "change": 30
+          },
+          {
+            "name": "Tests",
+            "before": 8,
+            "after": 9,
+            "change": 12.5
+          },
+          {
+            "name": "Lint",
+            "before": 20,
+            "after": 19,
+            "change": -5
+          }
+        ]
+      ],
+      [
+        "slow",
+        {
+          "op": "filter",
+          "args": [
+            {
+              "ref": "checks"
+            },
+            "c",
+            {
+              "op": ">=",
+              "args": [
+                {
+                  "op": "get",
+                  "args": [
+                    {
+                      "ref": "c"
+                    },
+                    "change"
+                  ]
+                },
+                {
+                  "ref": "min"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    ],
+    "nodes": [
+      {
+        "kind": "Slider",
+        "props": {
+          "label": "Threshold",
+          "min": 0,
+          "max": 50,
+          "step": 5,
+          "unit": "%",
+          "value": {
+            "ref": "min"
+          },
+          "onChange": "min"
+        }
+      },
+      {
+        "kind": "Text",
+        "props": {},
+        "children": [
+          {
+            "kind": "Value",
+            "props": {
+              "value": {
+                "op": "get",
+                "args": [
+                  {
+                    "ref": "slow"
+                  },
+                  "length"
+                ]
+              }
+            }
+          },
+          {
+            "kind": "Value",
+            "props": {
+              "value": " at or above threshold"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "BarChart",
+        "props": {
+          "title": "Slowdown",
+          "data": {
+            "ref": "slow"
+          },
+          "x": "name",
+          "y": "change",
+          "unit": "%"
+        }
+      },
+      {
+        "kind": "Table",
+        "props": {
+          "title": "Check times",
+          "columns": ["name", "before", "after", "change"],
+          "data": {
+            "ref": "slow"
+          }
+        }
+      }
+    ]
+  }
+}

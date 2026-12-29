@@ -334,6 +334,15 @@ func TestQuestionFigurePreviewRenderAndFallback(t *testing.T) {
 	}
 }
 
+const previewUI = `{"version":1,"type":"ui","state":{"value":2},"nodes":[{"kind":"Slider","props":{"label":"Replicas","value":{"ref":"value"},"onChange":"value","min":1,"max":5}},{"kind":"Metric","props":{"label":"Capacity","value":{"op":"*","args":[{"ref":"value"},25]},"unit":"req/s"}}]}`
+
+func TestUISnapshotQuestionIntelligentPreview(t *testing.T) {
+	m := figurePreviewDock()
+	m.Current().Choices[0].Preview = figurePreview(previewUI)
+	rows := previewRows(m, new(terminalview.QuestionLayout), 96, 14)
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/question-intelligent-preview.txt", append(rows, "plain after dock"), 96)
+}
+
 func TestUISnapshotQuestionFigurePreviews(t *testing.T) {
 	for _, fixture := range []struct {
 		name  string

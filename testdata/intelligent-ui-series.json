@@ -1,0 +1,130 @@
+{
+  "source": "const rows=[{name:\"Build\",values:[-3,5]}]; <Stack><Heading>Results</Heading>{rows.map(r=><BarChart title={r.name} labels={[\"A\",\"B\"]} delta={true} better=\"higher\"><Series name=\"Change\" values={r.values}/></BarChart>)}</Stack>",
+  "view": {
+    "bindings": [
+      [
+        "rows",
+        [
+          {
+            "name": "Build",
+            "values": [
+              -3,
+              5
+            ]
+          }
+        ]
+      ]
+    ],
+    "nodes": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "kind": "Value",
+                "props": {
+                  "value": "Results"
+                }
+              }
+            ],
+            "kind": "Heading",
+            "props": {}
+          },
+          {
+            "children": [
+              {
+                "kind": "Display",
+                "props": {
+                  "better": "higher",
+                  "delta": true,
+                  "labels": [
+                    "A",
+                    "B"
+                  ],
+                  "series": [
+                    {
+                      "interpretations": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "ref": "#row"
+                              },
+                              "values"
+                            ],
+                            "op": "get"
+                          },
+                          "#n",
+                          {
+                            "args": [
+                              {
+                                "ref": "#n"
+                              },
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "ref": "#n"
+                                      },
+                                      0
+                                    ],
+                                    "op": ">"
+                                  },
+                                  "favorable",
+                                  "unfavorable"
+                                ],
+                                "op": "?:"
+                              },
+                              "neutral"
+                            ],
+                            "op": "?:"
+                          }
+                        ],
+                        "op": "map"
+                      },
+                      "name": "Change",
+                      "values": {
+                        "args": [
+                          {
+                            "ref": "#row"
+                          },
+                          "values"
+                        ],
+                        "op": "get"
+                      }
+                    }
+                  ],
+                  "title": {
+                    "args": [
+                      {
+                        "ref": "#row"
+                      },
+                      "name"
+                    ],
+                    "op": "get"
+                  },
+                  "type": "bar",
+                  "version": 1
+                }
+              }
+            ],
+            "kind": "Repeat",
+            "props": {
+              "as": "#row",
+              "data": {
+                "ref": "rows"
+              }
+            }
+          }
+        ],
+        "kind": "Stack",
+        "props": {}
+      }
+    ],
+    "state": {},
+    "title": "",
+    "type": "ui",
+    "version": 1
+  }
+}

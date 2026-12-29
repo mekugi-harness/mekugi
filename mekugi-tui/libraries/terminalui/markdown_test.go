@@ -134,3 +134,34 @@ func plainLines(lines []string) []string {
 	}
 	return plain
 }
+
+func TestAnswerMath(t *testing.T) {
+	for _, tc := range []struct {
+		source, want string
+		live         bool
+	}{
+		{`Area $A = \pi r^2$ and $x_{12}^{-3}$.`, `Area A = π r² and x₁₂⁻³.`, false},
+		{`$$F = m \times a$$`, `F = m × a`, false},
+		{"$$\nx_1 \\leq x_2\n$$", "x₁ ≤ x₂", false},
+		{`Keep $\frac{x^2+1}{y}$`, `Keep \frac{x^2+1}{y}`, false},
+		{`Prices $10 and $20`, `Prices $10 and $20`, true},
+		{`Pending $\frac{x^2+1}{`, `Pending …`, true},
+		{"Pending\n$$\n\\frac{x^2+1}{", "Pending\n…", true},
+		{`Pending $\frac{x^2+1}{`, `Pending $\frac{x^2+1}{`, false},
+		{"`" + `$\pi r^2$` + "`", `$\pi r^2$`, false},
+	} {
+		p := terminalui.Painter{StreamingAnswer: tc.live}
+		got := ansi.Strip(strings.Join(p.MarkdownAnswer(tc.source, 80, nil), "\n"))
+		if got != tc.want {
+			t.Errorf("source %q: got %q, want %q", tc.source, got, tc.want)
+		}
+	}
+	p := terminalui.Painter{}
+	if got := ansi.Strip(strings.Join(p.Markdown(`$x^2$`, 32, false), "\n")); got != "$x^2$" {
+		t.Fatalf("ordinary input changed: %s", got)
+	}
+	source := "```latex\n" + `$\pi r^2$` + "\n```"
+	if got := ansi.Strip(strings.Join(p.MarkdownAnswer(source, 32, nil), "\n")); !strings.Contains(got, `$\pi r^2$`) {
+		t.Fatalf("fenced example changed: %s", got)
+	}
+}

@@ -1,3 +1,4 @@
+import { markdownMath } from "./math";
 import MarkdownIt, { type Env, type Token } from "markdown-it";
 
 export const markdownImages = Symbol("markdownImages");
@@ -55,6 +56,19 @@ function createMarkdown(breaks: boolean) {
   // Code spans and bare prose naming a file become candidates; Markdown.svelte
   // links those the workspace confirms.
   instance.core.ruler.push("file_candidates", (state) => {
+    // Local view expressions may include the reader's input. Never turn
+    // them into image requests, file lookups or actionable links.
+    if (state.env?.localOnly) {
+      for (const token of state.tokens) {
+        for (const child of token.children ?? []) {
+          if (["image", "link_open", "link_close"].includes(child.type)) {
+            child.type = "text";
+            child.attrs = [];
+          }
+        }
+      }
+      return;
+    }
     if (state.env?.plainOperands) return;
     const candidate = (path: string, inner: Token[]) => {
       const open = new state.Token("file_candidate_open", "span", 1);
@@ -145,6 +159,8 @@ function createMarkdown(breaks: boolean) {
 
 const md = createMarkdown(false);
 const mdBreaks = createMarkdown(true);
+markdownMath(md);
+markdownMath(mdBreaks);
 const mdUser = createMarkdown(false);
 // An unmarked line after a user quote belongs to the user's own message.
 mdUser.block.ruler.before(
@@ -159,6 +175,162 @@ mdUser.block.ruler.before(
 // An unterminated Markdown fence can contain an example of a reply frame.
 export function endsInFence(text: string): boolean {
   return md.parse(text, {}).at(-1)?.type === "fence";
+}
+
+type AnswerPart = { text: string } | { view: string };
+type AssistantBlocksResult = { parts: AnswerPart[]; context: Env };
+
+type AssistantBlocksState = {
+  prefix: string;
+  parts: AnswerPart[];
+  views: number;
+  base: Env | undefined;
+  refs: NonNullable<Env["references"]>;
+};
+
+function mergeReferences(base: Env | undefined, refs: NonNullable<Env["references"]>): Env {
+  const baseRefs =
+    base && typeof base.references === "object" && base.references ? base.references : {};
+  return { ...base, references: { ...baseRefs, ...refs } };
+}
+
+function parseAssistantBlocks(
+  text: string,
+  context: Env | undefined,
+  state?: AssistantBlocksState,
+): AssistantBlocksResult | undefined {
+  if (!text.includes("mekugi-view")) {
+    if (state) {
+      state.prefix = "";
+      state.parts = [];
+      state.views = 0;
+      state.base = context;
+      state.refs = {};
+    }
+    return;
+  }
+  const source = text.replace(/\r\n?/g, "\n");
+  const reusable = Boolean(
+    state && state.prefix && state.base === context && source.startsWith(state.prefix),
+  );
+  const baseParts = reusable ? state!.parts : [];
+  let count = reusable ? state!.views : 0;
+  const parseEnv = reusable
+    ? mergeReferences(context, state!.refs)
+    : context
+      ? {
+          ...context,
+          ...(context.references ? { references: { ...context.references } } : {}),
+        }
+      : {};
+  const tail = reusable ? source.slice(state!.prefix.length) : source;
+  if (!tail) {
+    return baseParts.length ? { parts: baseParts, context: parseEnv } : undefined;
+  }
+
+  // Find fences and link definitions without re-running inline parsing,
+  // linkification or file discovery on every streamed fragment.
+  const tokens: Token[] = [];
+  md.block.parse(tail, md, parseEnv, tokens);
+  const lines = tail.split("\n");
+  const added: AnswerPart[] = [];
+  let start = 0;
+  let sealedLines = 0;
+  let sealedCount = count;
+  let sealedLen = 0;
+  function prose(end: number) {
+    const part = lines.slice(start, end).join("\n");
+    if (part.trim()) added.push({ text: part });
+  }
+  if (count < 8) {
+    for (const token of tokens) {
+      if (
+        token.type !== "fence" ||
+        token.level ||
+        token.info.trim() !== "mekugi-view" ||
+        token.markup !== "```" ||
+        !token.map
+      )
+        continue;
+      const [first, end] = token.map;
+      if (!/^ {0,3}`{3,}[ \t]*$/.test(lines[end - 1])) continue;
+      prose(first);
+      added.push({ view: token.content.trim() });
+      start = end;
+      count++;
+      // Only seal past a closing fence once a newline follows it, so trailing
+      // characters appended to an EOF fence line still re-evaluate cleanly.
+      if (end < lines.length) {
+        sealedLines = end;
+        sealedCount = count;
+        sealedLen = added.length;
+      }
+      if (count === 8) break;
+    }
+  }
+  if (!baseParts.length && !added.length) {
+    if (state) {
+      state.prefix = "";
+      state.parts = [];
+      state.views = 0;
+      state.base = context;
+      state.refs = {};
+    }
+    return;
+  }
+  if (state) {
+    if (sealedLines > 0) {
+      const sealedSlice = lines.slice(0, sealedLines).join("\n") + "\n";
+      const nextPrefix = (reusable ? state.prefix : "") + sealedSlice;
+      const prefixEnv = reusable
+        ? mergeReferences(context, state.refs)
+        : context
+          ? {
+              ...context,
+              ...(context.references ? { references: { ...context.references } } : {}),
+            }
+          : {};
+      // Record reference definitions that belong strictly to the sealed prefix
+      // so later replacements or trailing ref edits stay accurate.
+      const prefixTokens: Token[] = [];
+      md.block.parse(sealedSlice, md, prefixEnv, prefixTokens);
+      state.prefix = nextPrefix;
+      state.parts = [...baseParts, ...added.slice(0, sealedLen)];
+      state.views = sealedCount;
+      state.base = context;
+      state.refs =
+        prefixEnv.references && typeof prefixEnv.references === "object"
+          ? { ...prefixEnv.references }
+          : {};
+    } else if (!reusable) {
+      state.prefix = "";
+      state.parts = [];
+      state.views = 0;
+      state.base = context;
+      state.refs = {};
+    }
+  }
+  prose(lines.length);
+  const parts = baseParts.length ? [...baseParts, ...added] : added;
+  return { parts, context: parseEnv };
+}
+
+export function createAssistantBlocksParser() {
+  const state: AssistantBlocksState = {
+    prefix: "",
+    parts: [],
+    views: 0,
+    base: undefined,
+    refs: {},
+  };
+  return (text: string, context?: Env) => parseAssistantBlocks(text, context, state);
+}
+
+// Use the document parser's actual block boundaries. Examples inside
+// longer fences, quotes, and lists stay Markdown. A partial fence isn't
+// a committed view, even if its body already looks like complete JSON.
+export function assistantBlocks(text: string, context?: Env) {
+  return parseAssistantBlocks(text, context);
 }
 
 // Sections share their original document's link definitions.
@@ -191,11 +363,15 @@ function cachedRender(cache: Map<string, string>, key: string, render: () => str
   return value;
 }
 
-export const block = (text: string, context?: Env, breaks = false) =>
-  context
-    ? (breaks ? mdBreaks : md).render(text, context)
+export const block = (text: string, context?: Env, breaks = false, streaming = false) =>
+  context || streaming
+    ? (breaks ? mdBreaks : md).render(text, {
+        ...context,
+        math: true,
+        mathTail: streaming ? text.trimEnd() : undefined,
+      })
     : cachedRender(blockCache, (breaks ? "1:" : "0:") + text, () =>
-        (breaks ? mdBreaks : md).render(text),
+        (breaks ? mdBreaks : md).render(text, { math: true }),
       );
 export const inline = (text: string, context?: Env) =>
   context

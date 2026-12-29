@@ -14,7 +14,7 @@ import (
 // Follow-ups belong to the reply at the bottom, not the editable draft.
 func (m *Main) showFollowUps(transcript *activityui.View) bool {
 	v := m.session
-	return len(v.FollowUps) != 0 && transcript.Following && !transcript.Empty() &&
+	return len(v.FollowUps) != 0 && transcript.Following && !transcript.AnswerFocused() && !transcript.Empty() &&
 		v.ReadOnly == sessionpresentation.Editable && !v.Admission.ReadOnly &&
 		v.Questions.Call == nil && v.Questions.Count == 0 && v.Approvals.Count == 0 &&
 		!m.Menu.Open() && !m.BTW.Open() && !m.Keybindings

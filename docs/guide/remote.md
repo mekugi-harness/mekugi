@@ -385,13 +385,17 @@ Deleting the conversation through Mekugi removes its saved records.
 If no matching record exists, the transcript marks the command as
 unavailable. Stop requires a matching live cell reported by Devbox.
 
-For Gemini wake-ups, run the connector and the default gRPC Devbox as
-the same user on the same host. Update both Devbox and Mekugi MCP, then
-reconnect the app in Gemini so it sees the new tool arguments. With
-Mekugi context enabled, each prompt includes a one-turn ticket. Devbox
-records the ticket, reminder label and deadline in the user's Mekugi
-state under `devbox-wakeups/`. Only a matching receipt arms the timer.
-A time quoted in a Gemini reply cannot schedule a wake-up.
+Inline interactive answers don't require a tool call. For Gemini
+wake-ups, async questions and messages, run the connector and the
+default gRPC Devbox as the same user on the same host. Update Devbox
+and Mekugi MCP, then reconnect the app in Gemini to see the new tools.
+
+With **Mekugi context** enabled, each prompt includes a one-turn ticket.
+Devbox records accepted calls in the user's Mekugi state under
+`devbox-messages/` and `devbox-wakeups/`. These receipts associate
+messages, choices and previews with the right turn on replay. Only a
+matching wake-up receipt arms the timer. A time quoted in a Gemini
+reply cannot schedule a wake-up.
 
 ### Feature scope compared to native Codex
 
@@ -402,8 +406,9 @@ features:
   selection in **New thread**, server-owned sessions across reconnects,
   paginated history loading, live approvals, message queueing and steering,
   turn cancellation, model/config pickers and usage display (when reported by
-  the agent), inline figures and reports, and (for `agy` / Code Mode MCP)
-  structured execution receipts and async questions. Agents that advertise
+  the agent), and interactive answers. Antigravity and Gemini Web also
+  support async questions and messages through Code Mode. Antigravity
+  supports structured execution receipts. Agents that advertise
   audio input receive audio directly. Agents that accept embedded files can
   receive other binary uploads, including video, as resources. Gemini Web
   uploads them to the selected account. ACP's pending queue holds up to

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	conversationmodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
@@ -65,7 +66,7 @@ func Side(view conversationmodel.SideView, painter *terminalui.Painter, status s
 		for _, item := range items {
 			scope++
 			painter.CopyScope = scope
-			for _, row := range painter.Markdown(item.Text, body, false) {
+			for _, row := range figureview.Answer(painter, item.Text, body, nil) {
 				add(rail, row)
 			}
 		}
@@ -75,6 +76,11 @@ func Side(view conversationmodel.SideView, painter *terminalui.Painter, status s
 		exchange(previous.Question, previous.AttachmentNotice, previous.Failure, previous.Answer)
 	}
 	exchange(view.Question, view.AttachmentNotice, failure, view.Answer)
+	if view.DraftView != "" {
+		for _, row := range figureview.Render(painter, &figureview.Figure{Kind: "ui", Frozen: view.DraftView}, body) {
+			add(rail, row)
+		}
+	}
 	frame.AnswerRows = max(0, height-len(rows)-1)
 	frame.Scroll = min(frame.Scroll, max(0, len(gutters)-frame.AnswerRows))
 	end := len(gutters) - frame.Scroll

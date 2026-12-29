@@ -137,7 +137,7 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     std::fs::write(workspace.join("dot.png"), png_bytes).unwrap();
 
     // Run exec cell exercising fs.writeFile, utils.replaceFile, tools.exec_command,
-    // background + tools.wait_command, tools.view_image + image(), and figure(spec).
+    // background + tools.wait_command, tools.view_image + image(), and a UI block.
     let code = r#"
 await fs.writeFile("hello.txt", "hello world\n");
 await utils.replaceFile("hello.txt", "world", "mekugi");
@@ -147,7 +147,7 @@ const bg = await tools.exec_command({ cmd: "printf 'bg-ok'", background: true })
 const waited = await tools.wait_command({ session_ids: [bg.session_id], wait_mode: "all" });
 const img = await tools.view_image({ path: "dot.png" });
 image(img.image_url);
-figure({ type: "status", title: "Built-in Check", items: [{ label: "fs", state: "passed" }] });
+ui`<Text>Built-in Check</Text>`;
 text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waited.results[0].output.trim());
 "#;
     let (status, _, call_body) = post_mcp(
@@ -179,7 +179,9 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
         "expected MCP image content block in exec response: {content_blocks:?}"
     );
     assert!(
-        text.contains("Figure saved. Embed it in your reply on its own line as [Figure: Built-in Check](mekugi:figure/fig_"),
+        text.contains(
+            "Figure saved. Embed it in your reply on its own line as [Figure](mekugi:figure/fig_"
+        ),
         "missing saved figure link in output: {text}"
     );
 
@@ -198,7 +200,11 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
         .unwrap();
     assert_eq!(fig_resp.status(), StatusCode::OK);
     let fig_val: Value = fig_resp.json().await.unwrap();
-    assert_eq!(fig_val["title"], "Built-in Check");
+    assert_eq!(fig_val["type"], "ui");
+    assert_eq!(
+        fig_val["nodes"][0]["children"][0]["props"]["value"],
+        "Built-in Check"
+    );
 
     // Verify POST /receipts/lookup auth, miss, and structured ops hit.
     let unauth_receipt = client
@@ -264,12 +270,12 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
 
     let code = r#"
 text(await tools.request_user_input_async({questions:[{
-    question: "Build target?", options: [
-        {label:"Linux", recommended:true, preview_figure:{type:"status",title:"Linux",items:[{label:"amd64",state:"passed"}]}},
+    question: "Build target?", body_ui: "<Heading>Targets</Heading>", options: [
+        {label:"Linux", recommended:true, preview_ui:"<Badge>amd64</Badge>"},
         {label:"macOS",preview:"arm64 bundle"}
     ]
 }]}));
-text(await tools.send_message_to_user_async({message:" Builds are green. "}));
+text(await tools.send_message_to_user_async({message:" Builds are green.\n```mekugi-ui\n<Badge>Passed</Badge>\n``` "}));
 "#;
     let call = async |name: &str, args: Value| {
         let (_,_,body) = post_mcp(&client,&mcp_url,"secret-tok",Some(&sid),None,
@@ -292,7 +298,26 @@ text(await tools.send_message_to_user_async({message:" Builds are green. "}));
         "{output}"
     );
     assert_eq!(q["options"][0]["preview"]["kind"], "figure");
-    assert_eq!(items[1]["text"], "Builds are green.");
+    assert_eq!(
+        q["options"][0]["preview"]["figure"],
+        codex_code_mode::compile_ui("<Badge>amd64</Badge>").unwrap()
+    );
+    let body = codex_code_mode::compile_ui("<Heading>Targets</Heading>").unwrap();
+    let status = codex_code_mode::compile_ui("<Badge>Passed</Badge>").unwrap();
+    assert_eq!(items[0]["text"], format!("```mekugi-view\n{body}\n```"));
+    assert_eq!(
+        items[1]["text"],
+        format!("Builds are green.\n```mekugi-view\n{status}\n```")
+    );
+    for display in [
+        "Build target?",
+        "amd64",
+        "Targets",
+        "Builds are green.",
+        "mekugi-view",
+    ] {
+        assert!(!output.contains(display), "{output}");
+    }
 
     let output = call(
         "exec",

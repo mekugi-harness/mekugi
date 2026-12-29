@@ -1,0 +1,81 @@
+{
+  "source": "const branches=[{label:\"dev\",state:\"failed\"},{label:\"main\",state:\"passed\"}];\nconst [all,setAll]=useState(true);\nconst [name,setName]=useState(\"\");\nconst shown=branches.filter(b=>(all || b.state===\"passed\") && (name===\"\" || b.label===name));\n<Toggle label=\"Show failed builds\" value={all} onChange={setAll}/>\n<Stack>\n  {shown.map(b=><Details label={b.label}><Button onClick={()=>setName(b.label)}>Use {b.label}</Button></Details>)}\n  <Input label=\"Branch\" value={name} onChange={setName}/>\n</Stack>\n<Status title=\"Builds\" items={shown}/>",
+  "view": {
+    "bindings": [
+      ["branches",[{"label":"dev","state":"failed"},{"label":"main","state":"passed"}]],
+      [
+        "shown",
+        {
+          "args": [
+            {"ref":"branches"},
+            "b",
+            {
+              "args": [
+                {
+                  "args": [{"ref":"all"},{"args":[{"args":[{"ref":"b"},"state"],"op":"get"},"passed"],"op":"==="}],
+                  "op": "||"
+                },
+                {
+                  "args": [
+                    {"args":[{"ref":"name"},""],"op":"==="},
+                    {"args":[{"args":[{"ref":"b"},"label"],"op":"get"},{"ref":"name"}],"op":"==="}
+                  ],
+                  "op": "||"
+                }
+              ],
+              "op": "&&"
+            }
+          ],
+          "op": "filter"
+        }
+      ]
+    ],
+    "nodes": [
+      {
+        "kind": "Toggle",
+        "props": {"label":"Show failed builds","onChange":"all","value":{"ref":"all"}}
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "children": [
+                      {"kind":"Value","props":{"value":"Use "}},
+                      {"kind":"Value","props":{"value":{"args":[{"ref":"#row"},"label"],"op":"get"}}}
+                    ],
+                    "kind": "Button",
+                    "props": {"next":{"args":[{"ref":"#row"},"label"],"op":"get"},"onClick":"name"}
+                  }
+                ],
+                "kind": "Details",
+                "props": {"label":{"args":[{"ref":"#row"},"label"],"op":"get"}}
+              }
+            ],
+            "kind": "Repeat",
+            "props": {"as":"#row","data":{"ref":"shown"}}
+          },
+          {"kind":"Input","props":{"label":"Branch","onChange":"name","value":{"ref":"name"}}}
+        ],
+        "kind": "Stack",
+        "props": {}
+      },
+      {
+        "kind": "Display",
+        "props": {
+          "checkOrder": ["failed","blocked","running","pending","cancelled","unknown","skipped","passed"],
+          "items": {"ref":"shown"},
+          "title": "Builds",
+          "type": "status",
+          "version": 1
+        }
+      }
+    ],
+    "state": {"all":true,"name":""},
+    "title": "",
+    "type": "ui",
+    "version": 1
+  }
+}

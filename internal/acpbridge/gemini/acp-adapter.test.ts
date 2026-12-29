@@ -1,6 +1,6 @@
 import { setSystemTime } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GeminiAcpAdapter, selectBestGeminiAccount } from "./acp-adapter";
@@ -302,6 +302,7 @@ let onToolUpdate: ((tool: string, status: string) => void) | undefined;
 let lateReceipt = false;
 let useCompletionTimes = false;
 let cancelOnReceipt: (() => void) | undefined;
+let cancelOnMessage: (() => void) | undefined;
 const emitted: Record<string, unknown>[] = [];
 const renames: { slot: number; payload: unknown }[] = [];
 let hasDevboxMcp = false;
@@ -454,6 +455,7 @@ try {
       if (msg.method === "session/request_permission") permission.resolve();
       const update = msg.params?.update as { rawInput?: { ToolName: string }; status: string };
       if (update?.rawInput) onToolUpdate?.(update.rawInput.ToolName, update.status);
+      if (update && "mekugiItems" in update) cancelOnMessage?.();
       if (msg.method === "session/update" && (msg.params?.update as { rawOutput?: unknown })?.rawOutput) {
         cancelOnReceipt?.();
       }
@@ -688,7 +690,10 @@ try {
 
   // Gemini saves only the method. The authenticated Devbox receipt, not
   // the time quoted by the assistant, drives both live and replay updates.
-  const message = { type: "agentMessage", delivery: "async", id: "notice", text: "Running checks" };
+  const view = '```mekugi-view\n{"version":1,"type":"ui","nodes":[{"kind":"Metric","props":{"label":"Tests","value":7}}]}\n```';
+  const message = { type: "agentMessage", delivery: "async", id: "notice", text: "Running checks\n" + view };
+  const question = { type: "agentMessage", delivery: "async", id: "choice", text: view,
+    questions: [{ id: "q425", question: "Target?" }] };
   const wakePrompt = Promise.withResolvers<string>();
   channel.onPrompt = wakePrompt.resolve;
   const at = new Date(Date.now() + 900_000).toISOString();
@@ -701,7 +706,7 @@ try {
     await mkdir(messages);
     await writeFile(join(messages, ticket[1] + ".jsonl"), [
       JSON.stringify({ turn: "old", items: [{ ...message, text: "wrong" }] }),
-      JSON.stringify({ turn: ticket[2], items: [message] }),
+      JSON.stringify({ turn: ticket[2], items: [message, question] }),
       "{",
     ].join("\n"));
     wakeupTime = Date.now();
@@ -724,7 +729,7 @@ try {
     const messages = (emitted.filter(m => m.method === "session/update") as typeof updates)
       .flatMap(m => m.params.update.mekugiItems ?? [])
       .filter((item: any) => item?.type === "agentMessage");
-    assert.deepEqual(messages, [message]);
+    assert.deepEqual(messages, [message, question]);
     const receipts = (emitted.filter(m => m.method === "session/update") as typeof updates)
       .map(m => m.params.update)
       .filter(u => u.rawInput?.ToolName === "schedule_wakeup" && u.rawOutput?.text);
@@ -750,6 +755,43 @@ try {
     .find(u => u.rawInput?.ToolName === "schedule_wakeup" && u.rawOutput);
   assert.equal(missing?.status, "failed");
   assert.match(missing?.rawOutput?.text ?? "", /did not schedule/);
+  // Stop during publication, before the next recorded question appears.
+  // Only what reached the user may reopen on a later session/load.
+  for (const during of ["live", "finish"]) {
+    const sent = Promise.withResolvers<string>();
+    channel.onPrompt = sent.resolve;
+    channel.beforeReply = sent.promise.then(async text => {
+      const ticket = text.match(/ticket="([a-f0-9]{24}):([a-f0-9]{32})"/)!;
+      await appendFile(join(tempRoot, "devbox-messages", ticket[1] + ".jsonl"),
+        "\n" + [message, question].map(item =>
+          JSON.stringify({ turn: ticket[2], items: [item] })
+        ).join("\n") + "\n");
+    });
+    cancelOnMessage = () => {
+      void cold.handleMessage({ method: "session/cancel", params: { sessionId: sid } });
+    };
+    channel.replies.push(during === "live" ? [toolStatus(1), toolStatus(4), psFrameTextDone] : [psFrameTextDone]);
+    emitted.length = 0;
+    await cold.handleMessage({
+      id: 113, method: "session/prompt",
+      params: { sessionId: sid, prompt: [{ type: "text", text: "Update" }] },
+    });
+    cancelOnMessage = undefined;
+    const delivered = () => (emitted.filter(m => m.method === "session/update") as typeof updates)
+      .flatMap(m => m.params.update.mekugiItems ?? []);
+    assert.deepEqual(delivered(), [message], during);
+    assert.deepEqual(emitted.at(-1)?.result, { stopReason: "cancelled" });
+    emitted.length = 0;
+    const reader = makeJournalAdapter();
+    try {
+      await reader.handleMessage({ jsonrpc: "2.0", id: 114, method: "authenticate" });
+      await reader.handleMessage({ id: 115, method: "session/load", params: { sessionId: sid } });
+      assert.equal(emitted.pop()?.error, undefined);
+      assert.deepEqual(delivered(), [message], during);
+    } finally {
+      reader.close();
+    }
+  }
   wakeupTime = 0;
   await cold.handleMessage({
     jsonrpc: "2.0", id: 65, method: "session/close", params: { sessionId: sid },
@@ -1298,7 +1340,12 @@ try {
           .filter((u) => u.params.update.sessionUpdate === kind)
           .map((u) => u.params.update.content?.text);
       assert.deepEqual(content("agent_thought_chunk"), ["Thinking step..."]);
-      assert.deepEqual(content("agent_message_chunk"), ["Hello", " ", "world\n\n"]);
+      assert.deepEqual(content("agent_message_chunk"), ["Hello", " ", "world\n\n", "Hello world"]);
+      const answers = chunks.filter((u) => u.params.update.sessionUpdate === "agent_message_chunk")
+        .map((u) => u.params.update as Record<string, unknown>);
+      assert.deepEqual(answers.map(a => a.operation), ["append","append","append","replace"]);
+      assert.equal(new Set(answers.map(a => a.answerId)).size, 1);
+      assert.equal(answers.at(-1)?.candidateId, "rc_ps00000000000001");
 
       for (const [path, body] of instructions) {
         assert.equal(ps.text(turn).includes(path), turn === 0);
@@ -1307,6 +1354,7 @@ try {
       }
       assert.ok(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"));
       assert.equal(ps.text(turn).includes(`[Workspace: ${workspace}]`), turn === 0);
+      assert.equal(ps.text(turn).includes("mekugi-ui"), turn === 0);
       assert.match(ps.text(turn), /^\/\/ mekugi-chat:[0-9a-f]{24}$/m);
       assert.ok(ps.text(turn).includes("Never dump base64 or binary blobs via text()"));
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
