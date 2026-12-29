@@ -237,9 +237,35 @@ func TestAgyMcpTitleTracksCurrentTask(t *testing.T) {
 	b.handleAgentNotification("agy", "session/update", jsontext.Value(`{"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"Old provider title"}}`))
 	key := sessionKey{"agy", "s"}
 	b.mu.Lock()
-	got := b.sessions[key].title
-	b.sessions[key].loading = true
+	s := b.sessions[key]
+	got := s.title
+	s.loading = true
+	s.staging = &sessionTranscript{}
 	b.mu.Unlock()
+	update("first", "completed", "Restore drafts")
+	update("second", "completed", "Verify recovery")
+	for _, items := range [][]sessionItem{s.items, s.staging.items} {
+		for i, want := range []struct{ from, to string }{
+			{"null", "Restore drafts"},
+			{`"Restore drafts"`, "Verify recovery"},
+		} {
+			if len(items) <= i {
+				t.Fatalf("missing title change %d", i)
+			}
+			var changes []struct {
+				Type string         `json:"type"`
+				ID   string         `json:"id"`
+				From jsontext.Value `json:"from"`
+				To   string         `json:"to"`
+			}
+			item := items[i]
+			if json.Unmarshal(item.MekugiItems, &changes) != nil || len(changes) != 1 ||
+				changes[0].Type != "titleChange" || changes[0].ID != item.ToolCallID ||
+				string(changes[0].From) != want.from || changes[0].To != want.to {
+				t.Fatalf("unexpected title change for %s: %s", item.ToolCallID, item.MekugiItems)
+			}
+		}
+	}
 	if got != "Verify recovery" {
 		t.Fatal(got)
 	}

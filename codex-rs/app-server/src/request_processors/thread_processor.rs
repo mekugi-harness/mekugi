@@ -7517,8 +7517,28 @@ pub(super) async fn set_thread_name(
     thread_id: ThreadId,
     name: String,
     request: Option<ConnectionRequestId>,
-) -> Result<(), JSONRPCErrorError> {
+) -> Result<Option<String>, JSONRPCErrorError> {
     let _permit = list.acquire_exclusive().await?;
+    // Read under the same permit as manual renames. Only tool calls need a transcript.
+    let previous = if request.is_none() {
+        let stored = manager
+            .thread_store()
+            .read_thread(StoreReadThreadParams {
+                thread_id,
+                include_archived: false,
+                include_history: false,
+            })
+            .await
+            .map_err(|err| thread_store_mutation_error("read thread name", err))?;
+        display_thread_title(
+            stored.history_mode.into(),
+            &stored.preview,
+            stored.name.as_deref(),
+        )
+        .map(str::to_owned)
+    } else {
+        None
+    };
     manager
         .update_thread_metadata(
             thread_id,
@@ -7544,7 +7564,7 @@ pub(super) async fn set_thread_name(
             },
         ))
         .await;
-    Ok(())
+    Ok(previous)
 }
 
 /// Legacy threads can use their preview as a fallback title; don't promote it to an explicit name.

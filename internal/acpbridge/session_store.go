@@ -29,12 +29,13 @@ type sessionUsage struct {
 // singleflight session/load so a failed or canceled reload never wipes
 // previously committed session state.
 type sessionTranscript struct {
-	answers          []*answerSource
-	items            []sessionItem
-	toolIndex        map[string]int
-	usage            *sessionUsage
-	usageRawSize     int64
-	usageSeq         uint64
+	lastToolTitle string
+	answers       []*answerSource
+	items         []sessionItem
+	toolIndex     map[string]int
+	usage         *sessionUsage
+	usageRawSize  int64
+	usageSeq      uint64
 }
 
 // updateSideEffect carries disk-backed enrichment work discovered under b.mu
@@ -52,6 +53,7 @@ type updateSideEffect struct {
 	effectiveWindow     int64
 	refreshRuntime      bool
 	title               string
+	titleItem           *sessionItem
 	providerTitle       bool
 	scheduleWakeup      *SessionWakeup
 	switchProjectCwd    string
@@ -383,24 +385,29 @@ func (s *sessionState) applyUpdateLocked(
 		}
 		var scheduleWakeup *SessionWakeup
 		var switchProjectCwd string
-		if !s.loading && it.Status == "completed" {
-			if _, seen := s.handledSessionTools[u.ToolCallID]; !seen {
+		if it.Status == "completed" {
+			_, seen := s.handledSessionTools[u.ToolCallID]
+			if !seen || s.loading {
 				name, args := extractMcpToolCall(it)
 				var title string
 				switch {
-				case name == "schedule_wakeup":
+				case name == "schedule_wakeup" && !s.loading:
 					scheduleWakeup = extractScheduledWakeupEffect(it, args)
 				case name == "title" && cfg.Kind == "agy":
 					title = extractTitleEffect(it)
+					if s.loading && s.staging != nil && title != "" && len(it.MekugiItems) == 0 {
+						it.recordTitleChange(s.staging.lastToolTitle, title)
+						s.staging.lastToolTitle = title
+					}
 				}
-				if scheduleWakeup != nil || title != "" {
+				if !s.loading && (scheduleWakeup != nil || title != "") {
 					if s.handledSessionTools == nil {
 						s.handledSessionTools = make(map[string]struct{})
 					}
 					s.handledSessionTools[u.ToolCallID] = struct{}{}
-				}
-				if title != "" {
-					return nil, &updateSideEffect{title: title}
+					if title != "" {
+						return nil, &updateSideEffect{title: title, titleItem: it}
+					}
 				}
 			}
 			switchProjectCwd = s.takeCwdChangeLocked(it)
@@ -495,6 +502,19 @@ func (s *sessionState) applyUpdateLocked(
 	}
 
 	return nil, nil
+}
+
+func (it *sessionItem) recordTitleChange(from, to string) {
+	var previous *string
+	if from != "" {
+		previous = &from
+	}
+	it.MekugiItems, _ = json.Marshal([]struct {
+		Type string  `json:"type"`
+		ID   string  `json:"id"`
+		From *string `json:"from"`
+		To   string  `json:"to"`
+	}{{"titleChange", it.ToolCallID, previous, to}})
 }
 
 func extractTitleEffect(item *sessionItem) string {

@@ -1177,6 +1177,8 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		var overrides []sessionOverrideRecord
 		if sideEffect != nil && sideEffect.title != "" {
 			saved := b.sessionOverrides[key]
+			sideEffect.titleItem.recordTitleChange(saved.Title, sideEffect.title)
+			enrichedUpdate, _ = injectFieldIntoJSONObject(paramMap["update"], "mekugiItems", sideEffect.titleItem.MekugiItems)
 			saved.Title = sideEffect.title
 			b.sessionOverrides[key] = saved
 			overrides = b.snapshotSessionOverridesLocked()

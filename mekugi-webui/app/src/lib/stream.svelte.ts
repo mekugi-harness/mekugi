@@ -16,7 +16,7 @@ import {
   textUploadFrames,
   type InitialInput,
 } from "./attachments";
-import { threadStatusToStatus, type Machine } from "./hub.svelte";
+import { provisionalTitle, threadStatusToStatus, type Machine } from "./hub.svelte";
 
 function approvalPolicyValue(policy: AskForApproval | null | undefined): string | null {
   if (typeof policy === "string") return policy;
@@ -790,20 +790,23 @@ export function itemToEntry(
         images: [item.path],
         values: [{ kind: "read", verb: "View", path: item.path }],
       };
+    case "titleChange":
     case "projectSwitch": {
+      const from = item.from ?? "None";
+      const verb = item.type === "titleChange" ? "Title" : "Project";
       const label =
-        item.from && item.to
-          ? `\`${item.from}\` → \`${item.to}\``
+        from && item.to
+          ? `\`${from}\` → \`${item.to}\``
           : item.to
             ? `\`${item.to}\``
-            : item.from
-              ? `\`${item.from}\``
+            : from
+              ? `\`${from}\``
               : undefined;
       return {
         ...base,
         kind: "tool",
         running: live || undefined,
-        values: [{ kind: "op", verb: "Project", label }],
+        values: [{ kind: "op", verb, label }],
       };
     }
     case "imageGeneration": {
@@ -2573,7 +2576,7 @@ export class Stream {
       thread: thread.id,
       modelProvider: thread.modelProvider,
       capabilities: thread.capabilities,
-      title: thread.name || thread.preview || undefined,
+      title: thread.name || provisionalTitle(thread.preview),
       workspace: thread.cwd || undefined,
       started: thread.createdAt ? thread.createdAt * 1000 : undefined,
       model: settings.model ?? thread.model ?? this.session?.model,
@@ -3519,6 +3522,7 @@ export class Stream {
                 "fileChange",
                 "imageView",
                 "projectSwitch",
+                "titleChange",
                 "imageGeneration",
                 "mcpToolCall",
                 "collabAgentToolCall",

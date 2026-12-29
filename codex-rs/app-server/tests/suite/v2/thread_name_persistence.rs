@@ -137,6 +137,8 @@ async fn title_tool_publishes_and_persists_the_current_task() -> Result<()> {
         .send_thread_start_request_with_auto_env(ThreadStartParams::default())
         .await?;
     let ThreadStartResponse { thread, .. } = app.read_response(start).await?;
+    let mut expected = Vec::new();
+    let mut previous = None;
     for (_, title) in steps {
         app.send_turn_start_request(TurnStartParams {
             thread_id: thread.id.clone(),
@@ -169,11 +171,26 @@ async fn title_tool_publishes_and_persists_the_current_task() -> Result<()> {
         let read = app
             .send_thread_read_request(ThreadReadParams {
                 thread_id: thread.id.clone(),
-                include_turns: false,
+                include_turns: true,
             })
             .await?;
         let response: ThreadReadResponse = app.read_response(read).await?;
         assert_eq!(response.thread.name.as_deref(), Some(title));
+        expected.push((previous, title));
+        previous = Some(title);
+        let changes: Vec<_> = response
+            .thread
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.items)
+            .filter_map(|item| match &item.payload {
+                codex_app_server_protocol::ThreadItemPayload::TitleChange { from, to, .. } => {
+                    Some((from.as_deref(), to.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changes, expected);
     }
     assert_eq!(mock.requests().len(), 4);
     Ok(())

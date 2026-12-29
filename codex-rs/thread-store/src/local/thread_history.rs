@@ -660,6 +660,7 @@ WHERE thread_id = ?
             | ThreadItemPayload::AgentMail { .. }
             | ThreadItemPayload::WebSearch(_)
             | ThreadItemPayload::ImageView { .. }
+            | ThreadItemPayload::TitleChange { .. }
             | ThreadItemPayload::ProjectSwitch { .. }
             | ThreadItemPayload::AgentSideQuestion(_)
             | ThreadItemPayload::Sleep(_)

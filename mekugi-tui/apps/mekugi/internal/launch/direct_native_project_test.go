@@ -92,3 +92,28 @@ func TestDirectNativeProjectSwitchTranscript(t *testing.T) {
 		t.Fatalf("transcript did not render project switch:\n%s", screen)
 	}
 }
+
+func TestUISnapshotNativeTitleChange(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	for _, item := range []string{
+		`{"id":"t1","type":"titleChange","from":null,"to":"Restore drafts"}`,
+		`{"id":"t2","type":"titleChange","from":"Restore drafts","to":"Verify recovery"}`,
+	} {
+		params := `{"threadId":"thr-main","turnId":"turn-1","item":` + item + `}`
+		f.notify("item/started", params)
+		f.notify("item/completed", params)
+	}
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		if ev.Frame.Main != nil {
+			for _, entry := range ev.Frame.Main.Entries {
+				for _, val := range entry.Values {
+					if val.Exited && val.Verb == "Title" && strings.Contains(val.Label, "Verify recovery") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+	f.assert("title-change", ev, 100, 12)
+}

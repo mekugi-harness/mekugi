@@ -23,6 +23,25 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const TitleChanges: Story = {
+  args: {
+    entries: [
+      itemToEntry(
+        { id: "first", type: "titleChange", from: null, to: "Restore drafts" },
+        1,
+        1,
+        "turn",
+      )!,
+      itemToEntry(
+        { id: "next", type: "titleChange", from: "Restore drafts", to: "Verify recovery" },
+        2,
+        1,
+        "turn",
+      )!,
+    ],
+  },
+};
+
 const lookup = {
   type: "mcpToolCall",
   server: "docs",

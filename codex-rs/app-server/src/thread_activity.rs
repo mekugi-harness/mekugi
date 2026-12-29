@@ -520,6 +520,7 @@ pub(crate) fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Op
         }
         Item::WebSearch(_) => "Searching the web",
         Item::ImageView { .. } => "Viewing an image",
+        Item::TitleChange { .. } => "Changing title",
         Item::ProjectSwitch { .. } => "Switching project",
         Item::Sleep(_) => "Waiting",
         Item::ImageGeneration(_) => "Generating an image",

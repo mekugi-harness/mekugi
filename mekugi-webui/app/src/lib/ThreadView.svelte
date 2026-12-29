@@ -311,7 +311,10 @@
       ? acpStream.session.title ||
           (acpStream.session.workspace ? basename(acpStream.session.workspace) : undefined) ||
           acpStream.agentLabel
-      : session?.title || (session?.workspace ? basename(session.workspace) : undefined) || id,
+      : session?.title ||
+          machine.sessions?.find((thread) => thread.id === id)?.title ||
+          (session?.workspace ? basename(session.workspace) : undefined) ||
+          id,
   );
   const title = $derived(showingSide ? "One-off" : sessionTitle);
   $effect(() => {

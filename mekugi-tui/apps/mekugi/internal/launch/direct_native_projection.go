@@ -1864,9 +1864,16 @@ func (c *directNativeConnection) projectWireItemLocked(threadID, turnID string, 
 			rec.entry.Images = []string{path}
 		}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
-	case "projectSwitch":
+	case "projectSwitch", "titleChange":
 		from := decodeJSONString(fields["from"])
 		to := decodeJSONString(fields["to"])
+		verb := "Project"
+		if itemType == "titleChange" {
+			verb = "Title"
+			if from == "" {
+				from = "None"
+			}
+		}
 		label := ""
 		switch {
 		case from != "" && to != "":
@@ -1881,7 +1888,7 @@ func (c *directNativeConnection) projectWireItemLocked(threadID, turnID string, 
 			Exited:  complete,
 			Content: activityfeed.Content{
 				Kind:  "op",
-				Verb:  "Project",
+				Verb:  verb,
 				Label: label,
 			},
 		}}
