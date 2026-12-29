@@ -344,11 +344,11 @@ git diff rust-v0.173.0 HEAD
   replies through `child_reply_summary`. Plugin discovery is explicit rather
   than advertised automatically in model context. The managed skills catalog
   uses concise base guidance. Code-mode batching lives in the exec description.
-  Prompts show one interactive fence. `ui.help()` supplies expression
-  limits and component examples. Async messages compile the
-  same fences. Questions accept an interactive `body_ui` above their
-  static choices. Nested calls deliver views after validation, not
-  from streamed JavaScript.
+  Prompts favor a `mekugi-ui` diagram over text art for workflows.
+  `ui.help()` supplies expression limits and component examples.
+  Async messages compile the same fences. Questions accept an
+  interactive `body_ui` above their static choices. Nested calls deliver
+  views after validation, not from streamed JavaScript.
   Requested exports remain standalone files.
   Astra defaults to a stripped prompt that delegates routine choices,
   reuses existing authorization and distinguishes optional clarification
