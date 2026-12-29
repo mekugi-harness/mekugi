@@ -15,6 +15,24 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
+- The built-in `gemini-web` provider streams Task responses through the
+  native turn. It uses a bundled Bun adapter, not a Responses endpoint.
+  `model/list` accepts provider and account selection and returns optional
+  account limits. Native threads expose optional provider capabilities.
+  A local state migration binds the account and remote cursor to a
+  thread. Reset rotates the remote conversation without a summary.
+  Fork, side threads, rollback and revert are unavailable on this route.
+  Gemini Web uses the native context window and reset settings, with a
+  maximum of 1,000,000 tokens. It omits permission instructions without
+  changing enforcement and skips unchanged hook guidance on resume.
+  Idle resets mark the initial context in local history so the first turn
+  can refresh stale catalogs without replacing retained inputs.
+- Samples without provider counts refresh the context estimate without
+  adding to cumulative usage or reporting estimated throughput.
+- A turn-scoped Devbox ticket admits local Code Mode calls through a
+  private socket. Only Devbox admits `receipt` in an `exec` pragma. The
+  native turn executes the call and retains the usual receipt IDs.
+  An empty workspace file query lists completion candidates.
 - Code mode is streamlined into a minimal harness: `code_mode_only` and
   `code_mode_tool_search` toggles are removed (code mode is always enabled
   and deferred tools are discovered via `ALL_TOOLS` instead of
