@@ -109,3 +109,4 @@ extensions/*/dist/
 # Go manifests staged for local sandbox kit builds
 /sandbox-kit/go.mod
 /sandbox-kit/go.sum
+/sandbox-kit/package.json

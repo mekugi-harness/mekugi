@@ -266,6 +266,17 @@ cargo build --offline --target-dir second
 test ! -s "$CARGO_CAS_LOG"
 SCRIPT
 
+# Visual hooks use the full Chromium channel from the WebUI's Playwright pin.
+RUN --mount=type=bind,source=package.json,target=/tmp/webui-package.json \
+    --mount=type=tmpfs,target=/tmp/npm \
+    set -eu; \
+    version=$(node -p "require('/tmp/webui-package.json').devDependencies.playwright"); \
+    npm --cache /tmp/npm install --prefix "$HOME/.local/share/mekugi-browser" \
+      --no-audit --no-fund "playwright@$version"; \
+    cd "$HOME/.local/share/mekugi-browser"; \
+    node_modules/.bin/playwright install chromium --no-shell; \
+    "$(node -p "require('playwright').chromium.executablePath()")" --version
+
 # Bake the locked modules into the agent's default cache. Keep manifest
 # changes below the toolchain layers and the seed outside runtime mounts.
 COPY --chown=agent:agent go.mod go.sum /home/agent/.local/share/mekugi-go/

@@ -50,12 +50,12 @@ Run `mekugi-sync-harness-tools` during sandbox prep to refresh `kantei`,
 `SHA256SUMS.txt` manifests (1-hour cache, SHA256-verified, non-fatal fallback
 to the baked baseline on network failure).
 
-The kit includes WebP tools, Z3, protoc, `cargo-cas-launch`, Chromium
-system libraries, Xvfb, and DejaVu, Liberation, CJK and emoji fonts.
-Install the browser matching the checkout with
-`bunx playwright install chromium` from `mekugi-webui/app` after installing
-project dependencies. The optional `/home/agent/.cache/ms-playwright`
-volume keeps browser downloads separate from the image.
+The kit includes WebP tools, Z3, protoc, `cargo-cas-launch`, Xvfb, and
+DejaVu, Liberation, CJK and emoji fonts. Story and gallery hooks use
+Chromium installed for the WebUI’s pinned Playwright version. Leave
+`/home/agent/.cache/ms-playwright` unmounted so the image copy is visible.
+For a checkout with a different pin, run `bunx playwright install chromium`
+in `mekugi-webui/app` after installing project dependencies.
 
 Browser-based WebUI tests (`MEKUGI_TEST_WEBUI_BROWSER=1`) require Chrome and
 `agent-browser`, which are not bundled in this image.
@@ -91,12 +91,12 @@ sbx run docker.io/yusing/mekugi-dev:latest --cpus 8 --memory 16g .
 
 Or override the kit's `memory` argument directly with `--kit-arg memory=16g`.
 
-The image includes the Go modules pinned by the repository. To test or
+The image uses the repository’s Go and Playwright pins. To test or
 build the kit locally, stage the manifests in its build context first,
 as CI does. Run from the repository root:
 
 ```sh
-cp go.mod go.sum sandbox-kit/
+cp go.mod go.sum mekugi-webui/app/package.json sandbox-kit/
 sbx run ./sandbox-kit .
 ```
 
@@ -115,12 +115,12 @@ annotation (the classic `docker` driver can drop manifest annotations):
 ```sh
 docker buildx create --name kit-builder --driver docker-container --bootstrap
 docker login
-cp go.mod go.sum sandbox-kit/
+cp go.mod go.sum mekugi-webui/app/package.json sandbox-kit/
 docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.5.0 \
+  --tag docker.io/yusing/mekugi-dev:1.6.0 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -132,14 +132,14 @@ Override any pinned toolchain version at build time with `--build-arg`, using
 the kit argument name declared in `mekugi-dev.yaml`:
 
 ```sh
-cp go.mod go.sum sandbox-kit/
+cp go.mod go.sum mekugi-webui/app/package.json sandbox-kit/
 docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.101.0 \
-  --tag docker.io/yusing/mekugi-dev:1.5.0 \
+  --tag docker.io/yusing/mekugi-dev:1.6.0 \
   --push
 ```
 
