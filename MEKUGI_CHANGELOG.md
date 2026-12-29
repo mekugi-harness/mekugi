@@ -62,7 +62,9 @@ git diff rust-v0.173.0 HEAD
   `schedule_wakeup`). Async questions, messages and `cd(path)` are
   nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
   sibling `codex-code-mode-host` for bundled ACP sessions. It persists
-  structured execution receipts in `<figure_dir>/receipts/`. Async
+  structured execution receipts in `<figure_dir>/receipts/`. Frozen views
+  travel in those receipts, not separate files or Markdown links. The
+  helper does not expose a figure download route. Async
   results include a receipt ID instead of repeating compiled messages,
   question bodies and previews in model output.
   `codex-code-mode` exposes the MCP session, async tool validation and
