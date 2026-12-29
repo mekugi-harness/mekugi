@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -121,7 +122,10 @@ func (c *directNativeConnection) handlePermissions(ctx context.Context, mainID, 
 		}
 		for _, profile := range response.Data {
 			choices = append(choices, completion.Choice{
-				Name: profile.ID, Display: profile.Label, Description: profile.Description, Unavailable: !profile.Allowed,
+				Name:        profile.ID,
+				Display:     profile.Label,
+				Description: cmp.Or(profile.Description, defaultPermissionDescription(profile.ID)),
+				Unavailable: !profile.Allowed,
 			})
 		}
 		if response.NextCursor == "" {
@@ -159,10 +163,51 @@ func (c *directNativeConnection) markCurrentPermissionsLocked(choices []completi
 	}
 }
 
-var directApprovalChoices = []completion.Choice{
-	{Name: "untrusted", Display: "Untrusted", Description: "Ask before untrusted commands and tools"},
-	{Name: "on-request", Display: "On request", Description: "Ask when a command or tool needs approval"},
-	{Name: "never", Display: "Never", Description: "Auto-approve without asking", Danger: true},
+func defaultPermissionDescription(id string) string {
+	switch id {
+	case ":read-only":
+		return "Read-only; approvals apply"
+	case ":workspace":
+		return "Workspace; approvals apply"
+	case ":danger-full-access":
+		return "Unrestricted; approvals apply"
+	default:
+		return ""
+	}
+}
+
+func isAutoReview(reviewer string) bool {
+	return reviewer == "auto_review" || reviewer == "guardian_subagent"
+}
+
+func approvalModeSummary(policy, reviewer string) string {
+	switch policy {
+	case "never":
+		return "No approvals"
+	case "on-request":
+		if isAutoReview(reviewer) {
+			return "Auto review"
+		}
+		return "On request"
+	case "untrusted":
+		return "Untrusted"
+	default:
+		return policy
+	}
+}
+
+func directApprovalChoicesFor(reviewer string) []completion.Choice {
+	onRequestLabel := "On request"
+	onRequestDesc := "Ask when a command or tool needs approval"
+	if isAutoReview(reviewer) {
+		onRequestLabel = "Auto review"
+		onRequestDesc = "Guardian auto-reviews commands and tools needing approval"
+	}
+	return []completion.Choice{
+		{Name: "untrusted", Display: "Untrusted", Description: "Ask before untrusted commands and tools"},
+		{Name: "on-request", Display: onRequestLabel, Description: onRequestDesc},
+		{Name: "never", Display: "Never", Description: "Never ask for approval; sandbox restrictions still apply", Danger: true},
+	}
 }
 
 func (c *directNativeConnection) handleApprovalMode(ctx context.Context, mainID, args string) error {
@@ -189,7 +234,7 @@ func (c *directNativeConnection) handleApprovalMode(ctx context.Context, mainID,
 	if mainID != c.mainThread {
 		return sessionpresentation.ErrStaleIntent
 	}
-	choices := slices.Clone(directApprovalChoices)
+	choices := directApprovalChoicesFor(c.approvalsReviewer)
 	c.markCurrentApprovalLocked(choices)
 	c.openSettingsMenuLocked(mainID, "/approval", choices)
 	return nil
@@ -316,6 +361,8 @@ func (c *directNativeConnection) applyPermissions(ctx context.Context, mainID st
 			c.setFeedbackLocked("Remote write guard: "+state, false)
 		} else if change.profile == "" && (change.policy != "" || change.reviewer != "") {
 			c.setFeedbackLocked("Main's approval mode applies from the next turn", false)
+		} else if c.approvalPolicy != "" && change.policy == "" {
+			c.setFeedbackLocked("Main's permissions apply from the next turn (approvals: "+approvalModeSummary(c.approvalPolicy, c.approvalsReviewer)+")", false)
 		} else {
 			c.setFeedbackLocked("Main's permissions apply from the next turn", false)
 		}

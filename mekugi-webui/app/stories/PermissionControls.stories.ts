@@ -33,7 +33,7 @@ export const GuardOn: Story = {
     await expect(await page.findByRole("option", { name: /audit/ })).toHaveAttribute(
       "data-disabled",
     );
-    await userEvent.click(page.getByRole("option", { name: "Read only" }));
+    await userEvent.click(page.getByRole("option", { name: /^Read only/ }));
     await expect(args.onchange).toHaveBeenCalledWith({ permissions: ":read-only" });
     await waitFor(() => expect(page.queryByRole("listbox")).toBeNull());
     await userEvent.click(page.getByRole("combobox", { name: "Approval" }));
@@ -43,6 +43,18 @@ export const GuardOn: Story = {
 };
 export const GuardOff: Story = {
   args: { guard: false, profile: ":danger-full-access", approvalPolicy: "never" },
+};
+export const FullAccessAutoReview: Story = {
+  args: {
+    guard: true,
+    profile: ":danger-full-access",
+    approvalPolicy: "on-request",
+    approvalsReviewer: "auto_review",
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(page.getByRole("combobox", { name: "Approval" })).toHaveTextContent("Auto review");
+  },
 };
 export const Unavailable: Story = {
   args: { guard: null, profile: ":read-only", approvalPolicy: "untrusted" },

@@ -2193,7 +2193,11 @@ test("a project switch updates only the matching live thread", async () => {
 test("approvalPolicy syncs from thread/resume, thread/settings/updated, and updateSettings", async () => {
   const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
   const machine = fakeMachine({
-    "thread/resume": () => ({ thread, approvalPolicy: "on-request" }),
+    "thread/resume": () => ({
+      thread,
+      approvalPolicy: "on-request",
+      approvalsReviewer: "auto_review",
+    }),
     "thread/subtree/list": () => ({ data: [] }),
     "thread/settings/update": () => ({}),
   });
@@ -2201,11 +2205,16 @@ test("approvalPolicy syncs from thread/resume, thread/settings/updated, and upda
   stream.connect(thread.id, machine);
   await stream.refresh();
   assert.equal(stream.session.approvalPolicy, "on-request");
+  assert.equal(stream.session.approvalsReviewer, "auto_review");
   machine.emitNotification({
     method: "thread/settings/updated",
-    params: { threadId: thread.id, threadSettings: { approvalPolicy: "never" } },
+    params: {
+      threadId: thread.id,
+      threadSettings: { approvalPolicy: "never", approvalsReviewer: "user" },
+    },
   });
   assert.equal(stream.session.approvalPolicy, "never");
+  assert.equal(stream.session.approvalsReviewer, "user");
   const control = new ThreadControl();
   control.connect(thread.id, machine, thread.id);
   assert.equal(await control.updateSettings({ approvalPolicy: "untrusted" }), undefined);

@@ -271,6 +271,7 @@ type directNativeConnection struct {
 	permissionProfile        string
 	remoteWriteGuard         *bool
 	approvalPolicy           string
+	approvalsReviewer        string
 	sandboxPolicy            string
 	instructionSources       []string
 	busy                     bool
@@ -788,6 +789,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 	c.permissionProfile = ""
 	c.remoteWriteGuard = response.RemoteWriteGuard
 	c.approvalPolicy = directApprovalLabel(response.ApprovalPolicy)
+	c.approvalsReviewer = response.ApprovalsReviewer
 	c.sandboxPolicy = response.Sandbox.Type
 	c.instructionSources = response.InstructionSources
 	if response.ActivePermissionProfile != nil {
@@ -1451,6 +1453,7 @@ type directThreadStartResponse struct {
 	ActivePermissionProfile *directPermissionProfile `json:"activePermissionProfile"`
 	RemoteWriteGuard        *bool                    `json:"remoteWriteGuard"`
 	ApprovalPolicy          jsontext.Value           `json:"approvalPolicy"`
+	ApprovalsReviewer       string                   `json:"approvalsReviewer"`
 	Sandbox                 directSandboxPolicy      `json:"sandbox"`
 	InstructionSources      []string                 `json:"instructionSources"`
 	Cwd                     string                   `json:"cwd"`

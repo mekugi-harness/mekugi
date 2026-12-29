@@ -89,6 +89,7 @@ export type InitialInput = {
     | "serviceTier"
     | "activePermissionProfile"
     | "approvalPolicy"
+    | "approvalsReviewer"
     | "remoteWriteGuard"
   >;
   text: string;

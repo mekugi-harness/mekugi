@@ -269,6 +269,7 @@ export type Session = {
   serviceTier?: string;
   permissionProfile?: string | null;
   approvalPolicy?: string | null;
+  approvalsReviewer?: string | null;
   remoteWriteGuard?: boolean | null;
 };
 

@@ -1,5 +1,7 @@
 <script lang="ts">
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import type { FollowUpActions } from "./protocol";
   import { errorText } from "./transport";
   import Alert from "./ui/Alert.svelte";
@@ -15,19 +17,31 @@
   } = $props();
 
   let preview = $state<string>();
-  let sending = $state(false);
+  let sendingAction = $state<{ label: string; query: string }>();
   let error = $state<string>();
+  let failedLabel = $state<string>();
 
-  async function send(query: string) {
+  const sending = $derived(sendingAction !== undefined);
+  const previewAction = $derived(
+    preview ? group.actions.find((action) => action.query === preview) : undefined,
+  );
+
+  async function send(label: string, query: string) {
     if (!onsend || sending) return;
-    sending = true;
+    sendingAction = { label, query };
     error = undefined;
+    failedLabel = undefined;
     try {
-      error = await onsend(query);
+      const failure = await onsend(query);
+      if (failure) {
+        error = failure;
+        failedLabel = label;
+      }
     } catch (failure) {
       error = errorText(failure, true);
+      failedLabel = label;
     } finally {
-      sending = false;
+      sendingAction = undefined;
     }
   }
 </script>
@@ -39,30 +53,55 @@
   <div role="group" aria-label="Follow-up actions" class="flex flex-wrap gap-2">
     {#each group.actions as { label, query }}
       {@const direct = label === query}
+      {@const expanded = !direct && !!onsend && preview === query}
+      {@const activeSending = sendingAction?.query === query}
       <button
         type="button"
         class={followUpChip}
         disabled={!onsend || sending}
-        aria-expanded={direct ? undefined : !!onsend && preview === query}
+        aria-expanded={direct ? undefined : expanded}
+        aria-busy={activeSending || undefined}
+        title={onsend
+          ? direct
+            ? "Send reply"
+            : expanded
+              ? "Hide reply preview"
+              : "Preview reply before sending"
+          : undefined}
         onclick={() => {
           error = undefined;
-          if (direct) void send(query);
+          failedLabel = undefined;
+          if (direct) void send(label, query);
           else preview = preview === query ? undefined : query;
         }}
       >
         <span class="wrap-anywhere whitespace-pre-wrap">{label}</span>
-        {#if onsend}<ArrowUpRight size={15} class="shrink-0 text-muted" />{/if}
+        {#if onsend}
+          {#if activeSending && direct}
+            <LoaderCircle size={15} class="shrink-0 animate-spin text-muted" />
+          {:else if direct}
+            <ArrowUpRight size={15} class="shrink-0 text-muted" />
+          {:else}
+            <ChevronDown
+              size={15}
+              class={["shrink-0 text-muted transition-transform", expanded && "rotate-180"]}
+            />
+          {/if}
+        {/if}
       </button>
     {/each}
   </div>
   {#if onsend && preview}
     {@const query = preview}
+    {@const label = previewAction?.label ?? query}
     <div class="flex items-center gap-3 rounded-xl bg-raised p-3 max-sm:flex-col max-sm:items-end">
       <p class="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap max-sm:w-full">{query}</p>
-      <Button variant="primary" icon="send" disabled={sending} onclick={() => send(query)}
-        >Send</Button
+      <Button variant="primary" icon="send" disabled={sending} onclick={() => send(label, query)}
+        >{sendingAction?.query === query ? "Sending…" : "Send"}</Button
       >
     </div>
   {/if}
-  {#if error}<Alert>{error}</Alert>{/if}
+  {#if error}
+    <Alert>{failedLabel ? `${failedLabel}: ${error}` : error}</Alert>
+  {/if}
 </div>

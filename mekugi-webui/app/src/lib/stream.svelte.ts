@@ -2152,6 +2152,7 @@ export class Stream {
         serviceTier: started.serviceTier ?? undefined,
         permissionProfile: started.activePermissionProfile?.id ?? null,
         approvalPolicy: approvalPolicyValue(started.approvalPolicy),
+        approvalsReviewer: started.approvalsReviewer ?? null,
         remoteWriteGuard: started.remoteWriteGuard ?? null,
       });
     } else if (machine.connection === "open") {
@@ -2282,6 +2283,7 @@ export class Stream {
       let serviceTier: string | undefined;
       let permissionProfile: string | null | undefined;
       let approvalPolicy: string | null | undefined;
+      let approvalsReviewer: string | null | undefined;
       let remoteWriteGuard: boolean | null | undefined;
       let turnsBackwardsCursor: string | undefined;
       let initialPage: TurnsPage | null | undefined;
@@ -2326,6 +2328,7 @@ export class Stream {
         serviceTier = resumed.serviceTier ?? thread.serviceTier ?? undefined;
         permissionProfile = resumed.activePermissionProfile?.id ?? null;
         approvalPolicy = approvalPolicyValue(resumed.approvalPolicy);
+        approvalsReviewer = resumed.approvalsReviewer ?? null;
         remoteWriteGuard = resumed.remoteWriteGuard ?? null;
         turnsBackwardsCursor = resumed.turnsBackwardsCursor ?? undefined;
         initialPage = resumed.initialTurnsPage;
@@ -2411,6 +2414,7 @@ export class Stream {
         serviceTier,
         permissionProfile,
         approvalPolicy,
+        approvalsReviewer,
         remoteWriteGuard,
       });
       const hidden = Math.max(0, this.main.order.length - transcriptPageSize);
@@ -2454,6 +2458,7 @@ export class Stream {
       | "serviceTier"
       | "permissionProfile"
       | "approvalPolicy"
+      | "approvalsReviewer"
       | "remoteWriteGuard"
     >,
   ): void {
@@ -2501,6 +2506,10 @@ export class Stream {
         settings.approvalPolicy === undefined
           ? this.session?.approvalPolicy
           : settings.approvalPolicy,
+      approvalsReviewer:
+        settings.approvalsReviewer === undefined
+          ? this.session?.approvalsReviewer
+          : settings.approvalsReviewer,
       remoteWriteGuard:
         settings.remoteWriteGuard === undefined
           ? this.session?.remoteWriteGuard
@@ -3189,6 +3198,10 @@ export class Stream {
           serviceTier: settings.serviceTier ?? undefined,
           permissionProfile: settings.activePermissionProfile?.id ?? null,
           approvalPolicy: approvalPolicyValue(settings.approvalPolicy),
+          approvalsReviewer:
+            settings.approvalsReviewer === undefined
+              ? this.session.approvalsReviewer
+              : settings.approvalsReviewer,
           remoteWriteGuard: settings.remoteWriteGuard ?? null,
         };
         break;

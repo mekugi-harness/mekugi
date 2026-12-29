@@ -93,7 +93,23 @@
   const currentTier = $derived(session?.serviceTier ?? "");
   const currentProfile = $derived(session?.permissionProfile ?? "");
   const currentApprovalPolicy = $derived(session?.approvalPolicy ?? null);
-  const profileLabel = $derived(profiles.find((p) => p.id === currentProfile)?.label);
+  const currentApprovalsReviewer = $derived(session?.approvalsReviewer ?? null);
+  const baseProfileLabel = $derived(profiles.find((p) => p.id === currentProfile)?.label);
+  const approvalSummaryLabel = $derived.by(() => {
+    if (!currentApprovalPolicy) return undefined;
+    if (currentApprovalPolicy === "never") return "No approvals";
+    if (currentApprovalPolicy === "on-request") {
+      return currentApprovalsReviewer === "auto_review" ||
+        currentApprovalsReviewer === "guardian_subagent"
+        ? "Auto review"
+        : "On request";
+    }
+    if (currentApprovalPolicy === "untrusted") return "Untrusted";
+    return currentApprovalPolicy;
+  });
+  const profileLabel = $derived(
+    [baseProfileLabel, approvalSummaryLabel].filter(Boolean).join(" · ") || undefined,
+  );
   const guard = $derived(session?.remoteWriteGuard);
   const hasPermissions = $derived(
     profiles.length > 0 || currentApprovalPolicy != null || guard != null,
@@ -163,6 +179,7 @@
     {profiles}
     profile={currentProfile}
     approvalPolicy={currentApprovalPolicy}
+    approvalsReviewer={currentApprovalsReviewer}
     {guard}
     {compact}
     disabled={disabled || busy}

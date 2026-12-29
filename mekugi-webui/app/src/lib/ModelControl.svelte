@@ -273,7 +273,7 @@
       <span class="shrink-0 text-warning-ink"><Icon name="flash" size={14} /></span>
     {/if}
     {#if profile && showEffort}
-      <span class="min-w-0 max-w-28 truncate text-small text-muted" title={profile}>{profile}</span>
+      <span class="min-w-0 max-w-48 truncate text-small text-muted" title={profile}>{profile}</span>
     {/if}
     <span class="shrink-0 text-muted"><Icon name="chevron" /></span>
   {/if}

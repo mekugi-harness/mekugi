@@ -250,7 +250,7 @@ func TestDirectNativeApprovalCommandAndMenu(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "approval.sock")
 	server := startMockNativeAppServer(t, socket)
 	server.overrides["thread/start"] = func(jsontext.Value) any {
-		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/stored"},"cwd":"/effective","approvalPolicy":"on-request"}`)
+		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/stored"},"cwd":"/effective","approvalPolicy":"on-request","approvalsReviewer":"auto_review"}`)
 	}
 	ctx := t.Context()
 	conn, err := openDirectNativeConnection(ctx, socket, "/launch", nil, nil, "", "")
@@ -273,7 +273,7 @@ func TestDirectNativeApprovalCommandAndMenu(t *testing.T) {
 		return event.Frame.View.Menu != nil && event.Frame.View.Menu.Setting == "/approval"
 	}).Frame.View.Menu
 	if len(menu.Choices) != 3 || menu.Choices[0].Name != "untrusted" ||
-		menu.Choices[1].Name != "on-request" || !menu.Choices[1].Current ||
+		menu.Choices[1].Name != "on-request" || menu.Choices[1].Display != "Auto review" || !menu.Choices[1].Current ||
 		menu.Choices[2].Name != "never" || !menu.Choices[2].Danger {
 		t.Fatalf("approval choices: %+v", menu.Choices)
 	}

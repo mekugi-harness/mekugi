@@ -564,6 +564,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			if len(s.ApprovalPolicy) > 0 {
 				c.approvalPolicy = directApprovalLabel(s.ApprovalPolicy)
 			}
+			if s.ApprovalsReviewer != "" {
+				c.approvalsReviewer = s.ApprovalsReviewer
+			}
 			c.sandboxPolicy = cmp.Or(s.SandboxPolicy.Type, c.sandboxPolicy)
 			c.model = cmp.Or(s.Model, c.model)
 			if s.ModelProvider != "" && s.ModelProvider != c.modelProvider {

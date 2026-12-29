@@ -5,9 +5,9 @@
 
   ── Choose permissions ─────────────────────────────────────── [×] ──
 
-    Read only
-  ❯ Workspace                current
-    Full access
+    Read only                Read-only; approvals apply
+  ❯ Workspace                current · Workspace; approvals apply
+    Full access              Unrestricted; approvals apply
     Remote write guard: on   current
     Remote write guard: off
 

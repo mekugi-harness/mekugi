@@ -1006,7 +1006,7 @@ func (c *directNativeConnection) buildStatusFieldsLocked() []sessionpresentation
 		add("Session", "Title", c.title)
 	}
 	add("Session", "Agents.md", strings.Join(c.instructionSources, ", "))
-	add("Permissions", "Approvals", c.approvalPolicy)
+	add("Permissions", "Approvals", approvalModeSummary(c.approvalPolicy, c.approvalsReviewer))
 	if u, ok := c.threadUsage[c.mainThread]; ok {
 		if u.InputTokens > 0 || u.OutputTokens > 0 {
 			add("Usage", "Token usage", fmt.Sprintf("%s input · %s output", activityui.FormatUsageTokens(u.InputTokens), activityui.FormatUsageTokens(u.OutputTokens)))
