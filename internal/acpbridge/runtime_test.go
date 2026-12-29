@@ -1,6 +1,7 @@
 package acpbridge
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -105,7 +106,9 @@ func TestCodeModeMCPProcessListAndStop(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"processes":[
 				{"mcpSessionId":"mcp-1","acpSessionId":"sess-a","processId":"7","command":"sleep 30","workdir":"/repo"},
-				{"mcpSessionId":"mcp-2","acpSessionId":"sess-b","processId":"9","command":"other","workdir":"/repo"}
+				{"mcpSessionId":"mcp-2","acpSessionId":"sess-b","processId":"9","command":"other","workdir":"/repo"},
+				{"mcpSessionId":"mcp-3","acpSessionId":"","processId":"11","command":"unowned","workdir":"/repo"},
+				{"mcpSessionId":"mcp-4","processId":"12","command":"missing-owner","workdir":"/repo"}
 			]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/processes/mcp-1/7/stop":
 			stopped.Store(true)
@@ -128,7 +131,7 @@ func TestCodeModeMCPProcessListAndStop(t *testing.T) {
 	}
 	defer func() { _ = b.Close() }()
 
-	procs := b.fetchCodeModeMCPProcesses(t.Context(), "sess-a", "/repo")
+	procs := b.fetchCodeModeMCPProcesses(t.Context(), "agy", "sess-a")
 	if len(procs) != 1 || procs[0].ProcessID != "7" || procs[0].MCPSessionID != "mcp-1" || !procs[0].Stoppable {
 		t.Fatalf("procs = %+v", procs)
 	}
@@ -149,8 +152,87 @@ func TestCodeModeMCPProcessListAndStop(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &out); err != nil || !out.Stopped {
 		t.Fatalf("stop result = %s (err=%v)", resp.Result, err)
 	}
-	if after := b.fetchCodeModeMCPProcesses(t.Context(), "sess-a", "/repo"); len(after) != 0 {
+	if after := b.fetchCodeModeMCPProcesses(t.Context(), "agy", "sess-a"); len(after) != 0 {
 		t.Fatalf("expected 0 processes after stop, got %+v", after)
+	}
+	if finished := b.fetchCodeModeMCPProcesses(t.Context(), "agy", "sess-finished"); len(finished) != 0 {
+		t.Fatalf("expected 0 processes for finished session sharing workdir, got %+v", finished)
+	}
+}
+
+func TestCodeModeMCPPendingOwnerAttributionForNewAndForkSessions(t *testing.T) {
+	ownerToken := newPendingMCPSessionOwner()
+	if ownerToken == "" {
+		t.Fatal("expected non-empty pending owner token")
+	}
+	cfg := AgentConfig{
+		ID:         "agy",
+		Kind:       "agy",
+		DefaultCwd: "/repo",
+		MCPServers: []MCPServerConfig{{
+			Name: "mekugi-code-mode",
+			Type: "http",
+			URL:  "http://127.0.0.1:9999/mcp",
+		}},
+	}
+	params := map[string]jsontext.Value{
+		"sessionId": jsontext.Value(`"parent-sess"`),
+	}
+	if err := mergeSessionParams(t.Context(), params, cfg, true, ownerToken, ""); err != nil {
+		t.Fatalf("mergeSessionParams: %v", err)
+	}
+	var servers []MCPServerConfig
+	if err := json.Unmarshal(params["mcpServers"], &servers); err != nil {
+		t.Fatalf("unmarshal mcpServers: %v", err)
+	}
+	if len(servers) != 1 {
+		t.Fatalf("servers = %+v, want 1", servers)
+	}
+	var gotOwner string
+	for _, h := range servers[0].Headers {
+		if h.Name == "X-Mekugi-Acp-Session" {
+			gotOwner = h.Value
+		}
+	}
+	if gotOwner != ownerToken {
+		t.Fatalf("X-Mekugi-Acp-Session = %q, want %q (not parent-sess)", gotOwner, ownerToken)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/processes" {
+			_, _ = w.Write([]byte(`{"processes":[
+				{"mcpSessionId":"mcp-new","acpSessionId":"` + ownerToken + `","processId":"3","command":"go test","workdir":"/repo"},
+				{"mcpSessionId":"mcp-unowned","acpSessionId":"","processId":"4","command":"leaked","workdir":"/repo"}
+			]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	b, err := New(Config{
+		Agents:            []AgentConfig{helperAgentConfig(t, "agy", "acp")},
+		FigureDir:         t.TempDir(),
+		FigureUpstreamURL: srv.URL + "/mcp",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	b.mu.Lock()
+	b.sessionMCPOwners[sessionKey{agentID: "agy", sessionID: "sess-new"}] = ownerToken
+	b.mu.Unlock()
+
+	if procs := b.fetchCodeModeMCPProcesses(t.Context(), "agy", "sess-new"); len(procs) != 1 || procs[0].ProcessID != "3" {
+		t.Fatalf("owner session procs = %+v, want only process 3", procs)
+	}
+	if procs := b.fetchCodeModeMCPProcesses(t.Context(), "agy", "sess-other"); len(procs) != 0 {
+		t.Fatalf("sibling session procs = %+v, want none", procs)
+	}
+	b.cleanupSession("agy", "sess-new")
+	if procs := b.fetchCodeModeMCPProcesses(t.Context(), "agy", "sess-new"); len(procs) != 0 {
+		t.Fatalf("after cleanupSession procs = %+v, want none", procs)
 	}
 }
 

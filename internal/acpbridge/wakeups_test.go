@@ -176,7 +176,7 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 			URL:  "http://127.0.0.1:9999/mcp",
 		}},
 	}
-	if err := mergeSessionParams(t.Context(), paramMap, cfg, false, ""); err != nil {
+	if err := mergeSessionParams(t.Context(), paramMap, cfg, false, "", ""); err != nil {
 		t.Fatalf("mergeSessionParams: %v", err)
 	}
 	var servers []MCPServerConfig

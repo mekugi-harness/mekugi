@@ -97,7 +97,7 @@ func (b *Bridge) collectSessionRuntime(ctx context.Context, cfg AgentConfig, ses
 		SessionID: sessionID,
 	}
 
-	procs := b.fetchCodeModeMCPProcesses(ctx, sessionID, cwd)
+	procs := b.fetchCodeModeMCPProcesses(ctx, cfg.ID, sessionID)
 
 	// For agy sessions, discover persisted subagents and external activity/tasks.
 	if cfg.Kind == "agy" {
@@ -135,7 +135,7 @@ func (b *Bridge) codeModeMCPBaseURL() string {
 	return strings.TrimSuffix(base, "/mcp")
 }
 
-func (b *Bridge) fetchCodeModeMCPProcesses(ctx context.Context, sessionID, cwd string) []SessionProcess {
+func (b *Bridge) fetchCodeModeMCPProcesses(ctx context.Context, agentID, sessionID string) []SessionProcess {
 	base := b.codeModeMCPBaseURL()
 	if base == "" {
 		return nil
@@ -174,17 +174,16 @@ func (b *Bridge) fetchCodeModeMCPProcesses(ctx context.Context, sessionID, cwd s
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil
 	}
-	cleanCwd := filepath.Clean(cwd)
+	b.mu.Lock()
+	ownerAlias := b.sessionMCPOwners[sessionKey{agentID: agentID, sessionID: sessionID}]
+	b.mu.Unlock()
+
 	out := make([]SessionProcess, 0, len(parsed.Processes))
 	for _, p := range parsed.Processes {
-		if p.ProcessID == "" || p.MCPSessionID == "" {
+		if p.ProcessID == "" || p.MCPSessionID == "" || p.ACPSessionID == "" {
 			continue
 		}
-		if p.ACPSessionID != "" {
-			if p.ACPSessionID != sessionID {
-				continue
-			}
-		} else if cwd != "" && p.Workdir != "" && filepath.Clean(p.Workdir) != cleanCwd {
+		if p.ACPSessionID != sessionID && (ownerAlias == "" || p.ACPSessionID != ownerAlias) {
 			continue
 		}
 		out = append(out, SessionProcess{

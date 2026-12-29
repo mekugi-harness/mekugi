@@ -3,7 +3,9 @@ package acpbridge
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -216,6 +218,7 @@ type Bridge struct {
 	managedSessions  map[sessionKey]int64
 	wakeups          map[sessionKey][]SessionWakeup
 	sessionOverrides map[sessionKey]sessionOverride
+	sessionMCPOwners map[sessionKey]string
 	wakeupNotify     chan struct{}
 	pendingPerms     map[string]*pendingPermission
 	permSeq          atomic.Int64
@@ -246,6 +249,7 @@ func New(cfg Config) (*Bridge, error) {
 		managedSessions:     make(map[sessionKey]int64),
 		wakeups:             make(map[sessionKey][]SessionWakeup),
 		sessionOverrides:    make(map[sessionKey]sessionOverride),
+		sessionMCPOwners:    make(map[sessionKey]string),
 		wakeupNotify:        make(chan struct{}, 1),
 		pendingPerms:        make(map[string]*pendingPermission),
 	}
@@ -814,8 +818,12 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			}
 		}
 	}
+	var pendingOwnerID string
 	if startedHere || msg.Method == "session/load" {
-		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, startedHere, b.environmentFactsBin); err != nil {
+		if startedHere {
+			pendingOwnerID = newPendingMCPSessionOwner()
+		}
+		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, startedHere, pendingOwnerID, b.environmentFactsBin); err != nil {
 			b.sendError(client, msg.ID, -32602, err.Error())
 			return
 		}
@@ -949,6 +957,9 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			if startedHere {
 				_, managedSnap = b.markSessionManagedLocked(key)
 				sess.startedByBridge = true
+				if pendingOwnerID != "" {
+					b.sessionMCPOwners[key] = pendingOwnerID
+				}
 				// A fork has inherited history to replay on its first snapshot.
 				sess.loaded = msg.Method == "session/new"
 				sess.lastAccessed = time.Now()
@@ -1482,6 +1493,7 @@ func (b *Bridge) cleanupSession(agentID, sessionID string) {
 		delete(b.sessions, key)
 		b.finishAnswersLocked(sess, true)
 	}
+	delete(b.sessionMCPOwners, key)
 	_, managedSnap := b.unmarkSessionManagedLocked(key)
 	wakeupChanged, wakeupSnap, nextWakeups := b.clearSessionWakeupsLocked(key)
 	cwdChanged, cwdSnap := b.clearSessionCwdLocked(key)
@@ -1638,7 +1650,13 @@ func extractSessionID(result jsontext.Value, fallback string) string {
 	return fallback
 }
 
-func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, cfg AgentConfig, isNew bool, envFactsBin string) error {
+func newPendingMCPSessionOwner() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	return "pending-" + hex.EncodeToString(buf[:])
+}
+
+func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, cfg AgentConfig, isNew bool, pendingOwnerID, envFactsBin string) error {
 	// Fill defaultCwd on session/new and session/fork when omitted.
 	if isNew && cfg.DefaultCwd != "" {
 		if rawCwd, ok := params["cwd"]; !ok || len(rawCwd) == 0 || string(rawCwd) == "null" || string(rawCwd) == `""` {
@@ -1677,7 +1695,11 @@ func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, c
 		}
 		var acpSessionID string
 		// A fork's sessionId identifies the parent, not the new MCP client.
-		if rawSID, ok := params["sessionId"]; !isNew && ok && len(rawSID) > 0 && string(rawSID) != "null" {
+		// Newly created and forked sessions use a bridge-generated owner token
+		// until bound to the returned sessionId.
+		if isNew {
+			acpSessionID = pendingOwnerID
+		} else if rawSID, ok := params["sessionId"]; ok && len(rawSID) > 0 && string(rawSID) != "null" {
 			_ = json.Unmarshal(rawSID, &acpSessionID)
 		}
 		for _, srv := range cfg.MCPServers {

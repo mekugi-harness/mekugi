@@ -72,7 +72,7 @@ EOF
 		ID:   "agy",
 		Kind: "agy",
 	}
-	if err := mergeSessionParams(context.Background(), params, cfg, true, bin); err != nil {
+	if err := mergeSessionParams(context.Background(), params, cfg, true, "", bin); err != nil {
 		t.Fatalf("mergeSessionParams: %v", err)
 	}
 	var meta struct {
