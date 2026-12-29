@@ -413,15 +413,11 @@ git diff rust-v0.173.0 HEAD
 - A thread-scoped `account/rateLimits/read` uses the thread's Codex account
   and returns no quota on custom or overridden routes. Live Codex quota
   updates include the source thread ID and are not emitted for those routes.
-- When `features.auto_title` is enabled (default), new persistent Main threads can receive a
-  native title from a one-shot, untooled request carrying `thread_title` turn
-  metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget
-  accounting under ChatGPT auth; selected model on custom providers). An
-  existing manual name wins; title failure does not fail the turn.
-  On-demand `thread/title/suggest` samples an ephemeral fork of the full thread
-  context via `thread/sample` (inheriting the parent model for prompt-cache
-  reuse and skipping local spend/budget accounting under ChatGPT auth), falling
-  back to the stateless `suggest_title` request and provisional derivation.
+- Persistent main threads expose `tools.title({title})` in Code Mode.
+  It renames the current thread via the same store and notification as
+  `thread/name/set`. The built-in MCP server exposes `title` for ACP.
+  There is no background title request, `features.auto_title` setting
+  or `thread/title/suggest` RPC.
 - v2 input adds `file` (inline data URL and name) and `localFile` (path).
   Non-text files can reach session tools without embedding bytes in text.
   Audio-capable models get native audio. Hosted video adds the `video`
