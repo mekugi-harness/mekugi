@@ -246,6 +246,7 @@ async fn termination_during_completion_commit_preserves_output_and_discards_losi
                 .expect("output");
             event_tx
                 .blocking_send(RuntimeEvent::Result {
+                    requested_cwd: None,
                     stored_value_writes: HashMap::new(),
                     fs_disposition: codex_code_mode_protocol::FsDisposition::Rollback,
                     error_text: Some("uncommitted error".repeat(128 * 1024)),
@@ -285,6 +286,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
         harness.initial_event_rx.await.expect("initial event"),
         Ok(CellEvent::Completed {
             content_items: OutputCollector::client(Vec::new()),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec runtime ended unexpectedly".to_string()),
         })
@@ -342,6 +344,7 @@ async fn queued_termination_preempts_unobserved_runtime_completion() {
     harness
         .event_tx
         .blocking_send(RuntimeEvent::Result {
+            requested_cwd: None,
             stored_value_writes: HashMap::new(),
             fs_disposition: codex_code_mode_protocol::FsDisposition::Commit,
             error_text: None,
@@ -365,6 +368,7 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
     let cell_state = CellState::new(CancellationToken::new());
     let completion = CellEvent::Completed {
         content_items: OutputCollector::client(Vec::new()),
+        requested_cwd: None,
         result_buffered_for: Duration::ZERO,
         error_text: None,
     };
@@ -422,6 +426,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
         content_items: OutputCollector::client(vec![OutputItem::InputText {
             text: "done".to_string(),
         }]),
+        requested_cwd: None,
         result_buffered_for,
         error_text: None,
     };

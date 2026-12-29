@@ -28,6 +28,7 @@ fn discarded_tool_response_is_collectible_before_cell_ends() {
         stored_value_writes: HashMap::new(),
         enabled_tools: Default::default(),
         next_tool_call_id: 1,
+        requested_cwd: None,
         exit_requested: false,
         deferred_errors: Vec::new(),
         omitted_deferred_errors: 0,

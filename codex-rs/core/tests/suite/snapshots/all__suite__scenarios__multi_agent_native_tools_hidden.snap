@@ -16,12 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=747ae6f91dc0cce8):
-        - namespace/functions; hash=29d06239da1a2a18
+00:additional_tools/developer (1; hash=7dad20b4d40237f2):
+        - namespace/functions; hash=cc3e28a34aaa8642
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 

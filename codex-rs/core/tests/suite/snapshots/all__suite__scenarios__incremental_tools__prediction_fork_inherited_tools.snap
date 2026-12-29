@@ -16,12 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=3ee829175a055222):
-        - namespace/functions; hash=f628275e38c33140
+00:additional_tools/developer (1; hash=018fbe0069088948):
+        - namespace/functions; hash=ab883450f53551da
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -58,12 +57,11 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 07)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=3ee829175a055222):
-        - namespace/functions; hash=f628275e38c33140
+00:additional_tools/developer (1; hash=018fbe0069088948):
+        - namespace/functions; hash=ab883450f53551da
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:

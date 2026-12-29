@@ -530,6 +530,7 @@ async fn schedule(runtime: &CommandHookRuntime, handler: ConfiguredHandler, cwd:
     let engine = ClaudeHooksEngine {
         enabled: true,
         handlers: Arc::new(vec![handler]),
+        project_cwd: None,
         hook_entries: Default::default(),
         warnings: Arc::default(),
         required_load_errors: Arc::default(),

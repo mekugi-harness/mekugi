@@ -17,10 +17,13 @@
   on `tools.exec_command` (`core/src/mekugi_guidance`, derived from shell `PATH`), and the
   `child_reply_summary` (`## Summary`) rule. Caller base instructions, resumed history, and
   explicit catalogs stay intact; uninstalled plugins are not advertised proactively.
-- In explicitly trusted local workspaces with a `skills-mgr` selection, native context assembly
+- In local sessions with trusted managed skills and a `skills-mgr` selection, native context assembly
   replaces Codex's stock skill catalog with the manager's XML catalog (controlled by
   `skills.include_instructions`) and records resolved skill prompts as compact `<skill name="…"/>`
-  identities. Failed managed reads warn without substituting stale native instructions.
+  identities. Directory changes refresh inventory without carrying over
+  command execution trust. Unchanged managed catalogs are not repeated.
+  Similar updates can use a diff against visible developer instructions.
+  Failed managed reads warn without substituting stale native instructions.
 
 ### Environment snapshot and context usage notices
 

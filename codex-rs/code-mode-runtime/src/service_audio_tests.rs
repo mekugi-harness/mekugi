@@ -83,6 +83,7 @@ audio(block); content(block);"#
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: vec![expected; 4],
+                requested_cwd: None,
                 result_buffered_for: std::time::Duration::ZERO,
                 error_text: None,
             },
@@ -152,6 +153,7 @@ async fn audio_helper_bounds_wav_data_and_preserves_outputs_after_yield() {
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: expected,
+            requested_cwd: None,
             result_buffered_for: std::time::Duration::ZERO,
             error_text: None,
         }

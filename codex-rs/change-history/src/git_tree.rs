@@ -28,6 +28,7 @@ pub use checkout::GitActivity;
 /// One immutable private tree with eligibility rules and optional Git metadata.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GitSnapshot {
+    identity: crate::model::CheckoutIdentity,
     token: String,
     activity: GitActivity,
     checkouts: checkout::Checkouts,
@@ -39,7 +40,7 @@ mod git_tree_tests;
 pub struct GitWorkspace;
 
 impl GitWorkspace {
-    /// Only the session-start root itself qualifies, never an ancestor checkout.
+    /// Resolve the command's actual checkout. Never infer a whole home or filesystem root.
     pub fn discover(start: &Path) -> io::Result<Option<PathBuf>> {
         let start = start.canonicalize()?;
         let result = git(&start)
@@ -59,7 +60,16 @@ impl GitWorkspace {
             .strip_suffix(b"\n")
             .ok_or_else(|| invalid("missing Git root"))?;
         let top = path_from_git(path)?.canonicalize()?;
-        Ok((top == start).then_some(top))
+        if top != start
+            && (top.parent().is_none()
+                || env::home_dir()
+                    .and_then(|home| home.canonicalize().ok())
+                    .as_ref()
+                    == Some(&top))
+        {
+            return Ok(None);
+        }
+        Ok(Some(top))
     }
 
     /// Refresh the private index and pin its tree and eligibility rules to this
@@ -70,6 +80,7 @@ impl GitWorkspace {
         readable: impl Fn(&Path) -> bool,
         activity: GitActivity,
     ) -> io::Result<GitSnapshot> {
+        let identity = crate::model::CheckoutIdentity::read(root)?;
         fs::create_dir_all(private)?;
         let lock = File::options()
             .create(true)
@@ -167,6 +178,7 @@ impl GitWorkspace {
                 .stdin(rules),
         )?)?;
         Ok(GitSnapshot {
+            identity,
             token: format!("{tree}:{rules}"),
             checkouts: checkout::Checkouts::capture(root, &activity, &readable),
             activity,
@@ -181,6 +193,11 @@ impl GitWorkspace {
         after: &GitSnapshot,
         store: &ChangeHistoryStore,
     ) -> io::Result<Vec<FileEvidence>> {
+        if before.identity != after.identity
+            || after.identity != crate::model::CheckoutIdentity::read(root)?
+        {
+            return Err(invalid("checkout replaced during command"));
+        }
         compare::compare(root, private, before, after, store)
     }
 }

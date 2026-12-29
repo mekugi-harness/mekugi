@@ -73,12 +73,29 @@ pub(crate) fn select_handlers_for_matcher_inputs(
             }
             HookEventName::PreModelRequest
             | HookEventName::PostModelRequest
+            | HookEventName::CwdChanged
             | HookEventName::UserPromptSubmit
             | HookEventName::Stop
             | HookEventName::Interrupt => true,
         })
         .cloned()
         .collect()
+}
+
+/// Project approval covers the original workspace, not an executable at
+/// the same relative path in another checkout.
+pub(crate) fn eligible_in_cwd(
+    handler: &ConfiguredHandler,
+    origin: Option<&Path>,
+    cwd: &Path,
+) -> bool {
+    if handler.source != codex_protocol::protocol::HookSource::Project {
+        return true;
+    }
+    origin.is_none_or(|path| path == cwd)
+        && (handler.event_name != HookEventName::CwdChanged
+            || matches!(&handler.source_path, HandlerSourcePath::Local(path)
+                if path.as_path().parent().and_then(Path::parent) == Some(cwd)))
 }
 
 pub(crate) fn running_summary(handler: &ConfiguredHandler) -> HookRunSummary {
@@ -165,6 +182,9 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
     let mut executor_handlers = Vec::new();
     let mut pending = FuturesUnordered::new();
     for (configured_order, handler) in handlers.into_iter().enumerate() {
+        if !eligible_in_cwd(&handler, engine.project_cwd.as_deref(), cwd) {
+            continue;
+        }
         if matches!(
             handler.source_path,
             HandlerSourcePath::ExecutorScoped { .. }
@@ -362,9 +382,10 @@ pub(crate) fn completed_summary(
 
 pub(crate) fn scope_for_event(event_name: HookEventName) -> HookScope {
     match event_name {
-        HookEventName::SessionStart | HookEventName::SessionEnd | HookEventName::SubagentStart => {
-            HookScope::Thread
-        }
+        HookEventName::CwdChanged
+        | HookEventName::SessionStart
+        | HookEventName::SessionEnd
+        | HookEventName::SubagentStart => HookScope::Thread,
         HookEventName::PreToolUse
         | HookEventName::PermissionRequest
         | HookEventName::PostToolUse
@@ -389,6 +410,7 @@ pub(crate) fn hook_event_name_label(event_name: HookEventName) -> &'static str {
         HookEventName::PreModelRequest => "PreModelRequest",
         HookEventName::PostModelRequest => "PostModelRequest",
         HookEventName::SessionStart => "SessionStart",
+        HookEventName::CwdChanged => "CwdChanged",
         HookEventName::SessionEnd => "SessionEnd",
         HookEventName::UserPromptSubmit => "UserPromptSubmit",
         HookEventName::SubagentStart => "SubagentStart",

@@ -86,36 +86,28 @@ use crate::schema::PreToolUseDecisionWire;
 use crate::schema::PreToolUsePermissionDecisionWire;
 use crate::schema::SessionStartCommandOutputWire;
 use crate::schema::StopCommandOutputWire;
-use crate::schema::SubagentStartCommandOutputWire;
 use crate::schema::SubagentStopCommandOutputWire;
 use crate::schema::UserPromptSubmitCommandOutputWire;
 
-pub(crate) fn parse_session_start(stdout: &str) -> Option<SessionStartOutput> {
+pub(crate) fn parse_session_start(
+    stdout: &str,
+    event: codex_protocol::protocol::HookEventName,
+) -> Option<SessionStartOutput> {
+    // The three start events share a wire shape. Only CwdChanged requires
+    // an exact event name at runtime; preserve legacy startup parsing.
     let wire: SessionStartCommandOutputWire = parse_json(stdout)?;
-    Some(session_start_output(
-        wire.universal,
-        wire.hook_specific_output
-            .and_then(|output| output.additional_context),
-    ))
-}
-
-pub(crate) fn parse_subagent_start(stdout: &str) -> Option<SessionStartOutput> {
-    let wire: SubagentStartCommandOutputWire = parse_json(stdout)?;
-    Some(session_start_output(
-        wire.universal,
-        wire.hook_specific_output
-            .and_then(|output| output.additional_context),
-    ))
-}
-
-fn session_start_output(
-    universal: HookUniversalOutputWire,
-    additional_context: Option<String>,
-) -> SessionStartOutput {
-    SessionStartOutput {
-        universal: UniversalOutput::from(universal),
-        additional_context,
+    if event == codex_protocol::protocol::HookEventName::CwdChanged
+        && let Some(output) = &wire.hook_specific_output
+        && output.hook_event_name != crate::schema::HookEventNameWire::CwdChanged
+    {
+        return None;
     }
+    Some(SessionStartOutput {
+        universal: wire.universal.into(),
+        additional_context: wire
+            .hook_specific_output
+            .and_then(|output| output.additional_context),
+    })
 }
 
 pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {

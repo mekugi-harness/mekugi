@@ -109,6 +109,7 @@ fn render_composed_change_source(
                 started_at_ms: record.started_at_ms,
                 recorded_at_ms: record.recorded_at_ms,
                 metadata: record.metadata.clone(),
+                checkouts: Default::default(),
                 files: vec![file.clone()],
             };
             let runs = by_path.entry(key).or_default();

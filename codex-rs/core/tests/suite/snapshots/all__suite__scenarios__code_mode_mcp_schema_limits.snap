@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 988
 expression: "context_snapshot::format_request_history_snapshot(\"Code Mode lists deferred MCP tools in exec and applies schema limits in ALL_TOOLS.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Code Mode lists deferred MCP tools in exec and applies schema limits in ALL_TOOLS.
@@ -16,11 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=c5ffe8b8ec1b6757):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=ad7cfe99e0b4cc80
+  tools (4; hash=c805dba0a4c6fef9):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=8a9b5c431a010b24
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
-    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:

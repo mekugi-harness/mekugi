@@ -528,11 +528,93 @@ impl ChangeMetadata {
 /// Observed operation endpoints ready for publication after the blobs are staged.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CapturedEvidence {
+    #[serde(default)]
+    pub(crate) checkouts: Option<std::collections::BTreeMap<PathBuf, CheckoutIdentity>>,
     pub files: Vec<FileEvidence>,
     pub incomplete: Option<String>,
     /// Eligible paths observed with identical before and after states (e.g. no-op `writeFile`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unchanged: Vec<String>,
+}
+
+impl CapturedEvidence {
+    /// Pin at observation, before the journal can defer publication.
+    pub fn new(
+        files: Vec<FileEvidence>,
+        incomplete: Option<String>,
+        unchanged: Vec<String>,
+    ) -> Self {
+        Self {
+            checkouts: Some(CheckoutIdentity::capture(&files)),
+            files,
+            incomplete,
+            unchanged,
+        }
+    }
+}
+
+/// Stable across branch changes, but not checkout removal and recreation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CheckoutIdentity {
+    directory: FileIdentity,
+    marker: FileIdentity,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct FileIdentity {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    created: Option<std::time::SystemTime>,
+    // A linked checkout's .git file can also be rewritten in place.
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileIdentity {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::symlink_metadata(path)?;
+        Ok(Self {
+            #[cfg(unix)]
+            dev: meta.dev(),
+            #[cfg(unix)]
+            ino: meta.ino(),
+            created: meta.created().ok(),
+            modified: if meta.is_file() {
+                Some(meta.modified()?)
+            } else {
+                None
+            },
+        })
+    }
+}
+
+impl CheckoutIdentity {
+    pub(crate) fn read(root: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            directory: FileIdentity::read(root)?,
+            marker: FileIdentity::read(&root.join(".git"))?,
+        })
+    }
+
+    pub(crate) fn capture(files: &[FileEvidence]) -> std::collections::BTreeMap<PathBuf, Self> {
+        let mut roots = std::collections::BTreeMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for file in files {
+            for dir in file.abs_path.ancestors().skip(1) {
+                if !seen.insert(dir) {
+                    break;
+                }
+                if let Ok(identity) = Self::read(dir) {
+                    roots.insert(dir.to_owned(), identity);
+                    break;
+                }
+            }
+        }
+        roots
+    }
 }
 
 /// Immutable published record for a single captured change event.
@@ -548,6 +630,9 @@ pub struct ChangeRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at_ms: Option<i64>,
     pub metadata: ChangeMetadata,
+    /// None denotes legacy history without a verified checkout boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkouts: Option<std::collections::BTreeMap<PathBuf, CheckoutIdentity>>,
     pub files: Vec<FileEvidence>,
     /// The operation has effects for which a complete reversal cannot be offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]

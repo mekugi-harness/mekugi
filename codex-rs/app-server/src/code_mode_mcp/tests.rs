@@ -29,7 +29,11 @@ async fn post_mcp(
         req = req.header("mcp-session-id", sid);
     }
     if let Some(wd) = workdir {
-        req = req.header("x-mekugi-workdir", wd);
+        use base64::Engine;
+        req = req.header(
+            "x-mekugi-workdir-base64",
+            base64::engine::general_purpose::STANDARD.encode(wd),
+        );
     }
     let resp = req.send().await.unwrap();
     let status = resp.status();
@@ -116,10 +120,7 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     let tools = list_body["result"]["tools"].as_array().unwrap();
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(
-        tool_names,
-        vec!["exec", "wait", "schedule_wakeup", "switch_project",]
-    );
+    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup",]);
     let exec_desc = tools[0]["description"].as_str().unwrap();
     assert!(exec_desc.contains("Mekugi Code Mode"));
     assert!(
@@ -405,6 +406,9 @@ text("done");
         "{failed}"
     );
 
+    std::fs::remove_file(figure_dir.join("receipts")).unwrap();
+    std::fs::rename(figure_dir.join("previous"), figure_dir.join("receipts")).unwrap();
+
     // schedule_wakeup validates after/at and returns id + at.
     let (status, _, wake_body) = post_mcp(
         &client,
@@ -450,8 +454,28 @@ text("done");
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bad_wake_body["result"]["isError"], true);
 
-    // switch_project canonicalizes an existing absolute directory and updates session workdir.
-    let other_dir = TempDir::new().unwrap();
+    let refused =
+        r#"text("retained"); await fs.writeFile("before-cd", "saved"); cd("missing-dir")"#;
+    let (_, _, rejected) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc":"2.0", "id":10, "method":"tools/call",
+            "params":{"name":"exec","arguments":{"code":refused}}
+        }),
+    )
+    .await;
+    assert_eq!(rejected["result"]["isError"], true);
+    let out = rejected["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(out.contains("retained") && out.contains("cd:"), "{out}");
+    let receipt = super::receipts::load_receipt(&figure_dir, refused, out).unwrap();
+    assert!(receipt.contains("before-cd"));
+
+    // A relative move uses this cell's workdir; throwing after cd must not move the session.
+    let other_dir = tempfile::Builder::new().suffix("專案 ").tempdir().unwrap();
     let other_canon = std::fs::canonicalize(other_dir.path()).unwrap();
     let (status, _, switch_body) = post_mcp(
         &client,
@@ -464,20 +488,22 @@ text("done");
             "id": 10,
             "method": "tools/call",
             "params": {
-                "name": "switch_project",
-                "arguments": { "cwd": other_dir.path().to_string_lossy() }
+                "name": "exec",
+                "arguments": { "code": "cd('.')" , "workdir": other_dir.path() }
             }
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(switch_body["result"]["isError"], false);
-    assert_eq!(
-        switch_body["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap(),
-        format!("Project: {}", other_canon.display())
-    );
+    let output = switch_body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(output.contains(&format!("cwd: {}", other_canon.display())));
+    let receipt = super::receipts::load_receipt(&figure_dir, "cd('.')", output).unwrap();
+    let receipt: Value = serde_json::from_str(&receipt).unwrap();
+    assert_eq!(receipt["items"][0]["type"], "projectSwitch");
+    assert_eq!(receipt["items"][0]["to"], json!(other_canon));
 
     let (status, _, bad_switch_body) = post_mcp(
         &client,
@@ -490,14 +516,16 @@ text("done");
             "id": 11,
             "method": "tools/call",
             "params": {
-                "name": "switch_project",
-                "arguments": { "cwd": "relative/path" }
+                "name": "exec",
+                "arguments": { "code": "cd('..'); throw Error('abort')" }
             }
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bad_switch_body["result"]["isError"], true);
+    let session = state.sessions.lock().await[&sid].clone();
+    assert_eq!(*session.workdir.read().await, other_canon);
 
     shutdown_all_sessions(&state).await;
     shutdown.cancel();
@@ -764,7 +792,7 @@ fn mcp_max_yield_time_stays_below_three_minute_client_timeout() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_invalid_type)]
-async fn schedule_wakeup_and_switch_project_work_over_mcp() {
+async fn schedule_wakeup_works_over_mcp() {
     let tmp = TempDir::new().unwrap();
     let figure_dir = tmp.path().join("figures");
     let workspace = tmp.path().join("ws");
@@ -829,10 +857,7 @@ async fn schedule_wakeup_and_switch_project_work_over_mcp() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(
-        tool_names,
-        vec!["exec", "wait", "schedule_wakeup", "switch_project",]
-    );
+    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup",]);
 
     let (status, _, wake_body) = post_mcp(
         &client,
@@ -877,65 +902,6 @@ async fn schedule_wakeup_and_switch_project_work_over_mcp() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bad_wake_body["result"]["isError"], true);
-
-    let other_dir = TempDir::new().unwrap();
-    let other_canon = std::fs::canonicalize(other_dir.path()).unwrap();
-    let (status, _, switch_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 5,
-            "method": "tools/call",
-            "params": {
-                "name": "switch_project",
-                "arguments": { "cwd": other_dir.path().to_string_lossy() }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(switch_body["result"]["isError"], false);
-    assert_eq!(
-        switch_body["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap(),
-        format!("Project: {}", other_canon.display())
-    );
-    let current_wd = state
-        .sessions
-        .lock()
-        .await
-        .get(&sid)
-        .unwrap()
-        .workdir
-        .lock()
-        .await
-        .clone();
-    assert_eq!(current_wd, other_canon);
-
-    let (status, _, bad_switch_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "tools/call",
-            "params": {
-                "name": "switch_project",
-                "arguments": { "cwd": "relative/path" }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(bad_switch_body["result"]["isError"], true);
 
     shutdown_all_sessions(&state).await;
     shutdown.cancel();

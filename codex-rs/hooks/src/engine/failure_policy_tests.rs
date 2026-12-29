@@ -16,13 +16,14 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 
-const MCP_EVENTS: [HookEventName; 11] = [
+const MCP_EVENTS: [HookEventName; 12] = [
     HookEventName::PreToolUse,
     HookEventName::PermissionRequest,
     HookEventName::PostToolUse,
     HookEventName::PreCompact,
     HookEventName::PostCompact,
     HookEventName::SessionStart,
+    HookEventName::CwdChanged,
     HookEventName::UserPromptSubmit,
     HookEventName::SubagentStart,
     HookEventName::SubagentStop,
@@ -159,10 +160,15 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
             assert_eq!(outcome.should_stop, outcome.stop_reason.is_some());
             (outcome.should_stop, outcome.hook_events)
         }
-        HookEventName::SessionStart | HookEventName::SubagentStart => {
+        HookEventName::CwdChanged | HookEventName::SessionStart | HookEventName::SubagentStart => {
             let target = if event == HookEventName::SessionStart {
                 StartHookTarget::SessionStart {
                     source: SessionStartSource::Startup,
+                }
+            } else if event == HookEventName::CwdChanged {
+                StartHookTarget::CwdChanged {
+                    previous_cwd: cwd(),
+                    turn_id: "turn".into(),
                 }
             } else {
                 StartHookTarget::SubagentStart {

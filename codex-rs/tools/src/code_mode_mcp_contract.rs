@@ -352,21 +352,6 @@ pub fn schedule_wakeup_tool_spec() -> ToolSpec {
     })
 }
 
-pub fn switch_project_tool_spec() -> ToolSpec {
-    ToolSpec::Function(ResponsesApiTool {
-        name: "switch_project".into(),
-        description: "Move this thread to another project from the next step, including resume. Call alone before any recorded workspace edit, after shells and cells finish. For one command use workdir.".into(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::object(
-            BTreeMap::from([("cwd".into(), JsonSchema::string(Some("Absolute directory.".into())))]),
-            Some(vec!["cwd".into()]),
-            Some(false.into()),
-        ),
-        output_schema: None,
-    })
-}
-
 pub fn question_parameters() -> JsonSchema {
     let option = JsonSchema::object(
         BTreeMap::from([
@@ -613,25 +598,13 @@ pub fn validate_schedule_wakeup_args(
     Ok((due, parsed.reason))
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SwitchProjectArgs {
-    cwd: String,
-}
-
-/// Validates `switch_project` arguments and canonicalizes the target directory.
-pub fn validate_switch_project_args(args: Value) -> Result<PathBuf, String> {
-    let parsed: SwitchProjectArgs = serde_json::from_value(args)
-        .map_err(|err| format!("invalid switch_project arguments: {err}"))?;
-    let trimmed = parsed.cwd.trim();
-    let candidate = PathBuf::from(trimmed);
-    if !candidate.is_absolute() {
-        return Err("Expected an absolute project directory.".to_string());
-    }
+/// Resolve a cell's directory request against the active thread, not the host process.
+pub fn resolve_cd(base: &Path, path: &str) -> Result<PathBuf, String> {
+    let candidate = base.join(path);
     let canonical = std::fs::canonicalize(&candidate)
-        .map_err(|err| format!("Expected an existing project directory: {err}"))?;
+        .map_err(|err| format!("Expected an existing directory: {err}"))?;
     if !canonical.is_dir() || canonical.to_str().is_none() {
-        return Err("Expected a project directory.".to_string());
+        return Err("Expected a directory.".to_string());
     }
     Ok(canonical)
 }

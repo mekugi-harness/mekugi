@@ -15984,6 +15984,7 @@
           "preCompact",
           "postCompact",
           "sessionStart",
+          "cwdChanged",
           "sessionEnd",
           "userPromptSubmit",
           "subagentStart",
@@ -17170,6 +17171,13 @@
       },
       "ManagedHooksRequirements": {
         "properties": {
+          "CwdChanged": {
+            "default": [],
+            "items": {
+              "$ref": "#/definitions/v2/ConfiguredHookMatcherGroup"
+            },
+            "type": "array"
+          },
           "Interrupt": {
             "default": [],
             "items": {

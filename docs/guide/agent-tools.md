@@ -1,18 +1,23 @@
 # Agent tools and change review
 
-Before the first recorded workspace change, the agent can call
-`switch_project` with an absolute directory. The thread must have exactly
-one local environment configured by the thread itself, not by an external
-host.
-For example, switching from `/src/api` to `/src/web` makes the next step
-use `/src/web`, including its project instructions and Git change tracking.
-The same thread moves in the sidebar and resumes there by default.
+Call `cd(path)` once per JavaScript cell to move this thread. It takes
+effect only after the cell succeeds. Later statements in the same cell
+still use the original directory. For example:
 
-Reads and scratch files under `SESSION_TMP` don't lock the project. Finish
-running shell commands and pending JavaScript cells before switching.
-Once the thread records a workspace edit, reverting it or resuming the
-thread doesn't unlock switching. A shell `cd` or a command's `workdir`
-never moves the thread.
+```js
+const run = await tools.exec_command({cmd: "git worktree add ../fix"});
+if (run.exit_code === 0) cd("../fix");
+else text(run);
+```
+
+The next step uses the new directory for relative files, shell commands,
+instructions and skills. The same thread moves in the sidebar and resumes
+there. Paths can be relative or absolute. Return with another `cd` even
+after edits, before removing a worktree.
+
+Finish pending cells and commands first. The thread needs one local
+environment it controls. A failed or cancelled cell doesn't move it.
+A shell `cd` or a command's `workdir` affects that command only.
 
 ## Filesystem edits
 
@@ -117,9 +122,11 @@ queries can exceed the shared 30-second deadline.
 ## Captured changes
 
 Filesystem edits can produce change IDs even outside Git. To capture agent
-**shell** changes too, start the session at the root of a Git worktree.
-Starting in a subdirectory does not qualify. Later commands can change
-directories without changing the root being compared.
+**shell** changes too, run commands inside a Git worktree. Mekugi compares
+the checkout containing the command's starting directory, including an
+explicit `workdir`. A shell `cd` doesn't retarget that comparison.
+Undo targets the original paths and stops if a recorded checkout is gone
+or has been replaced.
 
 For example, if the agent runs a formatter, Mekugi compares eligible files
 at launch and confirmed exit, including dirty and untracked files. Its

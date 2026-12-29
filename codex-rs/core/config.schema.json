@@ -2527,6 +2527,13 @@
     },
     "HooksToml": {
       "properties": {
+        "CwdChanged": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/MatcherGroup"
+          },
+          "type": "array"
+        },
         "Interrupt": {
           "default": [],
           "items": {

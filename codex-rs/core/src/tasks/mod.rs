@@ -1295,6 +1295,7 @@ impl Session {
         let joined = match tokio::time::timeout(grace, &mut handle).await {
             Ok(joined) => joined,
             Err(_) => {
+                task.turn_context.finish_cwd_publication().await;
                 handle.abort();
                 handle.await
             }

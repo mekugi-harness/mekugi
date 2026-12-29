@@ -6,12 +6,11 @@ Scenario: Astra continues after new user input yields a running code cell, then 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=2f68332e61eccf43):
-        - namespace/functions; hash=228f35cad124fb59
+00:additional_tools/developer (1; hash=d4a27bdc26657af1):
+        - namespace/functions; hash=e759a55ac2a12eef
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 

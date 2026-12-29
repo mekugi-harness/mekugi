@@ -183,11 +183,11 @@ pub(super) async fn execute(
         let (result, evidence) = match result {
             Ok(AgentFsResult::Captured { result, evidence }) => (Ok(*result), Some(evidence)),
             Err(err) => {
-                let evidence = CapturedEvidence {
-                    files: Vec::new(),
-                    incomplete: Some(format!("Filesystem outcome unconfirmed: {err}")),
-                    unchanged: Vec::new(),
-                };
+                let evidence = CapturedEvidence::new(
+                    Vec::new(),
+                    Some(format!("Filesystem outcome unconfirmed: {err}")),
+                    Vec::new(),
+                );
                 (Err(err), Some(evidence))
             }
             other => (other, None),

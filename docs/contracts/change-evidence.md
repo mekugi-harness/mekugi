@@ -156,21 +156,18 @@ change or a usable rewind.
 
 ### Agent shell runs
 
-Enable shell tracking only when the session-start cwd itself is the root of a
-non-bare Git working tree. Normal checkouts, checked-out submodules and
-linked worktrees qualify. Ask Git for the worktree root and compare it
-to the resolved cwd. Merely finding a repository in a parent directory
-does not qualify. If the session starts at the qualifying root `/repo`,
-keep comparing `/repo` even if a later turn or command uses `/repo/src`
-as its cwd. Never follow a command's `cd` to change that root. Outside a
-qualifying session, run the shell normally without a shell diff. This
-gate does not apply to explicit fs operations.
+Ask Git for the checkout containing each command's effective launch cwd,
+including an explicit `workdir`. Pin that root for both endpoints. Normal
+checkouts, checked-out submodules and linked worktrees qualify. Never
+infer the entire home directory or filesystem root from a subdirectory.
+Outside a qualifying tree run normally without shell evidence. A shell
+`cd` never retargets an interval. A thread `cd(path)` changes subsequent
+defaults only, requires idle commands and cells, and works after edits.
 
-An explicit `switch_project` replaces the session-start root for this
-thread only. Rediscover the Git root using the same eligibility rules.
-Require idle shells and cells and no published workspace-scoped file for
-this thread in the session change store, even after a revert or restart.
-Other threads' records and ephemeral files don't lock this thread.
+Retain absolute file targets and checkout identities for published edits.
+Reject undo or reapply against a vanished or replaced checkout before
+writing. Older records without checkout evidence remain readable but
+cannot authorize writes. A directory change never rebases a target.
 
 Use Git's index and object store privately, outside the workspace. Keep
 the user's index, objects, refs and configuration untouched. Select the
@@ -212,7 +209,7 @@ submodules. Keep parent exclusions in force across checkout boundaries
 and also apply nested ignore files. A parent `build/` exclusion still
 excludes a nested checkout's tracked `build/gen.go`. Skip Git
 administration files and directories. Feed the individual paths to the
-same private index, relative to the session root. A gitlink alone would
+same private index, relative to the command checkout. A gitlink alone would
 miss a dirty file when the submodule commit stays unchanged. Rewind the
 recorded file change without resetting the checkout or moving its HEAD.
 The comparison records file contents, executable bits and symlink

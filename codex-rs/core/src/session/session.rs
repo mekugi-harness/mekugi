@@ -1682,14 +1682,9 @@ impl Session {
                 mcp_handler_cache: Default::default(),
                 unified_exec_manager: UnifiedExecProcessManager::new(
                     config.background_terminal_max_timeout,
-                    crate::unified_exec::shell_evidence::ShellEvidenceRoots::discover(
-                        resolved_environments.all_selections(),
-                        session_id,
-                    )
-                    .await,
                 ),
                 elicitations: crate::elicitation::ElicitationService::new(),
-                hooks: arc_swap::ArcSwap::from_pointee(hooks),
+                hooks: arc_swap::ArcSwap::from_pointee(hooks.bind_project_cwd(config.cwd.as_path())),
                 rollout_thread_trace,
                 user_shell: Arc::new(default_shell),
                 show_raw_agent_reasoning: config.show_raw_agent_reasoning,

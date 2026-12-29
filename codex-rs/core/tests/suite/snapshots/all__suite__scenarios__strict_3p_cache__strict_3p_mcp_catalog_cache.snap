@@ -21,7 +21,6 @@ Settings:
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:

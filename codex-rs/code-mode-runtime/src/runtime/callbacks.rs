@@ -584,6 +584,30 @@ pub(super) fn load_callback(
     retval.set(value);
 }
 
+pub(super) fn cd_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue<v8::Value>,
+) {
+    let path = args.get(0);
+    if args.length() != 1 || !path.is_string() {
+        throw_type_error(scope, "cd expects one directory string");
+        return;
+    }
+    let path = path.to_rust_string_lossy(scope);
+    if path.is_empty() || path.contains('\0') || path.len() > 32768 {
+        throw_type_error(scope, "invalid directory");
+        return;
+    }
+    if let Some(state) = scope.get_slot_mut::<RuntimeState>() {
+        if state.requested_cwd.is_some() {
+            throw_type_error(scope, "only one cd per cell");
+            return;
+        }
+        state.requested_cwd = Some(path);
+    }
+}
+
 pub(super) fn exit_callback(
     scope: &mut v8::PinScope<'_, '_>,
     _args: v8::FunctionCallbackArguments,

@@ -29,8 +29,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),
   ACP Code Mode tools and receipts (`app-server/src/code_mode_mcp`),
   executor filesystem observations and effects (`exec-server`),
-  project switching (`core/src/session/project_switch.rs` and
-  `core/src/tools/handlers/switch_project.rs`),
+  thread cwd (`core/src/session/project_switch.rs`, `tools/src/code_mode_mcp_contract.rs`),
+  cwd hooks (`core/src/hook_runtime.rs`, `hooks/src/events/session_start.rs`),
   one-shot wake-ups (`core/src/tools/handlers/schedule_wakeup.rs`,
   `state/src/runtime/wakeups.rs`, `app-server/src/request_processors/wakeups.rs`),
   shell comparison, session waits, PTY batches and full command logs

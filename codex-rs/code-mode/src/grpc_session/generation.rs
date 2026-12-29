@@ -112,6 +112,7 @@ fn public_runtime_response(generation: u64, response: RuntimeResponse) -> Runtim
         RuntimeResponse::Result {
             cell_id,
             content_items,
+            requested_cwd,
             result_buffered_for,
             error_text,
             code_mode_host_duration,
@@ -119,6 +120,7 @@ fn public_runtime_response(generation: u64, response: RuntimeResponse) -> Runtim
         } => RuntimeResponse::Result {
             cell_id: public_cell_id(generation, &cell_id),
             content_items,
+            requested_cwd,
             result_buffered_for,
             error_text,
             code_mode_host_duration,

@@ -80,6 +80,16 @@ fn delivers_unified_diff_for_incremental_edits() {
 }
 
 #[test]
+fn missing_visible_base_resends_complete_instructions() {
+    let mut state = super::super::WorldState::default();
+    let loaded = LoadedAgentsMd::from_text_for_testing("use the project formatter");
+    state.add_section(AgentsMdState::new(Some(&loaded)));
+    let (previous, _) = state.render_full();
+    let (_, updates) = state.render_history_diff(Some(&previous), &[]);
+    assert_eq!(updates.len(), 1);
+}
+
+#[test]
 fn directory_only_change_does_not_repeat_unchanged_text() {
     use pretty_assertions::assert_eq;
 

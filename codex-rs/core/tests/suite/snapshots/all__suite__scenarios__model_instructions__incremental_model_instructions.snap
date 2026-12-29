@@ -15,12 +15,11 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=74f0e46d2061237f):
-        - namespace/functions; hash=da6d2fb37a1a7843
+00:additional_tools/developer (1; hash=e16b3019f988a765):
+        - namespace/functions; hash=bef14ba0f022ca55
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Help the user complete their task.
 02:message/developer[2]:
@@ -68,12 +67,11 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 01)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=74f0e46d2061237f):
-        - namespace/functions; hash=da6d2fb37a1a7843
+00:additional_tools/developer (1; hash=e16b3019f988a765):
+        - namespace/functions; hash=bef14ba0f022ca55
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Check your work before responding.
 02:message/developer[2]:

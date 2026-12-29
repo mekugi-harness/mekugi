@@ -189,11 +189,7 @@ impl Receipt {
         }
         AgentFsResult::Captured {
             result: Box::new(result),
-            evidence: CapturedEvidence {
-                files,
-                incomplete,
-                unchanged,
-            },
+            evidence: CapturedEvidence::new(files, incomplete, unchanged),
         }
     }
 }

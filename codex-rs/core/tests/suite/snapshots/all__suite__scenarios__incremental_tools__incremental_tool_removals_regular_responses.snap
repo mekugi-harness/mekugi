@@ -18,12 +18,11 @@ Settings:
   tools (1; hash=f359ca6f02a419d6):
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a9805e0284a45a52):
-        - namespace/functions; hash=398ac4ce7cf9911e
+00:additional_tools/developer (1; hash=13c71278a3d76f78):
+        - namespace/functions; hash=343a3311a06b8844
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -50,8 +49,8 @@ Settings:
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=cf3a2175e5fdc74f):
-        - namespace/functions; hash=95cb9aa2c97aa6b9
+08:additional_tools/developer (1; hash=d8b5480baef0e18f):
+        - namespace/functions; hash=26408fc875b89fa1
           - custom/exec
 09:message/user:
     Continue after disabling the cwd tool.
@@ -61,8 +60,8 @@ Settings:
 -- request 4 (turn) --
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=b87f6d5be1d50fcb):
-        - namespace/functions; hash=39d64091dbd1a639
+12:additional_tools/developer (1; hash=afc88999196f198b):
+        - namespace/functions; hash=22394b2322366491
           - custom/exec
 13:message/developer:
     <tools>
@@ -77,8 +76,8 @@ Settings:
 -- request 6 (turn) --
 16:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-17:additional_tools/developer (1; hash=32774f1e5b48d37f):
-        - namespace/functions; hash=201ecc33e4edbf8f
+17:additional_tools/developer (1; hash=8d174fd9fc709c3f):
+        - namespace/functions; hash=692102a7eb785007
           - custom/exec
 18:message/developer:
     <tools>

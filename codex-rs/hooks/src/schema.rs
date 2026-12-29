@@ -31,6 +31,8 @@ const SESSION_START_OUTPUT_FIXTURE: &str = "session-start.command.output.schema.
 const SESSION_END_INPUT_FIXTURE: &str = "session-end.command.input.schema.json";
 const USER_PROMPT_SUBMIT_INPUT_FIXTURE: &str = "user-prompt-submit.command.input.schema.json";
 const USER_PROMPT_SUBMIT_OUTPUT_FIXTURE: &str = "user-prompt-submit.command.output.schema.json";
+const CWD_CHANGED_INPUT_FIXTURE: &str = "cwd-changed.command.input.schema.json";
+const CWD_CHANGED_OUTPUT_FIXTURE: &str = "cwd-changed.command.output.schema.json";
 const SUBAGENT_START_INPUT_FIXTURE: &str = "subagent-start.command.input.schema.json";
 const SUBAGENT_START_OUTPUT_FIXTURE: &str = "subagent-start.command.output.schema.json";
 const SUBAGENT_STOP_INPUT_FIXTURE: &str = "subagent-stop.command.input.schema.json";
@@ -115,6 +117,8 @@ pub(crate) enum HookEventNameWire {
     SessionStart,
     #[serde(rename = "UserPromptSubmit")]
     UserPromptSubmit,
+    #[serde(rename = "CwdChanged")]
+    CwdChanged,
     #[serde(rename = "SubagentStart")]
     SubagentStart,
     #[serde(rename = "SubagentStop")]
@@ -388,47 +392,53 @@ pub(crate) struct PostCompactCommandInput {
     pub trigger: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "session-start.command.output")]
-pub(crate) struct SessionStartCommandOutputWire {
-    #[serde(flatten)]
-    pub universal: HookUniversalOutputWire,
-    #[serde(default)]
-    pub hook_specific_output: Option<SessionStartHookSpecificOutputWire>,
+// Identical runtime payloads, but each exported schema names its own
+// definition and constrains hookEventName to the corresponding event.
+macro_rules! start_output {
+    ($wire:ident, $specific:ident, $title:literal, $event:literal) => {
+        #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+        #[serde(rename_all = "camelCase")]
+        #[serde(deny_unknown_fields)]
+        #[schemars(rename = $title)]
+        pub(crate) struct $wire {
+            #[serde(flatten)]
+            pub universal: HookUniversalOutputWire,
+            #[serde(default)]
+            pub hook_specific_output: Option<$specific>,
+        }
+
+        #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+        #[serde(rename_all = "camelCase")]
+        #[serde(deny_unknown_fields)]
+        pub(crate) struct $specific {
+            #[schemars(schema_with = $event)]
+            pub hook_event_name: HookEventNameWire,
+            #[serde(default)]
+            pub additional_context: Option<String>,
+        }
+    };
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SessionStartHookSpecificOutputWire {
-    #[schemars(schema_with = "session_start_hook_event_name_schema")]
-    pub hook_event_name: HookEventNameWire,
-    #[serde(default)]
-    pub additional_context: Option<String>,
-}
+start_output!(
+    SessionStartCommandOutputWire,
+    SessionStartHookSpecificOutputWire,
+    "session-start.command.output",
+    "session_start_hook_event_name_schema"
+);
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "subagent-start.command.output")]
-pub(crate) struct SubagentStartCommandOutputWire {
-    #[serde(flatten)]
-    pub universal: HookUniversalOutputWire,
-    #[serde(default)]
-    pub hook_specific_output: Option<SubagentStartHookSpecificOutputWire>,
-}
+start_output!(
+    CwdChangedCommandOutputWire,
+    CwdChangedHookSpecificOutputWire,
+    "cwd-changed.command.output",
+    "cwd_changed_hook_event_name_schema"
+);
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SubagentStartHookSpecificOutputWire {
-    #[schemars(schema_with = "subagent_start_hook_event_name_schema")]
-    pub hook_event_name: HookEventNameWire,
-    #[serde(default)]
-    pub additional_context: Option<String>,
-}
+start_output!(
+    SubagentStartCommandOutputWire,
+    SubagentStartHookSpecificOutputWire,
+    "subagent-start.command.output",
+    "subagent_start_hook_event_name_schema"
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -548,6 +558,23 @@ impl SessionStartCommandInput {
             source: source.into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "cwd-changed.command.input")]
+pub(crate) struct CwdChangedCommandInput {
+    pub session_id: String,
+    /// Codex extension: expose the active turn id to internal turn-scoped hooks.
+    pub turn_id: String,
+    pub transcript_path: NullableString,
+    pub cwd: String,
+    #[schemars(schema_with = "cwd_changed_hook_event_name_schema")]
+    pub hook_event_name: String,
+    pub model: String,
+    #[schemars(schema_with = "permission_mode_schema")]
+    pub permission_mode: String,
+    pub previous_cwd: String,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -720,6 +747,14 @@ pub fn write_schema_fixtures(schema_root: &Path) -> anyhow::Result<()> {
         schema_json::<UserPromptSubmitCommandOutputWire>()?,
     )?;
     write_schema(
+        &generated_dir.join(CWD_CHANGED_INPUT_FIXTURE),
+        schema_json::<CwdChangedCommandInput>()?,
+    )?;
+    write_schema(
+        &generated_dir.join(CWD_CHANGED_OUTPUT_FIXTURE),
+        schema_json::<CwdChangedCommandOutputWire>()?,
+    )?;
+    write_schema(
         &generated_dir.join(SUBAGENT_START_INPUT_FIXTURE),
         schema_json::<SubagentStartCommandInput>()?,
     )?;
@@ -842,6 +877,10 @@ fn user_prompt_submit_hook_event_name_schema(_gen: &mut SchemaGenerator) -> Sche
     string_const_schema("UserPromptSubmit")
 }
 
+fn cwd_changed_hook_event_name_schema(_gen: &mut SchemaGenerator) -> Schema {
+    string_const_schema("CwdChanged")
+}
+
 fn subagent_start_hook_event_name_schema(_gen: &mut SchemaGenerator) -> Schema {
     string_const_schema("SubagentStart")
 }
@@ -905,6 +944,9 @@ fn default_continue() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::CWD_CHANGED_INPUT_FIXTURE;
+    use super::CWD_CHANGED_OUTPUT_FIXTURE;
+    use super::CwdChangedCommandOutputWire;
     use super::INTERRUPT_INPUT_FIXTURE;
     use super::INTERRUPT_OUTPUT_FIXTURE;
     use super::InterruptCommandInput;
@@ -1006,6 +1048,12 @@ mod tests {
             USER_PROMPT_SUBMIT_OUTPUT_FIXTURE => {
                 include_str!("../schema/generated/user-prompt-submit.command.output.schema.json")
             }
+            CWD_CHANGED_INPUT_FIXTURE => {
+                include_str!("../schema/generated/cwd-changed.command.input.schema.json")
+            }
+            CWD_CHANGED_OUTPUT_FIXTURE => {
+                include_str!("../schema/generated/cwd-changed.command.output.schema.json")
+            }
             SUBAGENT_START_INPUT_FIXTURE => {
                 include_str!("../schema/generated/subagent-start.command.input.schema.json")
             }
@@ -1075,6 +1123,8 @@ mod tests {
             SESSION_END_INPUT_FIXTURE,
             USER_PROMPT_SUBMIT_INPUT_FIXTURE,
             USER_PROMPT_SUBMIT_OUTPUT_FIXTURE,
+            CWD_CHANGED_INPUT_FIXTURE,
+            CWD_CHANGED_OUTPUT_FIXTURE,
             SUBAGENT_START_INPUT_FIXTURE,
             SUBAGENT_START_OUTPUT_FIXTURE,
             SUBAGENT_STOP_INPUT_FIXTURE,
@@ -1109,6 +1159,10 @@ mod tests {
         assert_output_hook_event_name_const::<SessionStartCommandOutputWire>(
             "SessionStartHookSpecificOutputWire",
             "SessionStart",
+        );
+        assert_output_hook_event_name_const::<CwdChangedCommandOutputWire>(
+            "CwdChangedHookSpecificOutputWire",
+            "CwdChanged",
         );
         assert_output_hook_event_name_const::<SubagentStartCommandOutputWire>(
             "SubagentStartHookSpecificOutputWire",

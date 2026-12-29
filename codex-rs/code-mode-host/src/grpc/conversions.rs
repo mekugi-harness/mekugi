@@ -144,6 +144,7 @@ pub(super) fn execution_outcome(
         ),
         RuntimeResponse::Result {
             cell_id,
+            requested_cwd,
             content_items,
             error_text,
             code_mode_host_duration,
@@ -152,7 +153,10 @@ pub(super) fn execution_outcome(
         } => (
             cell_id,
             content_items,
-            proto::execution_outcome::Outcome::Completed(proto::ExecutionCompleted { error_text }),
+            proto::execution_outcome::Outcome::Completed(proto::ExecutionCompleted {
+                error_text,
+                requested_cwd,
+            }),
             code_mode_host_duration,
             figure_usage,
         ),

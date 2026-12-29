@@ -275,6 +275,7 @@ impl ConfiguredHandler {
             codex_protocol::protocol::HookEventName::PreModelRequest => "pre-model-request",
             codex_protocol::protocol::HookEventName::PostModelRequest => "post-model-request",
             codex_protocol::protocol::HookEventName::SessionStart => "session-start",
+            codex_protocol::protocol::HookEventName::CwdChanged => "cwd-changed",
             codex_protocol::protocol::HookEventName::SessionEnd => "session-end",
             codex_protocol::protocol::HookEventName::UserPromptSubmit => "user-prompt-submit",
             codex_protocol::protocol::HookEventName::SubagentStart => "subagent-start",
@@ -333,6 +334,7 @@ pub(crate) struct ClaudeHooksEngine {
     pub(crate) enabled: bool,
     // Per-turn views share configuration; executor overlays copy handlers on mutation.
     pub(crate) handlers: Arc<Vec<ConfiguredHandler>>,
+    pub(crate) project_cwd: Option<std::path::PathBuf>,
     /// Retain the session inventory without copying it for every hook dispatch.
     pub(crate) hook_entries: Arc<Vec<HookListEntry>>,
     pub(crate) warnings: Arc<[String]>,
@@ -355,6 +357,7 @@ impl ClaudeHooksEngine {
             return Self {
                 enabled,
                 handlers: Arc::default(),
+                project_cwd: None,
                 hook_entries: Arc::default(),
                 warnings: Arc::default(),
                 required_load_errors: Arc::default(),
@@ -381,6 +384,7 @@ impl ClaudeHooksEngine {
         Self {
             enabled,
             handlers: Arc::new(discovered.handlers),
+            project_cwd: None,
             hook_entries: Arc::new(discovered.hook_entries),
             warnings: discovered.warnings.into(),
             required_load_errors: discovered.required_load_errors.into(),
@@ -507,7 +511,12 @@ impl ClaudeHooksEngine {
         &self,
         request: &SessionStartRequest,
     ) -> Vec<HookRunSummary> {
-        crate::events::session_start::preview(&self.handlers, request, /*progress*/ None)
+        crate::events::session_start::preview(
+            &self.handlers,
+            self.project_cwd.as_deref(),
+            request,
+            /*progress*/ None,
+        )
     }
 
     pub(crate) fn preview_pre_tool_use(&self, request: &PreToolUseRequest) -> Vec<HookRunSummary> {

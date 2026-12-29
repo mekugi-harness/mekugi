@@ -190,20 +190,15 @@ pub(crate) struct UnifiedExecProcessManager {
     pub(crate) command_writes: tokio_util::task::TaskTracker,
     process_store: Mutex<ProcessStore>,
     foreground_wait: tokio::time::Duration,
-    pub(crate) shell_roots: arc_swap::ArcSwap<shell_evidence::ShellEvidenceRoots>,
     publications: tokio_util::task::TaskTracker,
     pub(crate) launch_failure_writes: tokio_util::task::TaskTracker,
 }
 
 impl UnifiedExecProcessManager {
-    pub(crate) fn new(
-        foreground_wait_ms: u64,
-        shell_roots: shell_evidence::ShellEvidenceRoots,
-    ) -> Self {
+    pub(crate) fn new(foreground_wait_ms: u64) -> Self {
         Self {
             command_writes: tokio_util::task::TaskTracker::new(),
             process_store: Mutex::new(ProcessStore::default()),
-            shell_roots: arc_swap::ArcSwap::from_pointee(shell_roots),
             publications: tokio_util::task::TaskTracker::new(),
             launch_failure_writes: tokio_util::task::TaskTracker::new(),
             foreground_wait: tokio::time::Duration::from_millis(
@@ -215,10 +210,7 @@ impl UnifiedExecProcessManager {
 
 impl Default for UnifiedExecProcessManager {
     fn default() -> Self {
-        Self::new(
-            DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
-            Default::default(),
-        )
+        Self::new(DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS)
     }
 }
 

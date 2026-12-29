@@ -355,9 +355,9 @@ impl ToolCallRuntime {
                 .await?;
                 // A switch is exclusive. Calls queued behind it were sampled for
                 // the previous workspace and must not run against either project.
-                if step_context.project_switched() {
+                if step_context.cd_pending() {
                     return Err(FunctionCallError::RespondToModel(
-                        "Project switched; retry in the next step.".into(),
+                        "cd pending; retry in the next step.".into(),
                     )
                     .into());
                 }

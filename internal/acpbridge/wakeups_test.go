@@ -1,6 +1,7 @@
 package acpbridge
 
 import (
+	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"os"
@@ -16,8 +17,8 @@ func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
 		ToolCallID: "tc-1",
 		Title:      "MCP Tool schedule_wakeup",
 		Status:     "completed",
-		RawInput: jsontext.Value(`{"toolName":"schedule_wakeup","arguments":{"after":"10m","reason":"Check build"}}`),
-		RawOutput: jsontext.Value(`{"text":"{\"id\":\"w1\",\"at\":\"` + future.Format(time.RFC3339Nano) + `\"}"}`),
+		RawInput:   jsontext.Value(`{"toolName":"schedule_wakeup","arguments":{"after":"10m","reason":"Check build"}}`),
+		RawOutput:  jsontext.Value(`{"text":"{\"id\":\"w1\",\"at\":\"` + future.Format(time.RFC3339Nano) + `\"}"}`),
 	}
 	w := extractScheduledWakeupEffect(wakeItem)
 	if w == nil {
@@ -47,6 +48,19 @@ func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
 	}
 	if got := extractSwitchProjectCwdEffect(swItem); got != "/tmp/other-proj" {
 		t.Fatalf("got cwd %q, want /tmp/other-proj", got)
+	}
+}
+
+func TestCwdChangeFromLiveCellReceipt(t *testing.T) {
+	s := &sessionState{toolIndex: map[string]int{"cell": 0}, items: []sessionItem{{ToolCallID: "cell", Status: "completed"}}}
+	item := s.attachReceiptLocked("cell", codeModeReceipt{Items: jsontext.Value(`[{"type":"projectSwitch","to":"/work/next"}]`)})
+	s.loading = true
+	if s.takeCwdChangeLocked(item) != "" {
+		t.Fatal("replayed receipt moved session")
+	}
+	s.loading = false
+	if s.takeCwdChangeLocked(item) != "/work/next" || s.takeCwdChangeLocked(item) != "" {
+		t.Fatal("expected one live transition")
 	}
 }
 
@@ -149,7 +163,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 		DueAtMs: dueMs,
 		Reason:  "Follow up",
 	})
-	b.recordSessionCwd(key, "/tmp/switched-repo")
+	b.recordSessionCwd(key, "/tmp/switched-repo ")
 
 	// Overlay session/list response with persisted CWD.
 	rawList := jsontext.Value(`{"sessions":[{"sessionId":"sess-1","cwd":"/tmp/old"},{"sessionId":"sess-2","cwd":"/tmp/keep"}]}`)
@@ -163,7 +177,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	if err := json.Unmarshal(patched, &decoded); err != nil {
 		t.Fatalf("unmarshal patched list: %v", err)
 	}
-	if decoded.Sessions[0].Cwd != "/tmp/switched-repo" || decoded.Sessions[1].Cwd != "/tmp/keep" {
+	if decoded.Sessions[0].Cwd != "/tmp/switched-repo " || decoded.Sessions[1].Cwd != "/tmp/keep" {
 		t.Fatalf("unexpected overlaid sessions: %+v", decoded.Sessions)
 	}
 
@@ -187,7 +201,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	if nextMap["gemini:sess-1"] != dueMs/1000 {
 		t.Fatalf("reloaded wakeup = %d, want %d", nextMap["gemini:sess-1"], dueMs/1000)
 	}
-	if reloadedCwd != "/tmp/switched-repo" {
+	if reloadedCwd != "/tmp/switched-repo " {
 		t.Fatalf("reloaded cwd = %q, want /tmp/switched-repo", reloadedCwd)
 	}
 	if !strings.HasPrefix(reloadedCwd, "/") {
@@ -218,7 +232,7 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 		sessionCwds: make(map[sessionKey]string),
 	}
 	key := sessionKey{agentID: "gemini", sessionID: "sess-cwd"}
-	b.recordSessionCwd(key, "/tmp/switched-project")
+	b.recordSessionCwd(key, "/tmp/專案 ")
 
 	paramMap := map[string]jsontext.Value{
 		"sessionId": jsontext.Value(`"sess-cwd"`),
@@ -227,8 +241,8 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 	b.mu.Lock()
 	savedCwd := b.sessionCwds[key]
 	b.mu.Unlock()
-	if savedCwd != "/tmp/switched-project" {
-		t.Fatalf("savedCwd = %q, want /tmp/switched-project", savedCwd)
+	if savedCwd != "/tmp/專案 " {
+		t.Fatalf("savedCwd = %q, want /tmp/專案 ", savedCwd)
 	}
 	enc, err := json.Marshal(savedCwd)
 	if err != nil {
@@ -257,11 +271,15 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 	}
 	var gotWorkdir string
 	for _, h := range servers[0].Headers {
-		if h.Name == "X-Mekugi-Workdir" {
-			gotWorkdir = h.Value
+		if h.Name == "X-Mekugi-Workdir-Base64" {
+			decoded, err := base64.StdEncoding.DecodeString(h.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotWorkdir = string(decoded)
 		}
 	}
-	if gotWorkdir != "/tmp/switched-project" {
-		t.Fatalf("X-Mekugi-Workdir = %q, want /tmp/switched-project", gotWorkdir)
+	if gotWorkdir != "/tmp/專案 " {
+		t.Fatalf("X-Mekugi-Workdir-Base64 = %q, want /tmp/專案 ", gotWorkdir)
 	}
 }

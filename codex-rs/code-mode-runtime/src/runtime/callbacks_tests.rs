@@ -107,6 +107,7 @@ tools.echo("late"); fs.rm("late");
                 kind: CodeModeToolKind::Function,
             })]),
             next_tool_call_id: 1,
+            requested_cwd: None,
             exit_requested: false,
             deferred_errors: Vec::new(),
             omitted_deferred_errors: 0,

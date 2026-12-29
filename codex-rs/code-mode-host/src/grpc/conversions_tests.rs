@@ -105,6 +105,7 @@ fn maps_text_image_audio_and_terminal_error_without_losing_details() {
                 audio_url: "data:audio/wav;base64,YQ==".to_string(),
             },
         ],
+        requested_cwd: None,
         result_buffered_for: Duration::from_nanos(42),
         error_text: Some("failed".to_string()),
     }))
@@ -144,6 +145,7 @@ fn maps_text_image_audio_and_terminal_error_without_losing_details() {
             ],
             outcome: Some(proto::execution_outcome::Outcome::Completed(
                 proto::ExecutionCompleted {
+                    requested_cwd: None,
                     error_text: Some("failed".to_string()),
                 },
             )),
@@ -157,6 +159,7 @@ fn wait_metadata_distinguishes_an_unbuffered_result_from_no_result() {
         cell_id: CellId::new("cell".to_string()),
         content_items: Vec::new(),
         error_text: None,
+        requested_cwd: None,
         result_buffered_for: Duration::ZERO,
         code_mode_host_duration: Some(Duration::ZERO),
         figure_usage: Default::default(),

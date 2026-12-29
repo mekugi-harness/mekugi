@@ -94,6 +94,7 @@ type sessionItem struct {
 	Meta        jsontext.Value   `json:"meta,omitzero"`
 	MekugiItems jsontext.Value   `json:"mekugiItems,omitzero"`
 	MekugiOps   jsontext.Value   `json:"mekugiOps,omitzero"`
+	receiptCwd  string
 }
 
 type sessionSnapshotResult struct {
@@ -406,15 +407,7 @@ func (s *sessionState) applyUpdateLocked(
 					scheduleWakeup = w
 				}
 			}
-			if _, seen := s.handledSwitchTools[u.ToolCallID]; !seen {
-				if nextCwd := extractSwitchProjectCwdEffect(it); nextCwd != "" {
-					if s.handledSwitchTools == nil {
-						s.handledSwitchTools = make(map[string]struct{})
-					}
-					s.handledSwitchTools[u.ToolCallID] = struct{}{}
-					switchProjectCwd = nextCwd
-				}
-			}
+			switchProjectCwd = s.takeCwdChangeLocked(it)
 		}
 		shouldRefreshRuntime := isRuntimeRelevantTool(it.Name, it.Title)
 		if len(it.MekugiItems) == 0 && len(it.MekugiOps) == 0 && canFetchReceipts {
@@ -505,14 +498,31 @@ func (s *sessionState) applyUpdateLocked(
 	return nil, nil
 }
 
-func (s *sessionState) attachReceiptLocked(toolCallID string, rec codeModeReceipt) {
+func (s *sessionState) takeCwdChangeLocked(it *sessionItem) string {
+	if _, seen := s.handledSwitchTools[it.ToolCallID]; seen || s.loading || it.Status != "completed" {
+		return ""
+	}
+	cwd := it.receiptCwd
+	if cwd == "" {
+		cwd = extractSwitchProjectCwdEffect(it)
+	}
+	if cwd != "" {
+		if s.handledSwitchTools == nil {
+			s.handledSwitchTools = make(map[string]struct{})
+		}
+		s.handledSwitchTools[it.ToolCallID] = struct{}{}
+	}
+	return cwd
+}
+
+func (s *sessionState) attachReceiptLocked(toolCallID string, rec codeModeReceipt) *sessionItem {
 	if toolCallID == "" || rec.empty() {
-		return
+		return nil
 	}
 	apply := func(it *sessionItem) {
 		if len(rec.Items) > 0 {
 			it.MekugiItems = bytes.Clone(rec.Items)
-			it.toolMessage = receiptMessages(rec.Items)
+			it.toolMessage, it.receiptCwd = receiptEffects(rec.Items)
 		}
 		if len(rec.Ops) > 0 {
 			it.MekugiOps = bytes.Clone(rec.Ops)
@@ -522,11 +532,13 @@ func (s *sessionState) attachReceiptLocked(toolCallID string, rec codeModeReceip
 		if idx, ok := s.staging.toolIndex[toolCallID]; ok && idx >= 0 && idx < len(s.staging.items) {
 			apply(&s.staging.items[idx])
 		}
-		return
+		return nil
 	}
 	if idx, ok := s.toolIndex[toolCallID]; ok && idx >= 0 && idx < len(s.items) {
 		apply(&s.items[idx])
+		return &s.items[idx]
 	}
+	return nil
 }
 
 func (s *sessionState) effectiveWindowLocked() int64 {

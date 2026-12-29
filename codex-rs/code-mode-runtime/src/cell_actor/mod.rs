@@ -382,7 +382,7 @@ async fn run_cell<H: CellHost>(
                         .commit_completion(
                             HashMap::new(),
                             || {
-                                take_completed_event(&mut output, Some(
+                                take_completed_event(&mut output, None, Some(
                                     "exec runtime ended unexpectedly".to_string(),
                                 ))
                             },
@@ -470,7 +470,7 @@ async fn run_cell<H: CellHost>(
                             }
                         }
                     }
-                    RuntimeEvent::Result { stored_value_writes, error_text, fs_disposition } => {
+                    RuntimeEvent::Result { stored_value_writes, error_text, fs_disposition, requested_cwd } => {
                         runtime_closed = true;
                         yield_timer = None;
                         yield_signal = None;
@@ -498,7 +498,7 @@ async fn run_cell<H: CellHost>(
                         let completion = host
                             .commit_completion(
                                 stored_value_writes,
-                                || take_completed_event(&mut output, error_text),
+                                || take_completed_event(&mut output, requested_cwd, error_text),
                                 Arc::clone(&cell_state),
                             )
                             .await;
@@ -550,12 +550,14 @@ async fn run_cell<H: CellHost>(
 /// Construct completion only after the terminal outcome is settled.
 pub(crate) fn take_completed_event(
     output: &mut OutputCollector,
+    requested_cwd: Option<String>,
     error_text: Option<String>,
 ) -> CellEvent {
     let error_text = error_text.map(|error_text| output.collect_error(error_text));
     CellEvent::Completed {
         content_items: output.take(),
         error_text,
+        requested_cwd,
         result_buffered_for: std::time::Duration::ZERO,
     }
 }

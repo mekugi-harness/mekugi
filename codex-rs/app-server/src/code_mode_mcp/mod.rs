@@ -65,7 +65,6 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
-use crate::code_mode_mcp::async_user::handle_switch_project;
 use crate::code_mode_mcp::figures::load_figure;
 use crate::code_mode_mcp::figures::save_figure;
 use crate::code_mode_mcp::pty::PtyManager;
@@ -99,7 +98,7 @@ pub struct CodeModeMcpConfig {
 }
 
 struct McpSessionState {
-    workdir: Mutex<PathBuf>,
+    workdir: tokio::sync::RwLock<PathBuf>,
     acp_session_id: Mutex<Option<String>>,
     code_mode: Mutex<Option<Arc<McpSession<McpSessionDelegate>>>>,
     pty: Arc<PtyManager>,
@@ -110,7 +109,7 @@ struct McpSessionState {
 impl McpSessionState {
     fn new(workdir: PathBuf, acp_session_id: Option<String>) -> Self {
         Self {
-            workdir: Mutex::new(workdir),
+            workdir: tokio::sync::RwLock::new(workdir),
             acp_session_id: Mutex::new(acp_session_id),
             code_mode: Mutex::new(None),
             pty: Arc::new(PtyManager::new()),
@@ -312,7 +311,7 @@ fn build_router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, ui, fs, utils, and nested tools: exec_command, wait_command, write_stdin, view_image, request_user_input_async, send_message_to_user_async).";
+const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, ui, fs, utils, cd(path) to change thread cwd after success, and nested tools: exec_command, wait_command, write_stdin, view_image, request_user_input_async, send_message_to_user_async).";
 
 fn create_server_state(
     provider: Arc<dyn CodeModeSessionProvider>,
@@ -352,7 +351,6 @@ fn create_server_state(
             exec_mcp,
             tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
             tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
-            tool_spec_to_mcp_json(&code_mode_mcp_contract::switch_project_tool_spec()),
         ]
     });
     Arc::new(ServerState {
@@ -659,7 +657,20 @@ async fn handle_mcp_post(
     }
     let id = req.id;
 
-    let workdir_override = header_string(&headers, HEADER_MEKUGI_WORKDIR).map(PathBuf::from);
+    let workdir_override = if let Some(encoded) = headers.get("x-mekugi-workdir-base64") {
+        use base64::Engine;
+        let Some(path) = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .filter(|path| !path.is_empty())
+        else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        Some(PathBuf::from(path))
+    } else {
+        header_string(&headers, HEADER_MEKUGI_WORKDIR).map(PathBuf::from)
+    };
     let acp_session_override = header_string(&headers, HEADER_MEKUGI_ACP_SESSION);
     let mut session_id = header_string(&headers, HEADER_MCP_SESSION_ID);
 
@@ -723,13 +734,6 @@ async fn handle_mcp_post(
                     .map(|(text, is_error)| {
                         (vec![json!({ "type": "text", "text": text })], is_error)
                     }),
-                "switch_project" => match handle_switch_project(&arguments) {
-                    Ok((cwd, text, is_error)) => {
-                        *session.workdir.lock().await = cwd;
-                        Ok((vec![json!({ "type": "text", "text": text })], is_error))
-                    }
-                    Err(err) => Err(err),
-                },
                 other => Err(format!("unknown tool: {other}")),
             };
 
@@ -883,17 +887,17 @@ async fn handle_exec_tool(
         .or(arg_max_tokens)
         .unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
 
-    let session_workdir = session.workdir.lock().await.clone();
+    let session_workdir = session.workdir.read().await;
     let cell_workdir = match args.get("workdir").and_then(Value::as_str) {
-        Some(raw) if !raw.trim().is_empty() => {
-            let p = PathBuf::from(raw.trim());
+        Some(raw) if !raw.is_empty() => {
+            let p = PathBuf::from(raw);
             if p.is_absolute() {
                 p
             } else {
                 session_workdir.join(p)
             }
         }
-        _ => session_workdir,
+        _ => session_workdir.clone(),
     };
 
     let cm_session = ensure_code_mode_session(state, session).await?;
@@ -922,6 +926,9 @@ async fn handle_exec_tool(
     let elapsed = started.elapsed();
     Ok(format_runtime_response(
         &state.figure_dir,
+        session,
+        &cm_session,
+        session_workdir,
         response,
         elapsed,
         Some((raw_code, &delegate.workdir, &delegate.recorder)),
@@ -955,6 +962,7 @@ async fn handle_wait_tool(
 
     let cm_session = ensure_code_mode_session(state, session).await?;
     let started = Instant::now();
+    let session_workdir = session.workdir.read().await;
     let request = WaitRequest {
         cell_id: CellId::new(cell_id.to_string()),
         yield_time_ms,
@@ -973,7 +981,16 @@ async fn handle_wait_tool(
     let receipt = delegate
         .as_ref()
         .map(|d| (wait_key.as_str(), d.workdir.as_path(), &d.recorder));
-    Ok(format_runtime_response(&state.figure_dir, response, elapsed, receipt).await)
+    Ok(format_runtime_response(
+        &state.figure_dir,
+        session,
+        &cm_session,
+        session_workdir,
+        response,
+        elapsed,
+        receipt,
+    )
+    .await)
 }
 
 fn parse_data_url_image(image_url: &str) -> Option<(&str, &str)> {
@@ -986,12 +1003,60 @@ fn parse_data_url_image(image_url: &str) -> Option<(&str, &str)> {
     Some((mime, data))
 }
 
+#[tracing::instrument(skip_all)]
+async fn prepare_cd<'a>(
+    session: &'a McpSessionState,
+    cm: &McpSession<McpSessionDelegate>,
+    workdir: tokio::sync::RwLockReadGuard<'_, PathBuf>,
+    base: PathBuf,
+    path: String,
+) -> Result<Option<(tokio::sync::RwLockWriteGuard<'a, PathBuf>, PathBuf)>, String> {
+    let next =
+        tokio::task::spawn_blocking(move || code_mode_mcp_contract::resolve_cd(&base, &path))
+            .await
+            .map_err(|err| err.to_string())??;
+    if next == *workdir {
+        return Ok(None);
+    }
+    if cm.active_count() != 0 || !session.pty.list_processes().await.is_empty() {
+        return Err("cd requires idle shells and other cells".into());
+    }
+    let previous = workdir.clone();
+    drop(workdir);
+    let guard = session
+        .workdir
+        .try_write()
+        .map_err(|_| "cd requires idle cells")?;
+    if *guard != previous {
+        return Err("cwd changed during cd".into());
+    }
+    Ok(Some((guard, next)))
+}
+
+#[tracing::instrument(skip_all)]
 async fn format_runtime_response(
     figure_dir: &std::path::Path,
+    session: &McpSessionState,
+    cm: &McpSession<McpSessionDelegate>,
+    workdir: tokio::sync::RwLockReadGuard<'_, PathBuf>,
     response: RuntimeResponse,
     elapsed: Duration,
     receipt_ctx: Option<(&str, &std::path::Path, &ReceiptRecorder)>,
 ) -> (Vec<Value>, bool) {
+    // Refusal is part of the completed cell's output, not a transport error.
+    let pending = match &response {
+        RuntimeResponse::Result {
+            requested_cwd: Some(path),
+            error_text: None,
+            ..
+        } => match receipt_ctx {
+            Some((_, base, _)) => {
+                prepare_cd(session, cm, workdir, base.to_owned(), path.clone()).await
+            }
+            None => Err("missing cell context".to_string()),
+        },
+        _ => Ok(None),
+    };
     let wall_secs = elapsed.as_secs_f64();
     let (header, items, mut failed, script_error) = match response {
         RuntimeResponse::Yielded {
@@ -1104,8 +1169,25 @@ async fn format_runtime_response(
             out.push_str(&figure_lines.join("\n"));
         }
     }
+    let mut change = pending.unwrap_or_else(|error| {
+        out.push_str(&format!("\ncd: {error}"));
+        failed = true;
+        None
+    });
     if let Some((raw_code, cell_workdir, recorder)) = receipt_ctx {
-        let receipt_items = recorder.build_items(cell_workdir, script_error.as_deref());
+        let before_cd = out.len();
+        let mut receipt_items = recorder.build_items(cell_workdir, script_error.as_deref());
+        if let Some((from, to)) = &change {
+            use codex_utils_path_uri::LegacyAppPathString;
+            out.push_str(&format!("\ncwd: {}", to.display()));
+            receipt_items.push(
+                codex_app_server_protocol::ThreadItemPayload::ProjectSwitch {
+                    id: uuid::Uuid::now_v7().to_string(),
+                    from: LegacyAppPathString::from_path(from),
+                    to: LegacyAppPathString::from_path(to),
+                },
+            );
+        }
         if !receipt_items.is_empty() {
             let dir = figure_dir.to_path_buf();
             // Identical scripts or wait IDs and rounded timings can carry different events.
@@ -1126,7 +1208,11 @@ async fn format_runtime_response(
             if let Err(err) = save_res.map_err(|e| e.to_string()).and_then(|r| r) {
                 out.truncate(receipt_start);
                 tracing::warn!("failed to persist code-mode receipt: {err}");
-                if messaging {
+                if change.take().is_some() {
+                    out.truncate(before_cd);
+                    out.push_str(&format!("\ncd receipt delivery failed: {err}"));
+                    failed = true;
+                } else if messaging {
                     out.push_str(&format!("\nReceipt delivery failed: {err}"));
                     failed = true;
                 }
@@ -1136,6 +1222,9 @@ async fn format_runtime_response(
     let mut content = Vec::with_capacity(1 + image_blocks.len());
     content.push(json!({ "type": "text", "text": out }));
     content.extend(image_blocks);
+    if let Some((mut guard, next)) = change {
+        *guard = next;
+    }
     (content, failed)
 }
 

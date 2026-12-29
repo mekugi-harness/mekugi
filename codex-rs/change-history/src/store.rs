@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 
+use crate::CapturedEvidence;
 use crate::error::ChangeHistoryError;
 use crate::identity::ChangeId;
 use crate::identity::UNATTRIBUTED_STREAM;
@@ -165,7 +166,7 @@ impl ChangeHistoryStore {
         metadata: ChangeMetadata,
         pending_files: Vec<PendingFileChange>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
-        self.publish(metadata, None, None, || {
+        self.publish(metadata, None, || {
             let mut files = Vec::with_capacity(pending_files.len());
             for pending in pending_files {
                 let before = self.persist_snapshot(&pending.before)?;
@@ -185,7 +186,7 @@ impl ChangeHistoryStore {
                     scope: pending.scope,
                 });
             }
-            Ok(files)
+            Ok(CapturedEvidence::new(files, None, Vec::new()))
         })
     }
 
@@ -224,8 +225,21 @@ impl ChangeHistoryStore {
         started_at_ms: Option<i64>,
         incomplete: Option<String>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
+        self.record_captured(
+            metadata,
+            CapturedEvidence::new(files, incomplete, Vec::new()),
+            started_at_ms,
+        )
+    }
+
+    pub fn record_captured(
+        &self,
+        metadata: ChangeMetadata,
+        evidence: CapturedEvidence,
+        started_at_ms: Option<i64>,
+    ) -> Result<ChangeRecord, ChangeHistoryError> {
         let mut verified = HashSet::new();
-        for file in &files {
+        for file in &evidence.files {
             for state in [&file.before, &file.after] {
                 if let Some(blob) = state.blob() {
                     validate_entry_length(state.entry_kind(), blob.1)?;
@@ -234,7 +248,7 @@ impl ChangeHistoryStore {
                     }
                 } else if matches!(state, FileState::Unknown)
                     && file.coverage.is_complete()
-                    && incomplete.is_none()
+                    && evidence.incomplete.is_none()
                 {
                     return Err(ChangeHistoryError::Storage(format!(
                         "unknown endpoint with complete coverage: {}",
@@ -243,20 +257,24 @@ impl ChangeHistoryStore {
                 }
             }
         }
-        self.publish(metadata, started_at_ms, incomplete, || Ok(files))
+        self.publish(metadata, started_at_ms, || Ok(evidence))
     }
 
     fn publish(
         &self,
         mut metadata: ChangeMetadata,
         started_at_ms: Option<i64>,
-        incomplete: Option<String>,
-        prepare_files: impl FnOnce() -> Result<Vec<FileEvidence>, ChangeHistoryError>,
+        prepare_files: impl FnOnce() -> Result<CapturedEvidence, ChangeHistoryError>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
         let _lock = self.acquire_exclusive_lock()?;
         let mut index = self.read_index_locked()?;
 
-        let files = prepare_files()?;
+        let CapturedEvidence {
+            checkouts,
+            files,
+            incomplete,
+            ..
+        } = prepare_files()?;
 
         // Allocate stream and monotonic ChangeId in memory.
         let author = metadata.effective_author();
@@ -292,6 +310,7 @@ impl ChangeHistoryStore {
                 .ok()
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok()),
             metadata,
+            checkouts,
             files,
             incomplete,
         };
@@ -336,26 +355,6 @@ impl ChangeHistoryStore {
         let _lock = self.acquire_shared_lock()?;
         let index = self.read_index_locked()?;
         Ok(index.entries)
-    }
-
-    /// Whether this thread ever recorded a workspace change, even if later
-    /// reverted. Sessions can share an index across multiple threads.
-    pub fn has_workspace_change(&self, thread_id: &str) -> Result<bool, ChangeHistoryError> {
-        let _lock = self.acquire_shared_lock()?;
-        for entry in self.read_index_locked()?.entries {
-            if entry.thread_id != thread_id || entry.ephemeral_only {
-                continue;
-            }
-            let record = self.read_record_unlocked(&entry.id)?;
-            if record
-                .files
-                .iter()
-                .any(|file| file.scope == ChangeScope::Workspace)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// Load a single [`ChangeRecord`] by ID, verifying its presence and JSON integrity.

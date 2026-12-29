@@ -123,6 +123,7 @@ fn runtime_response_decodes_mixed_content_items() {
         ],
         outcome: Some(grpc::execution_outcome::Outcome::Completed(
             grpc::ExecutionCompleted {
+                requested_cwd: None,
                 error_text: Some("warning".to_string()),
             },
         )),
@@ -146,6 +147,7 @@ fn runtime_response_decodes_mixed_content_items() {
                     audio_url: "data:audio/wav;base64,AA==".to_string(),
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: Some("warning".to_string()),
         })

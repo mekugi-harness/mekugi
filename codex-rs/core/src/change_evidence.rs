@@ -79,12 +79,7 @@ impl Operation {
         }
         self.metadata.created_at = crate::turn_timing::now_unix_timestamp_ms() / 1000;
         let store = ChangeHistoryStore::open(&self.store_dir)?;
-        let record = store.record_evidence(
-            self.metadata,
-            evidence.files,
-            Some(self.started_at_ms),
-            evidence.incomplete,
-        )?;
+        let record = store.record_captured(self.metadata, evidence, Some(self.started_at_ms))?;
         Ok(Some(record))
     }
 }

@@ -16,12 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=f7925f4106877da1):
-        - namespace/functions; hash=bc0d29e8a7540b7d
+00:additional_tools/developer (1; hash=327c7705c170403b):
+        - namespace/functions; hash=b6eba389bbb25ceb
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Keep the custom base instructions.
 02:message/developer[2]:
@@ -80,12 +79,11 @@ Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
   reasoning: {"context":"all_turns","effort":"medium"}
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=e52d95ac4e479152):
-        - namespace/functions; hash=7c6cc1bddf1348a6
+00:additional_tools/developer (1; hash=dc29acb680fdfc78):
+        - namespace/functions; hash=7c343a8ab6a4887c
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Keep the custom base instructions.
 02:message/developer[2]:

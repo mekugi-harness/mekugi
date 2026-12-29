@@ -502,7 +502,7 @@ impl UnifiedExecProcessManager {
             ));
         }
         let start = async {
-            let watch = self.shell_roots.load_full().watch(&request, context).await;
+            let watch = super::shell_evidence::ShellChangeWatch::watch(&request, context).await;
             let process = self.open_session_with_approval(&request, context).await;
             (watch, process)
         };

@@ -2312,7 +2312,6 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
             codex_code_mode::WAIT_TOOL_NAME,
             // Direct-only interaction and context tools.
             "new_context",
-            "switch_project",
             // Hosted Responses tools.
             "web_search",
         ]

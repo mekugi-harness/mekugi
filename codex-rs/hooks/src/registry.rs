@@ -107,6 +107,13 @@ impl Hooks {
         Ok((hooks, result_receiver))
     }
 
+    /// Bind project commands to the directory where their configuration
+    /// was loaded. A relative executable in another cwd is not approved.
+    pub fn bind_project_cwd(mut self, cwd: &std::path::Path) -> Self {
+        self.engine.project_cwd = Some(cwd.to_path_buf());
+        self
+    }
+
     /// Preserve in-flight background hooks while applying a refreshed configuration.
     pub fn reconfigured(&self, config: HooksConfig) -> Self {
         Self::from_config(
@@ -302,7 +309,12 @@ impl Hooks {
         request: &SessionStartRequest,
         progress: &crate::SessionStartProgress,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        crate::events::session_start::preview(&self.engine.handlers, request, Some(progress))
+        crate::events::session_start::preview(
+            &self.engine.handlers,
+            self.engine.project_cwd.as_deref(),
+            request,
+            Some(progress),
+        )
     }
 
     pub async fn run_pending_session_start(

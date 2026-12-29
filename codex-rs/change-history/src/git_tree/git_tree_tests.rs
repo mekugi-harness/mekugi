@@ -80,7 +80,7 @@ fn git_in(root: &Path, args: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn discovers_only_actual_worktree_roots() {
+fn discovers_nearest_worktree_root() {
     let f = Fixture::new();
     let root = f.root.canonicalize().expect("resolve");
     assert_eq!(
@@ -89,7 +89,10 @@ fn discovers_only_actual_worktree_roots() {
     );
     let child = root.join("child");
     fs::create_dir(&child).expect("child");
-    assert_eq!(GitWorkspace::discover(&child).expect("subdir"), None);
+    assert_eq!(
+        GitWorkspace::discover(&child).expect("subdir"),
+        Some(root.clone())
+    );
     assert_eq!(
         GitWorkspace::discover(f._dir.path()).expect("non-repository"),
         None

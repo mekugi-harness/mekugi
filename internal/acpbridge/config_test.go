@@ -131,7 +131,7 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		"tools.request_user_input_async(",
 		"tools.send_message_to_user_async(",
 		"schedule_wakeup",
-		"switch_project",
+		"cd(path)",
 		"<follow_up_actions>",
 		"<action>",
 	} {
@@ -140,7 +140,6 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		}
 	}
 }
-
 
 func TestLoadConfigAgentEnv(t *testing.T) {
 	dir := t.TempDir()

@@ -139,10 +139,8 @@ impl Journal {
                         result.map_err(|err| err.to_string())
                     }
                     Err(err) => {
-                        edit.evidence = CapturedEvidence {
-                            incomplete: Some(err.to_string()),
-                            ..Default::default()
-                        };
+                        edit.evidence =
+                            CapturedEvidence::new(Vec::new(), Some(err.to_string()), Vec::new());
                         Err(err.to_string())
                     }
                 }
