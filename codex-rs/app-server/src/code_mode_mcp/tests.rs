@@ -47,6 +47,163 @@ async fn post_mcp(
 }
 
 #[tokio::test]
+async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
+    let host = codex_utils_cargo_bin::cargo_bin("codex-code-mode-host").unwrap();
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path().to_path_buf();
+    let state = create_server_state(
+        Arc::new(ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
+            host,
+        )),
+        root.join("figures"),
+        root.clone(),
+        None,
+    );
+    let session = super::McpSessionState::new(root.clone(), None);
+    let subdir = root.join("override");
+    std::fs::create_dir(&subdir).unwrap();
+    let other = super::McpSessionState::new(root, None);
+    let code = format!(
+        "// {}\nconst n = ;\nawait fs.writeFile('result', String(n));\ntext('abcdef'.repeat(n));",
+        "x".repeat(1500)
+    );
+    let (start, failed) = super::handle_exec_tool(
+        &state,
+        &session,
+        &json!({
+            "code": code, "workdir": "override", "yield_time_ms": 0, "max_output_tokens": 32
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(!failed);
+    let cell = start[0]["text"]
+        .as_str()
+        .unwrap()
+        .split_once("Script running with cell ID ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let (result, failed) = super::handle_wait_tool(&state, &session, &json!({"cell_id":cell}))
+        .await
+        .unwrap();
+    assert!(failed);
+    let diagnostic = result[0]["text"].as_str().unwrap();
+    assert_eq!(diagnostic.matches("Recover: ").count(), 1, "{diagnostic}");
+    let pragma = diagnostic
+        .split_once("Recover: ")
+        .unwrap()
+        .1
+        .split_once(" then ")
+        .unwrap()
+        .0;
+    let edit = format!("{pragma}\n@@ 2\n-const n = ;\n+const n = 1000;");
+    let args = json!({"code": edit, "yield_time_ms": 10000});
+    assert!(
+        super::handle_exec_tool(&state, &other, &args)
+            .await
+            .is_err()
+    );
+    let invalid = json!({"code": format!("{pragma}\n@@ 1\n-const n = ;\n+const n = 10;")});
+    assert!(
+        super::handle_exec_tool(&state, &session, &invalid)
+            .await
+            .is_err()
+    );
+    let (fixed, failed) = super::handle_exec_tool(&state, &session, &args)
+        .await
+        .unwrap();
+    let text = fixed[0]["text"].as_str().unwrap();
+    assert!(
+        !failed && text.contains("Script completed") && text.contains("truncated"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(subdir.join("result")).unwrap(),
+        "1000"
+    );
+    assert!(!workspace.path().join("result").exists());
+    let mut redirected = args.clone();
+    redirected["workdir"] = json!(".");
+    assert!(
+        super::handle_exec_tool(&state, &session, &redirected)
+            .await
+            .is_err()
+    );
+    let (duplicate, failed) = super::handle_exec_tool(&state, &session, &args)
+        .await
+        .unwrap();
+    assert!(!failed && duplicate[0]["text"].as_str().unwrap().contains("cell ID"));
+    session.shutdown().await;
+    other.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stale_recovery_cannot_discard_state_on_a_reconnected_host() -> anyhow::Result<()> {
+    use codex_code_mode::CodeModeProcessMetricsSample;
+    use core_test_support::code_mode_host::CodeModeHostRecorder;
+
+    let recorder = CodeModeHostRecorder::new()?;
+    let workspace = TempDir::new()?;
+    let root = workspace.path().to_path_buf();
+    let state = create_server_state(
+        Arc::new(ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
+            recorder.program(),
+        )),
+        root.join("figures"),
+        root.clone(),
+        None,
+    );
+    let session = super::McpSessionState::new(root, None);
+    let exec =
+        async |code: &str| super::handle_exec_tool(&state, &session, &json!({"code": code})).await;
+    let source = format!("// {}\nconst n = ;\ntext(n);", "x".repeat(1500));
+    let (failure, failed) = exec(&source).await.unwrap();
+    assert!(failed);
+    let pragma = failure[0]["text"]
+        .as_str()
+        .unwrap()
+        .split_once("Recover: ")
+        .unwrap()
+        .1
+        .split_once(" then ")
+        .unwrap()
+        .0;
+
+    // Drop the idle host, not the MCP session. There are no stored values
+    // or active cells yet, so an ordinary exec can reconnect losslessly.
+    assert!(
+        std::process::Command::new("kill")
+            .args(["-KILL", &recorder.pid()?.to_string()])
+            .status()?
+            .success()
+    );
+    while !matches!(
+        state.provider.sample_process_metrics().await,
+        Ok(CodeModeProcessMetricsSample::NotRunning)
+    ) {
+        tokio::task::yield_now().await;
+    }
+    let (_, failed) = exec("store('fresh', 42);").await.unwrap();
+    assert!(!failed);
+    assert_eq!(recorder.invocations()?.len(), 2);
+    let edit = format!("{pragma}\n@@ 2\n-const n = ;\n+const n = 1;");
+    let rejected = exec(&edit).await.unwrap_err();
+    assert!(
+        rejected.contains("stale code-mode host generation"),
+        "{rejected}"
+    );
+    let (result, failed) = exec("text(load('fresh'));").await.unwrap();
+    let text = result[0]["text"].as_str().unwrap();
+    assert!(!failed && text.ends_with("42"), "{text}");
+    session.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     let host_bin = codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")
         .expect("codex-code-mode-host binary must be built for this test");
@@ -278,10 +435,13 @@ text(await tools.request_user_input_async({questions:[{
 }]}));
 text(await tools.send_message_to_user_async({message:" Builds are green.\n```mekugi-ui\n<Badge>Passed</Badge>\n``` "}));
 "#;
-    let call = async |name: &str, args: Value| {
-        let (_,_,body) = post_mcp(&client,&mcp_url,"secret-tok",Some(&sid),None,
+    let call_result = async |name: &str, args: Value| {
+        let (_,_,mut body) = post_mcp(&client,&mcp_url,"secret-tok",Some(&sid),None,
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":name,"arguments":args}})).await;
-        let result = &body["result"];
+        body["result"].take()
+    };
+    let call = async |name: &str, args: Value| {
+        let result = call_result(name, args).await;
         assert_eq!(result["isError"], false, "{result}");
         result["content"][0]["text"].as_str().unwrap().to_string()
     };
@@ -454,6 +614,21 @@ text("done");
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bad_wake_body["result"]["isError"], true);
 
+    let broken = format!(
+        "// {}\nconst n = ;\nawait fs.writeFile('target', String(n));",
+        "x".repeat(1500)
+    );
+    let failure = call_result("exec", json!({"code":broken})).await;
+    let pragma = failure["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .split_once("Recover: ")
+        .unwrap()
+        .1
+        .split_once(" then ")
+        .unwrap()
+        .0;
+
     let refused =
         r#"text("retained"); await fs.writeFile("before-cd", "saved"); cd("missing-dir")"#;
     let (_, _, rejected) = post_mcp(
@@ -504,6 +679,19 @@ text("done");
     let receipt: Value = serde_json::from_str(&receipt).unwrap();
     assert_eq!(receipt["items"][0]["type"], "projectSwitch");
     assert_eq!(receipt["items"][0]["to"], json!(other_canon));
+
+    let edit = format!("{pragma}\n@@ 2\n-const n = ;\n+const n = 1;");
+    let stale = call_result("exec", json!({"code":edit})).await;
+    assert_eq!(stale["isError"], true, "{stale}");
+    assert!(
+        stale["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("expired recovery target"),
+        "{stale}"
+    );
+    assert!(!other_canon.join("target").exists());
+    assert!(!workspace.join("target").exists());
 
     let (status, _, bad_switch_body) = post_mcp(
         &client,

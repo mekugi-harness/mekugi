@@ -421,8 +421,9 @@ impl CodeModeSession for GrpcCodeModeSession {
         self.inner.output_truncation
     }
 
-    fn execute<'a>(
+    fn execute_on<'a>(
         &'a self,
+        _: Option<&'a CellId>,
         request: ExecuteRequest,
         delegate: Arc<dyn CodeModeSessionDelegate>,
         preempt: Option<CancellationToken>,

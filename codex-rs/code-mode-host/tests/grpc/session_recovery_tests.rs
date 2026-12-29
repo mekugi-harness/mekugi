@@ -226,6 +226,16 @@ async fn only_missing_sessions_reopen_without_replaying_execution() -> Result<()
                     .to_string()
                     .contains("Stored values and running cells were lost")
             );
+            // A fresh exec can run now, but a revision of cell 1 cannot.
+            let repair = session
+                .execute_on(
+                    Some(&super::cell_id("1")),
+                    request(r#"store("before", "stale repair");"#),
+                    Arc::new(NoopCodeModeSessionDelegate),
+                    None,
+                )
+                .await;
+            assert!(repair.is_err_and(|error| error.contains("stale code-mode host generation")));
         }
         let actual = execute(
             &session,

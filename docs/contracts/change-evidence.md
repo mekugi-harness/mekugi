@@ -63,6 +63,39 @@ await utils.replaceFile("settings.ini", "mode=off", "mode=manual");
 
 [fs]: ../../codex-rs/code-mode-protocol/src/agent-fs.d.ts
 
+**Recovering a failed cell.** A failed JavaScript body of at least 1,500
+characters can receive a `Recover:` hint. Compilation failures qualify,
+as do runtime failures before any side effect. A filesystem read or a
+literal mismatch without a write is safe. A dispatched write, shell call,
+`store`, message or tool with unknown effects rules out recovery, even
+if the operation failed or was rolled back.
+
+Use the ID in the hint and send only the edit in a new `exec` call:
+
+```text
+// @exec: {"recover":"r1"}
+@@ 2
+-const answer = ;
++const answer = 42;
+```
+
+Line numbers count the original JavaScript body from 1, excluding its
+pragma. Each `@@ <line>` hunk starts there. A bare `@@` needs a unique
+match. Prefix unchanged context with a space. Use literal lines without
+escaping them for JavaScript or JSON. Keep hunks ordered and disjoint.
+Omit file names. The diff is not a preview program or a filesystem edit.
+Only the repaired script can run and publish changes.
+
+Mismatches leave the target usable. A valid edit consumes it before
+dispatch. Another eligible failure receives a new ID for the amended
+body. Timing and output limits and any per-call MCP workdir carry over
+unless overridden.
+
+A session keeps up to four sources totaling at most 256 KiB. Separately,
+it remembers the last four consumed targets so an identical retry returns
+the attempt handle without running the script again. Older IDs expire.
+A reset or workspace change invalidates prior targets.
+
 ### Calls and evidence
 
 The declaration limits which calls are exposed. For admitted calls, match

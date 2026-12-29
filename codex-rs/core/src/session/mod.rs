@@ -2051,6 +2051,7 @@ impl Session {
         };
         {
             let mut state = self.state.lock().await;
+            self.services.code_mode_service.clear_recoveries();
             state.replace_annotated_history(
                 history,
                 reference_context_item,
@@ -2221,6 +2222,7 @@ impl Session {
             }
             let previous_cwd = state.session_configuration.cwd();
             if updated.cwd() != previous_cwd {
+                self.services.code_mode_service.clear_recoveries();
                 let change = crate::state::PendingCwdChange {
                     previous: previous_cwd.clone(),
                     current: updated.cwd().clone(),
@@ -4894,6 +4896,7 @@ impl Session {
             state
                 .history
                 .extend_rejected_audio_file_ids(rejected_audio_file_ids);
+            self.services.code_mode_service.clear_recoveries();
             state.replace_annotated_history(
                 items,
                 Some(reference_context_item.clone()),

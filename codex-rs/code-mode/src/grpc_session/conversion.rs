@@ -142,6 +142,7 @@ pub(super) fn runtime_response(outcome: grpc::ExecutionOutcome) -> Result<Runtim
             content_items,
             error_text: completed.error_text,
             requested_cwd: completed.requested_cwd,
+            can_recover: completed.can_recover,
             result_buffered_for: Duration::ZERO,
             code_mode_host_duration,
             figure_usage,

@@ -184,6 +184,7 @@ async fn yielded_cells_retain_their_own_delegate_until_closed() {
             cell_id: cell_id("1"),
             content_items: Vec::new(),
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: actual.result_buffered_for().unwrap(),
             error_text: None
         })
@@ -260,6 +261,7 @@ text("after");
                     text: "after".to_string(),
                 }],
                 requested_cwd: None,
+                can_recover: false,
                 result_buffered_for: Duration::ZERO,
                 error_text: None,
             }
@@ -360,6 +362,7 @@ async fn natural_completion_cleans_up_callbacks_before_responding() {
                 text: "done".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }

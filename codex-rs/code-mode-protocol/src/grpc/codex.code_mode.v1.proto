@@ -377,6 +377,8 @@ message ExecutionTerminated {}
 message ExecutionCompleted {
   optional string error_text = 1;
   optional string requested_cwd = 2;
+  // An older host never authorizes retry by omission.
+  bool can_recover = 3;
 }
 
 message ToolDefinition {

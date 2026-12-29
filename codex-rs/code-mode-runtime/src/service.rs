@@ -410,8 +410,9 @@ impl CodeModeSession for InProcessCodeModeSession {
         self.options.output_truncation
     }
 
-    fn execute<'a>(
+    fn execute_on<'a>(
         &'a self,
+        _: Option<&'a CellId>,
         request: ExecuteRequest,
         delegate: Arc<dyn CodeModeSessionDelegate>,
         preempt: Option<CancellationToken>,
@@ -562,6 +563,7 @@ fn runtime_response(
             content_items,
             error_text,
             requested_cwd,
+            can_recover,
             result_buffered_for,
         } => {
             let (content_items, figure_usage) = rendered_items(
@@ -575,6 +577,7 @@ fn runtime_response(
                 content_items,
                 error_text,
                 requested_cwd,
+                can_recover,
                 result_buffered_for,
                 code_mode_host_duration: None,
                 figure_usage,
@@ -635,7 +638,12 @@ fn missing_cell_response(
 ) -> Result<RuntimeResponse, String> {
     let error_text = format!("exec cell {cell_id} not found");
     let mut output = OutputCollector::new(mode);
-    let event = take_completed_event(&mut output, None, Some(error_text));
+    let event = take_completed_event(
+        &mut output,
+        None,
+        Some(error_text),
+        /*can_recover*/ false,
+    );
     runtime_response(
         &cell_id,
         event,

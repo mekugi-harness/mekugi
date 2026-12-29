@@ -159,6 +159,7 @@ fn text_response(
             text: value.to_string(),
         }],
         requested_cwd: None,
+        can_recover: false,
         result_buffered_for: Duration::ZERO,
         error_text: None,
     }
@@ -351,6 +352,7 @@ async fn tcp_session_persists_values_and_forwards_tools_notifications_and_closur
             cell_id: cell_id("1"),
             content_items: Vec::new(),
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -482,6 +484,7 @@ async fn grpc_early_yield_preserves_cell_and_later_waits() -> Result<()> {
                 text: "done".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: response.result_buffered_for().unwrap(),
             error_text: None,
         })
@@ -1132,6 +1135,7 @@ async fn large_unary_tool_completion_does_not_block_an_independent_session() -> 
                 text: "8388608".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -1190,6 +1194,7 @@ async fn single_subscription_processes_slow_and_fast_tools_concurrently() -> Res
                 text: "8388608".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }

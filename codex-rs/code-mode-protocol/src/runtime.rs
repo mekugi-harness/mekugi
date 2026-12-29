@@ -17,6 +17,15 @@ pub const DEFAULT_EXEC_YIELD_TIME_MS: u64 = 10_000;
 pub const DEFAULT_WAIT_YIELD_TIME_MS: u64 = 10_000;
 pub const DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL: usize = 10_000;
 
+/// Bounds for a single JavaScript body, excluding its first-line pragma.
+pub const MAX_RECOVERY_BYTES: usize = 256 * 1024;
+
+pub fn is_recovery_candidate(source: &str) -> bool {
+    const MIN_CHARS: usize = 1_500;
+    (MIN_CHARS..=MAX_RECOVERY_BYTES).contains(&source.len())
+        && source.chars().nth(MIN_CHARS - 1).is_some()
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ExecuteRequest {
     pub tool_call_id: String,
@@ -157,6 +166,9 @@ pub enum RuntimeResponse {
         /// Directory change requested by a successful cell. Applied only by the live caller.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         requested_cwd: Option<String>,
+        /// Only the executing host can attest that a large script failed before effects.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_recover: bool,
         /// Time between completion and retrieval when the result was buffered.
         #[serde(default, skip_serializing_if = "Duration::is_zero")]
         result_buffered_for: Duration,

@@ -97,6 +97,7 @@ fn max_output_tokens_above_history_budget_preserves_spill_id_without_double_trun
         content_items: vec![CodeModeContentItem::InputText { text: large_text }],
         error_text: None,
         requested_cwd: None,
+        can_recover: false,
         result_buffered_for: Duration::ZERO,
         code_mode_host_duration: Some(Duration::from_millis(120)),
     };

@@ -180,6 +180,7 @@ async fn reconnected_execution_maps_started_and_initial_response_ids() {
             text: "result".to_string(),
         }],
         requested_cwd: None,
+        can_recover: false,
         result_buffered_for: Duration::ZERO,
         error_text: None,
     };
@@ -205,6 +206,7 @@ async fn reconnected_execution_maps_started_and_initial_response_ids() {
                 text: "result".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         })

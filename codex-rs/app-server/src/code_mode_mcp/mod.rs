@@ -39,7 +39,7 @@ use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS;
 use codex_code_mode::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
 use codex_code_mode::DEFAULT_WAIT_YIELD_TIME_MS;
-use codex_code_mode::ExecuteRequest;
+use codex_code_mode::ExecPlan;
 use codex_code_mode::FunctionCallOutputContentItem;
 use codex_code_mode::McpSession;
 use codex_code_mode::NotificationFuture;
@@ -815,26 +815,8 @@ async fn get_or_create_session(
     created
 }
 
-async fn reset_broken_code_mode_session(
-    session: &McpSessionState,
-    failed: &Arc<McpSession<McpSessionDelegate>>,
-) {
-    let removed = {
-        let mut guard = session.code_mode.lock().await;
-        if guard
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, failed))
-        {
-            guard.take()
-        } else {
-            None
-        }
-    };
-    if let Some(broken) = removed {
-        let _ = broken.shutdown().await;
-    }
-}
-
+// The provider owns transport failure and reconnection. A rejected exec or
+// wait can concern an old generation; never tear down its replacement here.
 async fn ensure_code_mode_session(
     state: &ServerState,
     session: &McpSessionState,
@@ -870,37 +852,47 @@ async fn handle_exec_tool(
         .get("code")
         .and_then(Value::as_str)
         .ok_or_else(|| "exec requires string 'code' argument".to_string())?;
-    let parsed = parse_exec_source(raw_code)?;
+    let mut parsed = parse_exec_source(raw_code)?;
     let arg_yield = args.get("yield_time_ms").and_then(Value::as_u64);
     let arg_max_tokens = args
         .get("max_output_tokens")
         .and_then(Value::as_u64)
         .and_then(|v| usize::try_from(v).ok());
 
-    let yield_time_ms = parsed
-        .yield_time_ms
-        .or(arg_yield)
-        .unwrap_or(DEFAULT_EXEC_YIELD_TIME_MS)
-        .min(MAX_YIELD_TIME_MS);
-    let max_output_tokens = parsed
-        .max_output_tokens
-        .or(arg_max_tokens)
-        .unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
-
-    let session_workdir = session.workdir.read().await;
-    let cell_workdir = match args.get("workdir").and_then(Value::as_str) {
-        Some(raw) if !raw.is_empty() => {
-            let p = PathBuf::from(raw);
-            if p.is_absolute() {
-                p
-            } else {
-                session_workdir.join(p)
-            }
-        }
-        _ => session_workdir.clone(),
-    };
-
+    parsed.yield_time_ms = parsed.yield_time_ms.or(arg_yield);
+    parsed.max_output_tokens = parsed.max_output_tokens.or(arg_max_tokens);
     let cm_session = ensure_code_mode_session(state, session).await?;
+    let session_workdir = session.workdir.read().await;
+    let workdir = args
+        .get("workdir")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(|path| session_workdir.join(path));
+    let call_id = format!("call-{}", uuid::Uuid::now_v7().simple());
+    let mut attempt = match cm_session.recovery.prepare(parsed, &call_id, workdir)? {
+        ExecPlan::Execute(attempt) => attempt,
+        ExecPlan::Duplicate(handle) => {
+            return Ok((
+                vec![json!({
+                    "type":"text", "text": format!("Recovery already submitted: {handle}")
+                })],
+                false,
+            ));
+        }
+    };
+    let cell_workdir = attempt.workdir.as_ref().unwrap_or(&session_workdir).clone();
+    attempt.args.yield_time_ms = Some(
+        attempt
+            .args
+            .yield_time_ms
+            .unwrap_or(DEFAULT_EXEC_YIELD_TIME_MS)
+            .min(MAX_YIELD_TIME_MS),
+    );
+    attempt
+        .args
+        .max_output_tokens
+        .get_or_insert(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
+
     let delegate = Arc::new(McpSessionDelegate {
         workdir: cell_workdir,
         pty: Arc::clone(&session.pty),
@@ -908,21 +900,9 @@ async fn handle_exec_tool(
     });
 
     let started = Instant::now();
-    let request = ExecuteRequest {
-        tool_call_id: format!("call-{}", uuid::Uuid::now_v7().simple()),
-        enabled_tools: state.nested_tools.clone(),
-        source: parsed.code,
-        yield_time_ms: Some(yield_time_ms),
-        max_output_tokens: Some(max_output_tokens),
-    };
-
-    let response = match cm_session.execute(request, delegate.clone()).await {
-        Ok(resp) => resp,
-        Err(err) => {
-            reset_broken_code_mode_session(session, &cm_session).await;
-            return Err(err);
-        }
-    };
+    let response = cm_session
+        .execute(attempt, state.nested_tools.clone(), delegate.clone())
+        .await?;
     let elapsed = started.elapsed();
     Ok(format_runtime_response(
         &state.figure_dir,
@@ -968,13 +948,7 @@ async fn handle_wait_tool(
         yield_time_ms,
         max_output_tokens,
     };
-    let (outcome, delegate) = match cm_session.observe(request, terminate).await {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            reset_broken_code_mode_session(session, &cm_session).await;
-            return Err(err);
-        }
-    };
+    let (outcome, delegate) = cm_session.observe(request, terminate).await?;
     let elapsed = started.elapsed();
     let response = RuntimeResponse::from(outcome);
     let wait_key = format!("wait:{cell_id}");
@@ -1223,6 +1197,7 @@ async fn format_runtime_response(
     content.push(json!({ "type": "text", "text": out }));
     content.extend(image_blocks);
     if let Some((mut guard, next)) = change {
+        cm.recovery.clear();
         *guard = next;
     }
     (content, failed)

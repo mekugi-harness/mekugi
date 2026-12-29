@@ -300,6 +300,7 @@ async fn observation_timing_excludes_previous_requests_and_background_time() -> 
             WaitOutcome::MissingCell(RuntimeResponse::Result {
                 figure_usage: Default::default(),
                 requested_cwd: None,
+                can_recover: false,
                 result_buffered_for: Duration::ZERO,
                 error_text: Some(format!("exec cell {cell_id} not found")),
                 cell_id,

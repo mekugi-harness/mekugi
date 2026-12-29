@@ -40,6 +40,7 @@ async fn code_mode_runs_with_jit_disabled() {
             cell_id,
             content_items: Vec::new(),
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: std::time::Duration::ZERO,
             error_text: None,
         }

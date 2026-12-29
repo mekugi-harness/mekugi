@@ -144,7 +144,15 @@ impl LiveFsPreview {
             self.retire(session).await;
             return;
         }
+        let first_line_complete = delta.contains('\n') && !draft.source.contains('\n');
         draft.source.push_str(delta);
+        if first_line_complete
+            && let Some((first_line, _)) = draft.source.split_once('\n')
+            && !codex_code_mode::can_preview_exec(first_line)
+        {
+            self.retire(session).await;
+            return;
+        }
         // Anchor each batch at its first delta, even on a continuous line.
         let window = if draft.running.is_some() {
             draft.replay_window

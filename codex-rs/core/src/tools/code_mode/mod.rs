@@ -62,6 +62,7 @@ use codex_utils_audio::estimate_tool_audio_tokens_without_cache;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::formatted_truncate_function_output_items_with_spill;
 use codex_utils_output_truncation::with_serialization_allowance;
+use codex_utils_path_uri::PathUri;
 
 use delegate::CodeModeCellDelegate;
 use delegate::CodeModeDispatchBroker;
@@ -93,12 +94,31 @@ pub(crate) struct ExecContext {
     pub(super) turn: Arc<TurnContext>,
 }
 
+// Ready workspaces in dispatch order, keyed like TurnEnvironmentSelection::has_same_workspace.
+// Don't retain executor handles or permission settings between steps.
+type RecoveryWorkspace = Vec<(String, PathUri, Vec<PathUri>)>;
+
+fn recovery_workspace(step: &StepContext) -> RecoveryWorkspace {
+    step.environments
+        .turn_environments()
+        .map(|env| {
+            let selection = &env.selection;
+            (
+                selection.environment_id.clone(),
+                selection.cwd.clone(),
+                selection.workspace_roots.clone(),
+            )
+        })
+        .collect()
+}
+
 pub(crate) struct CodeModeService {
     session: OnceCell<Arc<dyn CodeModeSession>>,
     session_provider: Arc<dyn CodeModeSessionProvider>,
     availability: Result<(), String>,
     dispatch_broker: Arc<CodeModeDispatchBroker>,
     shell_changes: Mutex<fs_receipt::ShellChangeTracker>,
+    recovery: codex_code_mode::ExecRecovery<RecoveryWorkspace>,
     default_exec_yield_time_ms: u64,
     heartbeat_interval_s: u32,
     truncated_output_dir: Option<PathBuf>,
@@ -122,6 +142,7 @@ impl CodeModeService {
             availability,
             dispatch_broker,
             shell_changes: Mutex::new(fs_receipt::ShellChangeTracker::default()),
+            recovery: Default::default(),
             default_exec_yield_time_ms: config.default_exec_yield_time_ms,
             heartbeat_interval_s: config.heartbeat_interval_s,
             truncated_output_dir: None,
@@ -186,10 +207,12 @@ impl CodeModeService {
 
     pub(crate) async fn execute(
         &self,
-        mut request: codex_code_mode::ExecuteRequest,
+        attempt: &mut codex_code_mode::ExecAttempt,
+        enabled_tools: Vec<codex_code_mode::ToolDefinition>,
         step_context: Arc<StepContext>,
     ) -> Result<codex_code_mode::StartedCell, String> {
-        request
+        attempt
+            .args
             .yield_time_ms
             .get_or_insert(self.default_exec_yield_time_ms);
         let preempt = step_context.preempt.clone();
@@ -199,7 +222,20 @@ impl CodeModeService {
         });
         let session = self.session().await?;
         self.executed.store(true, Ordering::Relaxed);
-        session.execute(request, delegate, preempt).await
+        self.recovery
+            .start(
+                session.as_ref(),
+                attempt,
+                /*trace_source*/ true,
+                enabled_tools,
+                delegate,
+                preempt,
+            )
+            .await
+    }
+
+    pub(crate) fn clear_recoveries(&self) {
+        self.recovery.clear();
     }
 
     pub(crate) async fn wait(
@@ -482,6 +518,7 @@ impl CodeModeService {
 
     pub(crate) async fn shutdown(&self) -> Result<(), String> {
         self.shutdown_token.cancel();
+        self.clear_recoveries();
         self.interrupt_active_cells().await;
         self.lock_shell_changes().clear();
         // Join any initialization already in progress without initializing an unused service.
@@ -610,6 +647,7 @@ fn handle_runtime_response(
         experimental_show_cell_overhead,
         truncated_output_dir,
         fs_receipt,
+        None,
     )
     .0
 }
@@ -624,6 +662,7 @@ fn handle_runtime_response_with_usage(
     experimental_show_cell_overhead: bool,
     truncated_output_dir: Option<&Path>,
     fs_receipt: Option<String>,
+    recovery_hint: Option<String>,
 ) -> (CodeModeToolOutput, codex_code_mode::CodeModeFigureUsage) {
     let script_status = format_script_status(&response);
     let supports_original = can_request_original_image_detail(model_info);
@@ -692,6 +731,11 @@ fn handle_runtime_response_with_usage(
             Some(pos) => content_items.insert(pos, item),
             None => content_items.push(item),
         }
+    }
+    // The target is control information, not script output. A tiny client
+    // or host budget must not truncate the only copy of the recovery ID.
+    if let Some(text) = recovery_hint {
+        content_items.push(FunctionCallOutputContentItem::InputText { text });
     }
     (
         CodeModeToolOutput::new(
