@@ -1,4 +1,9 @@
 {
+  "hookOutputs": [
+    "mekugi-webui/app/stories/terminal",
+    "mekugi-webui/app/test/storybook-visuals.json",
+    "docs/assets/gallery"
+  ],
   "recipes": {
     "install": {
       "runner": "just",

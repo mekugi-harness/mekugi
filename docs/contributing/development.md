@@ -91,7 +91,10 @@ the commit, and prints the updated paths and review PNG directory.
 In a worktree bound with `sbx-wt up --large`, use
 `sbx-wt git add <paths>` and
 `sbx-wt git commit -S ...` to run the hook in Docker Cloud Sandbox while
-keeping signing local. Set `MEKUGI_PRECOMMIT_AUTO_UPDATE=0` to block instead;
+keeping signing local. The [hook outputs](../../.sbx-wt.json) cover the
+terminal stories, visual baselines and gallery. If the hook stages other
+new paths, review them locally before retrying.
+Set `MEKUGI_PRECOMMIT_AUTO_UPDATE=0` to block instead;
 pathspec commits
 (`git commit -- <paths>`) always block rather than mutating the temporary index.
 To review and refresh the exported terminal files manually:
