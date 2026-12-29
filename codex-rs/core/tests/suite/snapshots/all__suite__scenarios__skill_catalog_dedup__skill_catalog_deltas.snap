@@ -30,13 +30,13 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
-    Deliver exports as files. For inline visuals or local controls, write
-    a fence directly in your reply:
+    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
     ```mekugi-ui
-    const [n,setN]=useState(2);
-    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
-    <Text>Total: {n*5}</Text>
+    <Diagram title="CI">
+      <Node id="a" label="Build"/>
+      <Node id="b" label="Test"/>
+      <Edge from="a" to="b"/>
+    </Diagram>
     ```
 
 02:message/developer[3]:
@@ -139,13 +139,13 @@ Settings: same as window 1
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
-    Deliver exports as files. For inline visuals or local controls, write
-    a fence directly in your reply:
+    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
     ```mekugi-ui
-    const [n,setN]=useState(2);
-    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
-    <Text>Total: {n*5}</Text>
+    <Diagram title="CI">
+      <Node id="a" label="Build"/>
+      <Node id="b" label="Test"/>
+      <Edge from="a" to="b"/>
+    </Diagram>
     ```
 
 02:message/developer[3]:
@@ -250,13 +250,13 @@ Settings: same as window 1
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
-    Deliver exports as files. For inline visuals or local controls, write
-    a fence directly in your reply:
+    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
     ```mekugi-ui
-    const [n,setN]=useState(2);
-    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
-    <Text>Total: {n*5}</Text>
+    <Diagram title="CI">
+      <Node id="a" label="Build"/>
+      <Node id="b" label="Test"/>
+      <Edge from="a" to="b"/>
+    </Diagram>
     ```
 
 02:message/developer[3]:
@@ -357,13 +357,13 @@ Settings: same as window 1
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
-    Deliver exports as files. For inline visuals or local controls, write
-    a fence directly in your reply:
+    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
     ```mekugi-ui
-    const [n,setN]=useState(2);
-    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
-    <Text>Total: {n*5}</Text>
+    <Diagram title="CI">
+      <Node id="a" label="Build"/>
+      <Node id="b" label="Test"/>
+      <Edge from="a" to="b"/>
+    </Diagram>
     ```
 
 02:message/developer[3]:

@@ -26,8 +26,10 @@ and mid-turn communication.
 
 - `text(value)`: append text output (non-strings use `JSON.stringify`).
 - `image(dataUrlOrItem)`: append a base64 `data:` image URL or MCP `ImageContent`.
-- Interactive replies: `mekugi-ui` fences. In `exec`, the `ui` tagged template
-  emits a `mekugi:figure/` link. Components: `text(ui.help())`.
+- Inline visuals and controls: `mekugi-ui` fences. For workflows, prefer
+  `Diagram` over text art. In `exec`, see `text(ui.help())` or
+  `text(ui.help("Diagram"))`. The `ui` tagged template emits a
+  `mekugi:figure/` link.
 - `store(key, value)` / `load(key)`: persist serializable values across `exec` cells in this session.
 - `setTimeout(cb, delayMs?)` / `clearTimeout(id?)`, `yield_control()`, `exit()`, `ALL_TOOLS`.
 

@@ -8,7 +8,7 @@ const slow=rows.filter(r=>r.pct>=min);
 <BarChart data={slow} x="job" y="pct" unit="%"/>
 <Table data={slow} columns={["job","pct"]}/>
 In exec: ui`const rows=${data}; <Table data={rows}/>`
-When to use: 3+ option comparisons, interactive filters/calculators, diff/code reviews, or checklists; keep short replies in Markdown.
+Use: workflows (Diagram), instructions (Steps), 3+ options, filters/calculators, diffs/reviews, checklists. Short replies: Markdown.
 64 KiB, 256 nodes/rows. Local scalar state. Arithmetic, comparisons, ternary, non-nested filter/map.
 Layout: Stack Row Grid(columns) Card Divider Details(label)
 Content: Heading Text Markdown Math(tex,display) Code(path?,lines?) Badge Diff(before,after|changeId) Image(src,alt) Link(label,url) Sources(items) Checklist(items) Metric(label,value,unit)
