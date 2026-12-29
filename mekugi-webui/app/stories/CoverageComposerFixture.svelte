@@ -21,6 +21,7 @@
     hookRunning = false,
     sleeping = false,
     connecting = false,
+    fullAccess = false,
   }: {
     draft: string;
     draftError?: string;
@@ -33,6 +34,7 @@
     hookRunning?: boolean;
     sleeping?: boolean;
     connecting?: boolean;
+    fullAccess?: boolean;
   } = $props();
   const machine = new Machine(
     "Studio laptop",
@@ -57,6 +59,11 @@
     workspace: "/work/mekugi",
     model: models[0].id,
     effort: "medium",
+    ...untrack(() =>
+      fullAccess
+        ? { permissionProfile: ":danger-full-access", approvalPolicy: "never" as const }
+        : {},
+    ),
   };
   stream.family = { root: "preview", threads: ["preview", "check"] };
   stream.roster = {
@@ -86,7 +93,14 @@
   const responses = {
     "hooks/list": { data: [] },
     "model/list": { data: models, nextCursor: null },
-    "permissionProfile/list": { data: [], nextCursor: null },
+    "permissionProfile/list": {
+      data: untrack(() =>
+        fullAccess
+          ? [{ id: ":danger-full-access", label: "Full access", description: null, allowed: true }]
+          : [],
+      ),
+      nextCursor: null,
+    },
     "skills/list": {
       data: [
         {

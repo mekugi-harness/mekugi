@@ -16,6 +16,12 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const FullAccessNoApprovals: Story = {
+  args: { fullAccess: true },
+  async play({ canvas }) {
+    await expect(await canvas.findByText("YOLO")).toBeVisible();
+  },
+};
 export const Sleeping: Story = {
   args: { sleeping: true, draft: "" },
   async play({ canvas }) {

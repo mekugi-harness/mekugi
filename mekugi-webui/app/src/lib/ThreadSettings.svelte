@@ -108,7 +108,9 @@
     return currentApprovalPolicy;
   });
   const profileLabel = $derived(
-    [baseProfileLabel, approvalSummaryLabel].filter(Boolean).join(" · ") || undefined,
+    currentProfile === ":danger-full-access" && currentApprovalPolicy === "never"
+      ? "YOLO"
+      : [baseProfileLabel, approvalSummaryLabel].filter(Boolean).join(" · ") || undefined,
   );
   const guard = $derived(session?.remoteWriteGuard);
   const hasPermissions = $derived(
