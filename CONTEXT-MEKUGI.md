@@ -100,7 +100,8 @@ Non-TUI Go owners under root `internal/`:
   The UI compiler in `codex-rs/answer-ui/src/ui.rs` serves
   assistant fences (`answer-ui/src/answer.rs`), the Code Mode `ui` tag
   and async messages and questions. `ui/stream.rs` admits usable prefixes.
-  `ui/template.rs` compiles mapped children. `ui/visual.rs` groups data
+  `ui/template.rs` compiles mapped and conditional children.
+  `ui/components.rs` validates controls. `ui/visual.rs` groups data
   components for the same v1 validators and local expression engine.
   `code-mode/src/async_user.rs` validates async calls; dispatch lives in
   `core/src/tools/handlers/` (`request_user_input_async.rs` and

@@ -267,12 +267,21 @@ func (l *uiLayout) control(n *uiNode, width, start int) []string {
 		body = strings.TrimSpace(label + "  " + track + value)
 	case "Select", "Tabs":
 		hint = "←/→"
+		options := n.Props["options"].([]any)
+		labels, _ := n.Props["labels"].([]any)
+		optionLabel := func(i int) string {
+			if labels != nil && labels[i] != nil {
+				return figureText(uiString(labels[i]))
+			}
+			return figureText(uiString(options[i]))
+		}
 		if n.Kind == "Select" {
-			body = strings.TrimSpace(label + "  ‹ " + value + " ›")
+			title := optionLabel(slices.Index(options, n.Props["value"]))
+			body = strings.TrimSpace(label + "  ‹ " + title + " ›")
 		} else {
 			var tabs []string
-			for _, item := range n.Props["options"].([]any) {
-				title := figureText(uiString(item))
+			for i, item := range options {
+				title := optionLabel(i)
 				if item == n.Props["value"] {
 					title = "[" + title + "]"
 				}

@@ -5139,6 +5139,40 @@
         ]
       },
       {
+        "id": "ui-panels-method",
+        "theme": "dark",
+        "source": "mekugi-tui/libraries/figureview/testdata/snapshots/ui-panels-method.txt",
+        "snapshotHash": "d9efac38dc0b7a81af95837f657dbd58b5b9d5d624eca1c7aa493ed20ab442a8",
+        "fixture": "TestUISnapshotInteractivePanels",
+        "columns": 32,
+        "rows": [
+          "\u001b[38;2;86;212;221m\u001b[1m› View  Daily totals  [Method]\u001b[0m",
+          "\u001b[0m\u001b[2m←/→ · Tab next · Esc exit\u001b[0m",
+          "\u001b[38;2;242;192;120m\u001b[1mMeasuring rainfall\u001b[0m",
+          "Each bar shows a full day of",
+          "\u001b[0mrain, from midnight to midnight.",
+          "[ Back to daily totals ]",
+          "Next reply"
+        ]
+      },
+      {
+        "id": "ui-panels-totals",
+        "theme": "dark",
+        "source": "mekugi-tui/libraries/figureview/testdata/snapshots/ui-panels-totals.txt",
+        "snapshotHash": "808015d4b409f5778faf4a841f3ee262262191189c23dfe063a032566eea6f0e",
+        "fixture": "TestUISnapshotInteractivePanels",
+        "columns": 64,
+        "rows": [
+          "View  [Daily totals]  Method",
+          "\u001b[38;2;86;212;221m\u001b[1m› Rainfall  ‹ All days ›\u001b[0m  \u001b[2m←/→ · Tab next · Esc exit\u001b[0m",
+          "\u001b[38;2;242;192;120m\u001b[1mRain per day\u001b[0m",
+          "Mon ███████████                      8 mm",
+          "Tue ████████████████████████████████ 23 mm",
+          "Wed ████████████████████████         17 mm",
+          "Next reply"
+        ]
+      },
+      {
         "id": "ui-schedule-32",
         "theme": "dark",
         "source": "mekugi-tui/libraries/figureview/testdata/snapshots/ui-schedule-32.txt",

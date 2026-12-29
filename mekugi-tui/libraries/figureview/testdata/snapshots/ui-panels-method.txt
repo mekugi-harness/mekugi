@@ -1,0 +1,7 @@
+"\x1b[38;2;86;212;221;1m› View  Daily totals  [Method]\x1b[m  "
+"\x1b[2m←/→ · Tab next · Esc exit\x1b[m       "
+"\x1b[38;2;242;192;120;1mMeasuring rainfall\x1b[m              "
+"Each bar shows a full day of    "
+"rain, from midnight to midnight."
+"[ Back to daily totals ]        "
+"Next reply                      "

@@ -204,6 +204,122 @@ fn controls_require_a_renderable_initial_value() {
 }
 
 #[test]
+fn controls_name_the_bad_prop_and_the_line_in_the_authored_view() {
+    let compile = |control: &str| {
+        compile_ui(&format!(
+            "const [v,set]=useState(2);\n<Stack>\n  <{control} value={{v}} onChange={{set}}/>\n</Stack>"
+        ))
+        .unwrap_err()
+    };
+    for (control, problem) in [
+        ("Tabs options={[{label:'One'}]}", "Tabs.options[0]"),
+        ("Select options={[{value:2,label:''}]}", "Select.options[0]"),
+        ("Tabs options={[]}", "Tabs.options"),
+        ("Tabs options={[{value:'2',label:'Two'}]}", "Tabs.value"),
+        ("Select options={[2,{}]}", "Select.options[1]"),
+        ("Slider max={1}", "Slider.value"),
+        ("Slider step={0}", "Slider.step"),
+        ("Slider min='abc'", "Slider.min"),
+        ("Slider min={1} max={1}", "Slider.max"),
+        ("Input", "Input.value"),
+        ("Toggle", "Toggle.value"),
+    ] {
+        let error = compile(control);
+        assert!(
+            error.contains(problem) && error.contains("line 3"),
+            "{error}"
+        );
+    }
+    let nested = compile_ui(
+        "<Stack>\n  {true ? <Text>Yes</Text> : (\n    <Button onClick={{type:'exec'}}>No</Button>\n  )}\n</Stack>",
+    )
+    .unwrap_err();
+    assert!(
+        nested.contains("Button.onClick") && nested.contains("line 3"),
+        "{nested}"
+    );
+}
+
+#[test]
+fn conditional_panels_admit_both_arms_but_never_an_incomplete_expression() {
+    let prefix = "const [v,set]=useState(1);\n<Stack><Text>First</Text>";
+    let body = r#"{v===1 ? (
+      <Stack>
+        <Tabs options={[{value:1,label:'Day'},{value:2,label:'Week'}]} value={v} onChange={set}/>
+        <Metrics><Metric label="Days" value={v}/></Metrics>
+        <Button label="Open" onClick={{type:'open_file',path:'rain.csv'}}/>
+      </Stack>
+    ) : v===2 ? <Heading>Weekly</Heading> : null}"#;
+    let source = format!("{prefix}{body}</Stack>");
+    let frozen = view(&source);
+    let choice = &frozen["nodes"][0]["children"][1];
+    assert_eq!(choice["kind"], "If");
+    assert_eq!(
+        choice["props"]["test"],
+        json!({"op":"===","args":[{"ref":"v"},1]})
+    );
+    let first = &choice["children"][0]["children"];
+    assert_eq!(first[0]["props"]["options"], json!([1, 2]));
+    assert_eq!(first[0]["props"]["labels"], json!(["Day", "Week"]));
+    assert_eq!(first[1]["kind"], "Display");
+    assert_eq!(
+        first[2]["props"]["action"],
+        json!({"kind":"open_file","args":["rain.csv"]})
+    );
+    let otherwise = &choice["children"][1];
+    assert_eq!(otherwise["kind"], "If");
+    assert_eq!(otherwise["children"].as_array().unwrap().len(), 1);
+    let (before, offset) = recover_ui(&source[..source.find("Weekly").unwrap()]).unwrap();
+    assert_eq!(offset, prefix.len());
+    assert_eq!(before, compile_ui(&format!("{prefix}</Stack>")).unwrap());
+    for bad in [
+        "<script/>",
+        "<Slider value={v} onChange={wrong}/>",
+        "<Text>{unknown}</Text>",
+        "<Text><Slider value={v} onChange={set}/></Text>",
+        "<Button onClick={{type:'open_file',path:[]}}>Open</Button>",
+        "<Button onClick={{type:'open_file',path:'a',exec:'b'}}>Open</Button>",
+    ] {
+        let src = format!("{prefix}{{true ? <Text>Shown</Text> : {bad}}}</Stack>");
+        assert!(compile_ui(&src).is_err(), "{src}");
+    }
+    assert!(compile_ui("<Cards>{true ? <Card title='A'/> : <Text>Bad</Text>}</Cards>").is_err());
+    assert!(compile_ui("<Text>{true ? <Stack/> : null}</Text>").is_err());
+    let deep = format!(
+        "<Stack>{{{}null}}</Stack>",
+        "true ? <Divider/> : ".repeat(32)
+    );
+    assert!(compile_ui(&deep).is_err());
+}
+
+#[test]
+fn conditional_rows_stream_embedded_prose_and_preserve_js_comparisons() {
+    let source = r#"<Cards>{[1,2].map(n=>n<2 ? (
+      <Card title="Today's result">
+        <Text>It's ready. https://example.org/</Text>
+        {n < 2 && <Badge>{n > 0 ? "yes" : "no"}</Badge>}
+      </Card>
+    ) : null)}</Cards>"#;
+    let frozen = view(source);
+    let branch = &frozen["nodes"][0]["children"][0]["children"][0];
+    assert_eq!(
+        branch["props"]["test"],
+        json!({"op":"<","args":[{"ref":"#row"},2]})
+    );
+    let card = &branch["children"][0]["children"];
+    assert_eq!(
+        card[0]["children"][0]["props"]["value"],
+        "It's ready. https://example.org/"
+    );
+    assert_eq!(card[1]["kind"], "If");
+    let mut stream = StreamingCompiler::default();
+    for ch in source.chars() {
+        stream.push(&ch.to_string());
+    }
+    assert_eq!(stream.finish(), compile_ui(source));
+}
+
+#[test]
 fn bounds_the_input_output_components_and_expression_work() {
     let rows = |n| format!("<Table data={{[{}]}}/>", "{x:1},".repeat(n));
     assert!(compile_ui(&rows(256)).is_ok());
@@ -570,6 +686,7 @@ fn mapped_components_stream_and_replay_the_same_frame() {
     for sample in [
         include_str!("../../../../testdata/intelligent-ui-cards.json"),
         include_str!("../../../../testdata/intelligent-ui-filter.json"),
+        include_str!("../../../../testdata/intelligent-ui-panels.json"),
         include_str!("../../../../testdata/intelligent-ui-series.json"),
     ] {
         let fixture: Value = serde_json::from_str(sample).unwrap();

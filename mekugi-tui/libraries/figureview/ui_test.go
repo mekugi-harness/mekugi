@@ -187,6 +187,9 @@ func TestInteractiveRejected(t *testing.T) {
 		"expanded unit":     `"bindings":[["rows",[` + strings.Repeat(`{"x":"a","v":1},`, 255) + `{"x":"b","v":2}]]],"nodes":[{"kind":"BarChart","props":{"x":"x","y":"v","unit":"` + strings.Repeat("t", 4096) + `","data":{"ref":"rows"}}}]`,
 		"dynamic setter":    `"state":{"n":1},"nodes":[{"kind":"Button","props":{"label":"Go","onClick":{"op":"+","args":["","n"]},"next":2}}]`,
 		"invalid column":    `"nodes":[{"kind":"Table","props":{"data":[{"x":1}],"columns":["","x"]}}]`,
+		"bad labels":        `"state":{"n":1},"nodes":[{"kind":"Tabs","props":{"value":{"ref":"n"},"onChange":"n","options":[1,2],"labels":["First"]}}]`,
+		"bad condition":     `"nodes":[{"kind":"If","props":{"test":true},"children":[{"kind":"Text"},{"kind":"Text"},{"kind":"Text"}]}]`,
+		"missing condition": `"nodes":[{"kind":"If","children":[{"kind":"Divider"},{"kind":"Divider"}]}]`,
 		"unknown":           `"nodes":[{"kind":"Future"}]`,
 		"deep":              `"nodes":[{"kind":"Value","props":{"value":` + deep + `}}]`,
 		"bad arity":         `"nodes":[{"kind":"Value","props":{"value":{"op":"+","args":[1]}}}]`,
@@ -358,6 +361,47 @@ func TestUISnapshotInteractiveSchedule(t *testing.T) {
 			uisnapshot.AssertTerminal(t, fmt.Sprintf("testdata/snapshots/ui-schedule-%d.txt", width), append(rows, "Next reply"), width)
 		})
 	}
+}
+
+func TestInteractivePanels(t *testing.T) {
+	f := uiFixture(t, "intelligent-ui-panels")
+	var s UIState
+	render := func(count int, visible, hidden string) {
+		t.Helper()
+		rows, positions := s.Render(nil, f, 66, -1)
+		body := ansi.Strip(strings.Join(rows, "\n"))
+		if len(positions) != count || !strings.Contains(body, visible) || strings.Contains(body, hidden) {
+			t.Fatalf("expected %d controls, %q not %q: %v\n%s", count, visible, hidden, positions, body)
+		}
+	}
+	render(2, "[Daily totals]", "Measuring rainfall")
+	if !press(&s, 1, "\x1b[C") {
+		t.Fatal("select rejected a numeric choice")
+	}
+	render(3, "20 mm or more", "Mon")
+	if pos, ok := s.Key(0, "\x1b[C"); !ok || pos != 0 {
+		t.Fatal("changing tabs lost focus")
+	}
+	render(2, "Measuring rainfall", "Show all days")
+	if pos, ok := s.Key(1, "\r"); !ok || pos != -1 {
+		t.Fatal("hidden button handed focus to another control")
+	}
+	render(3, "Show all days", "Mon")
+	if !press(&s, 2, "\r") {
+		t.Fatal("reset rejected")
+	}
+	render(2, "All days", "Show all days")
+}
+
+func TestUISnapshotInteractivePanels(t *testing.T) {
+	f := uiFixture(t, "intelligent-ui-panels")
+	var s UIState
+	p := &terminalui.Painter{Theme: diffrender.DarkTheme}
+	rows, _ := s.Render(p, f, 64, 1)
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/ui-panels-totals.txt", append(rows, "Next reply"), 64)
+	press(&s, 0, "\x1b[C")
+	rows, _ = s.Render(p, f, 32, 0)
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/ui-panels-method.txt", append(rows, "Next reply"), 32)
 }
 
 func TestInteractiveFilteredChecks(t *testing.T) {

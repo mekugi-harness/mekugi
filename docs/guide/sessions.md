@@ -208,6 +208,24 @@ const slow = rows.filter(row => row.change >= min);
 Set `columns` to select and order the table fields. A table of record
 literals follows the first record's field order, even after filtering.
 
+Use `Tabs` or `Select` to switch views. Options can be scalars or
+`{value, label}` pairs. The reader sees the label while the control
+stores the value. For example, the initial tab here is **Daily totals**:
+
+```mekugi-ui
+const [tab,show]=useState("data");
+const options=[{value:"data",label:"Daily totals"},
+               {value:"notes",label:"Method"}];
+<Stack>
+  <Tabs label="View" options={options} value={tab} onChange={show}/>
+  {tab==="data" ? <Metric label="Rain" value={23} unit="mm"/> :
+    <Text>The gauge measures rainfall from midnight to midnight.</Text>}
+</Stack>
+```
+
+Only the active branch appears. Use `null` in place of a component
+to show nothing in that branch. Both branches share the declared state.
+
 A `Card` can contain any components. Map a list to cards to let the
 reader try alternatives. Here each button updates the same timeline:
 
@@ -251,7 +269,10 @@ const rows = [{check: "Build", seconds: 13}];
 ui`const checks = ${rows}; <Table data={checks}/>`
 ```
 
-Use `text(ui.help())` for the component list or
+The tag emits the view and returns `undefined`. The `[figure: ui]`
+receipt means the reader already has it. Don't repeat the block in the
+reply. Use `text(ui.help())` for the component list,
+`text(ui.help("Controls"))` for input and button examples or
 `text(ui.help("Diagram"))` for a workflow with nodes and edges.
 For grouped data, write child components or bind arrays. For example,
 `<Lane label="Jobs" spans={spans}/>` takes an array of intervals with

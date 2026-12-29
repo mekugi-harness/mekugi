@@ -110,7 +110,14 @@ impl View {
 
     pub(super) fn write(&mut self, element: Element<'_>, open: bool) -> Result<(), String> {
         self.claim()?;
-        if let Some(parent) = self.parent() {
+        // Validate template roots against the real container, including
+        // inactive arms of a conditional inside Cards.
+        if let Some(parent) = self
+            .stack
+            .iter()
+            .rev()
+            .find(|f| !matches!(f.kind.as_str(), "" | "If" | "Repeat"))
+        {
             accepts(&parent.kind, element.kind)?;
         }
         let needs_content = element.needs_content();

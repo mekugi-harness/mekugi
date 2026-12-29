@@ -93,6 +93,7 @@ impl StreamingCompiler {
                             source,
                             program: &mut self.program,
                             row: None,
+                            prefix: 0,
                         }
                         .declarations(&tree)?;
                     }
@@ -105,6 +106,8 @@ impl StreamingCompiler {
                 }
             };
             self.view.admit(&self.program, end, ready)?;
+            self.program.lines += source.matches('\n').count();
+            self.program.offset = end;
         }
         Ok(())
     }
@@ -176,6 +179,7 @@ impl View {
             source,
             program,
             row: None,
+            prefix: 0,
         };
         let element = compiler.element(only_child(statement)?)?;
         self.component(element, open, &mut compiler)
@@ -201,7 +205,8 @@ impl View {
         if parent.is_empty() {
             return Err(SYNTAX.into());
         }
-        let source = format!("<Text>{raw}</Text>");
+        let prefix = "<Text>";
+        let source = format!("{prefix}{raw}</Text>");
         let tree = syntax.parse(&source)?;
         let wrapper = only_child(only_child(tree.root_node())?)?;
         if wrapper.kind() != "jsx_element" {
@@ -211,6 +216,7 @@ impl View {
             source: &source,
             program,
             row: None,
+            prefix: prefix.len(),
         };
         compiler.children(wrapper, self)?;
         Ok(true)
