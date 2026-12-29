@@ -873,6 +873,8 @@ pub(super) async fn submission_loop(
                     reply,
                 } => {
                     let _settings_guard = thread_settings::acquire_persistence_lock(&sess).await;
+                    let refresh_context_window = thread_settings.model_context_window.is_some()
+                        || thread_settings.model.is_some();
                     let thread_settings = WithTurnExtensionData {
                         request: thread_settings,
                         turn_extension_init: sub.turn_extension_init,
@@ -904,6 +906,9 @@ pub(super) async fn submission_loop(
                             }
                             thread_settings::emit_applied(&sess, sub.id.clone(), commit.snapshot)
                                 .await;
+                            if refresh_context_window {
+                                sess.sync_token_usage_context_window(sub.id.clone()).await;
+                            }
                         }
                         Err(error) => {
                             let message = format!("invalid thread settings override: {error}");

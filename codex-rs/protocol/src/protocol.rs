@@ -655,6 +655,12 @@ pub struct ThreadSettingsOverrides {
     /// Updated model slug. When set, the model info is derived automatically.
     pub model: Option<String>,
 
+    /// Updated session context window override in tokens.
+    ///
+    /// Use `Some(Some(_))` to set a specific limit, `Some(None)` to restore
+    /// the session default, or `None` to leave the existing value unchanged.
+    pub model_context_window: Option<Option<i64>>,
+
     /// Updated reasoning effort (honored only for reasoning-capable models).
     ///
     /// Use `Some(Some(_))` to set a specific effort, `Some(None)` to clear the
@@ -2806,6 +2812,9 @@ pub struct ThreadSettingsAppliedEvent {
 pub struct ThreadSettingsSnapshot {
     pub model: String,
     pub model_provider_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_context_window: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
     /// Explicit model choices. An empty map follows current defaults; absence

@@ -2188,11 +2188,66 @@ impl Session {
     /// other locks, or call back into `Session`.
     ///
     /// Returns any host receipt for the caller to await when it needs acknowledgment.
+    async fn validate_model_context_window(
+        &self,
+        target_model: &str,
+        requested: Option<Option<i64>>,
+    ) -> ConstraintResult<()> {
+        let Some(Some(tokens)) = requested else {
+            return Ok(());
+        };
+        if tokens <= 0 {
+            return Err(crate::config::ConstraintError::InvalidValue {
+                field_name: "modelContextWindow",
+                candidate: tokens.to_string(),
+                allowed: "a positive token count".to_string(),
+                requirement_source: codex_config::RequirementSource::Unknown,
+            });
+        }
+        let catalog_model = self
+            .services
+            .models_manager
+            .get_model_info(
+                target_model,
+                &codex_models_manager::ModelsManagerConfig::default(),
+            )
+            .await;
+        if let Some(max_limit) = catalog_model
+            .model
+            .max_context_window
+            .or(catalog_model.model.context_window)
+            && tokens > max_limit
+        {
+            return Err(crate::config::ConstraintError::InvalidValue {
+                field_name: "modelContextWindow",
+                candidate: tokens.to_string(),
+                allowed: format!("at most {max_limit} tokens for {target_model}"),
+                requirement_source: codex_config::RequirementSource::Unknown,
+            });
+        }
+        Ok(())
+    }
+
     async fn update_settings_if(
         &self,
         updates: SessionSettingsUpdate,
         should_commit: impl FnOnce(&SessionConfiguration, &SessionConfiguration) -> bool + Send,
     ) -> ConstraintResult<Option<SessionSettingsCommit>> {
+        if updates.model_context_window.is_some() {
+            let target_model = match &updates.step_settings.model {
+                Some(model) => model.clone(),
+                None => self
+                    .state
+                    .lock()
+                    .await
+                    .session_configuration
+                    .step_settings
+                    .model
+                    .clone(),
+            };
+            self.validate_model_context_window(&target_model, updates.model_context_window)
+                .await?;
+        }
         let notify_config_contributors = !self.services.extensions.config_contributors().is_empty();
         let (commit, previous_config, new_config, mcp_inputs_changed) = {
             let mut state = self.state.lock().await;
@@ -2291,6 +2346,21 @@ impl Session {
         &self,
         updates: &SessionSettingsUpdate,
     ) -> ConstraintResult<ThreadConfigSnapshot> {
+        if updates.model_context_window.is_some() {
+            let target_model = match &updates.step_settings.model {
+                Some(model) => model.clone(),
+                None => self
+                    .state
+                    .lock()
+                    .await
+                    .session_configuration
+                    .step_settings
+                    .model
+                    .clone(),
+            };
+            self.validate_model_context_window(&target_model, updates.model_context_window)
+                .await?;
+        }
         let configuration = {
             let state = self.state.lock().await;
             self.apply_session_settings(&state.session_configuration, updates)?
@@ -6015,6 +6085,38 @@ impl Session {
         };
         let event = EventMsg::TokenCount(TokenCountEvent { info, rate_limits });
         self.send_event(turn_context, event).await;
+    }
+
+    /// Updates cached `TokenUsageInfo::model_context_window` after a live settings
+    /// change and publishes an updated `TokenCount` event without materializing a rollout.
+    pub(crate) async fn sync_token_usage_context_window(&self, submission_id: String) {
+        let turn_context = self.new_default_turn().await;
+        let model_context_window = turn_context.model_context_window();
+        let (changed, info, rate_limits) = {
+            let mut state = self.state.lock().await;
+            let mut info = state.token_info().unwrap_or(TokenUsageInfo {
+                total_token_usage: TokenUsage::default(),
+                last_usage_includes_reasoning: None,
+                last_usage_estimated: false,
+                last_token_usage: TokenUsage::default(),
+                model_context_window: None,
+            });
+            if info.model_context_window == model_context_window {
+                (false, None, None)
+            } else {
+                info.model_context_window = model_context_window;
+                state.set_token_info(Some(info));
+                let (info, rate_limits) = state.token_info_and_rate_limits();
+                (true, info, rate_limits)
+            }
+        };
+        if changed {
+            self.send_event_raw_without_materializing_rollout(Event {
+                id: submission_id,
+                msg: EventMsg::TokenCount(TokenCountEvent { info, rate_limits }),
+            })
+            .await;
+        }
     }
 
     pub(crate) async fn set_total_tokens_full(&self, turn_context: &TurnContext) {

@@ -4715,6 +4715,7 @@ mod tests {
                     remote_write_guard: Some(true),
                     model: "gpt-5.4".to_string(),
                     model_provider: "openai".to_string(),
+                    model_context_window: None,
                     service_tier: None,
                     effort: None,
                     summary: None,

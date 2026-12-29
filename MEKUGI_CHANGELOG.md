@@ -113,6 +113,10 @@ git diff rust-v0.173.0 HEAD
   Bundle headers give the source rows shown, including for `--tail`.
   `mrun` hands off terminal foreground ownership so child processes can read
   terminal input without losing whole-group signal handling and cleanup.
+- `thread/settings/update` accepts `modelContextWindow` up to the active
+  model's `max_context_window`. A positive integer overrides the window;
+  `null` restores the configured default. The change persists in
+  `ThreadSettingsApplied` for resume and refreshes `thread/tokenUsage/updated`.
 - `features.shell_guard` enables native interactive shell guarding after user
   `PreToolUse` hooks run. Guarded VCS writes and `sudo` request approval via
   `shellGuard/requestApproval`. Sudo and GPG credentials use

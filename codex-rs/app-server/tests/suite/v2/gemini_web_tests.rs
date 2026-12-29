@@ -592,6 +592,87 @@ text("released")"#
 }
 
 #[tokio::test]
+async fn gemini_web_context_window_allows_up_to_one_million() -> Result<()> {
+    let home = TempDir::new()?;
+    std::fs::write(
+        home.path().join("config.toml"),
+        "model_context_window = 320000\n",
+    )?;
+    std::fs::write(home.path().join("mode"), "72")?;
+    let project = TempDir::new()?;
+    let mut app = launch(home.path()).await?;
+
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": project.path(),
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread_id = started["thread"]["id"]
+        .as_str()
+        .context("thread id")?
+        .to_string();
+
+    let budget = rpc(
+        &mut app,
+        "thread/context/read",
+        json!({"threadId":thread_id}),
+    )
+    .await?;
+    assert_eq!(budget["contextWindow"], 304_000);
+    assert_eq!(budget["autoCompactLimit"], 288_000);
+
+    // 1M succeeds for Gemini Web.
+    rpc(
+        &mut app,
+        "thread/settings/update",
+        json!({
+            "threadId": thread_id,
+            "modelContextWindow": 1_000_000,
+        }),
+    )
+    .await?;
+    let applied = notification(&mut app, "thread/settings/updated").await?;
+    assert_eq!(
+        applied["threadSettings"]["modelContextWindow"],
+        json!(1_000_000)
+    );
+    let usage = notification(&mut app, "thread/tokenUsage/updated").await?;
+    assert_eq!(usage["tokenUsage"]["modelContextWindow"], json!(950_000));
+
+    // Exceeding 1M is rejected.
+    let err_id = app
+        .send_request(
+            "thread/settings/update",
+            Some(json!({
+                "threadId": thread_id,
+                "modelContextWindow": 1_000_001,
+            })),
+        )
+        .await?;
+    let err = timeout(
+        Duration::from_secs(15),
+        app.read_stream_until_error_message(codex_app_server_protocol::RequestId::Integer(err_id)),
+    )
+    .await??;
+    assert_eq!(err.error.code, -32600);
+
+    // Clearing the override returns to the configured window, not the catalog ceiling.
+    rpc(
+        &mut app,
+        "thread/settings/update",
+        json!({"threadId":thread_id,"modelContextWindow":null}),
+    )
+    .await?;
+    let usage = notification(&mut app, "thread/tokenUsage/updated").await?;
+    assert_eq!(usage["tokenUsage"]["modelContextWindow"], 304_000);
+    Ok(())
+}
+
+#[tokio::test]
 async fn gemini_web_resumes_usage_and_rolls_over_at_the_configured_limit() -> Result<()> {
     let home = TempDir::new()?;
     let home = home.path();

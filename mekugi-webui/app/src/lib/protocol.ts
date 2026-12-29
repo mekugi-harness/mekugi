@@ -172,6 +172,7 @@ export type ThreadPredictionRequestResponse = { text: string | null };
 export type ThreadSettingsUpdateParams = {
   threadId: string;
   model?: string | null;
+  modelContextWindow?: number | null;
   effort?: ReasoningEffort | null;
   serviceTier?: string | null;
   permissions?: string;

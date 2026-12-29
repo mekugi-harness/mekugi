@@ -1126,6 +1126,7 @@ mod tests {
             remote_write_guard: Some(true),
             model: model.to_string(),
             model_provider: "mock_provider".to_string(),
+            model_context_window: None,
             service_tier: None,
             effort: None,
             summary: None,

@@ -5,6 +5,7 @@ use app_test_support::TestAppServer;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
 use app_test_support::write_models_cache;
+use app_test_support::write_models_cache_with_models;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ClientRequest;
@@ -12,6 +13,7 @@ use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SandboxMode;
 use codex_app_server_protocol::SandboxPolicy;
+use codex_app_server_protocol::ThreadContextReadResponse;
 use codex_app_server_protocol::ThreadEnvironment;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
@@ -26,6 +28,7 @@ use codex_app_server_protocol::ThreadSettingsUpdateResponse;
 use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::ThreadTokenUsageUpdatedNotification;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
 use codex_app_server_protocol::ThreadUnsubscribeStatus;
@@ -1114,5 +1117,115 @@ async fn thread_settings_update_preserves_session_profiles() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_settings_update_model_context_window_live_and_bounds() -> Result<()> {
+    let home = TempDir::new()?;
+    let mut model = codex_models_manager::model_info::model_info_from_slug("test-expandable");
+    model.context_window = Some(272_000);
+    model.max_context_window = Some(872_000);
+    model.effective_context_window_percent = 95;
+    write_models_cache_with_models(home.path(), vec![model]).await?;
+
+    let mut server = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    let id = server
+        .send_thread_start_request_with_auto_env(ThreadStartParams {
+            model: Some("test-expandable".to_string()),
+            ..Default::default()
+        })
+        .await?;
+    let started: ThreadStartResponse = timeout(DEFAULT_TIMEOUT, server.read_response(id)).await??;
+    let thread_id = started.thread.id;
+
+    // 1. Live update above default context_window (272k -> 500k), within max_context_window (872k).
+    let id = server
+        .send_thread_settings_update_request(ThreadSettingsUpdateParams {
+            thread_id: thread_id.clone(),
+            model_context_window: Some(Some(500_000)),
+            ..Default::default()
+        })
+        .await?;
+    let _: ThreadSettingsUpdateResponse =
+        timeout(DEFAULT_TIMEOUT, server.read_response(id)).await??;
+    let applied: ThreadSettingsUpdatedNotification = timeout(
+        DEFAULT_TIMEOUT,
+        server.read_notification("thread/settings/updated"),
+    )
+    .await??;
+    assert_eq!(applied.thread_settings.model_context_window, Some(500_000));
+    let usage: ThreadTokenUsageUpdatedNotification = timeout(
+        DEFAULT_TIMEOUT,
+        server.read_notification("thread/tokenUsage/updated"),
+    )
+    .await??;
+    assert_eq!(usage.token_usage.model_context_window, Some(475_000));
+
+    let id = server
+        .send_request(
+            "thread/context/read",
+            Some(json!({ "threadId": thread_id })),
+        )
+        .await?;
+    let breakdown: ThreadContextReadResponse =
+        timeout(DEFAULT_TIMEOUT, server.read_response(id)).await??;
+    assert_eq!(breakdown.context_window, Some(475_000));
+    assert_eq!(breakdown.auto_compact_limit, Some(450_000));
+
+    // 2. Reject values above max_context_window (872_001) and non-positive values (0),
+    // preserving the active 500k setting.
+    for invalid in [872_001, 0, -100] {
+        let id = server
+            .send_thread_settings_update_request(ThreadSettingsUpdateParams {
+                thread_id: thread_id.clone(),
+                model_context_window: Some(Some(invalid)),
+                ..Default::default()
+            })
+            .await?;
+        let err: JSONRPCError = timeout(
+            DEFAULT_TIMEOUT,
+            server.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(err.error.code, -32600);
+    }
+    let id = server
+        .send_request(
+            "thread/context/read",
+            Some(json!({ "threadId": thread_id })),
+        )
+        .await?;
+    let preserved: ThreadContextReadResponse =
+        timeout(DEFAULT_TIMEOUT, server.read_response(id)).await??;
+    assert_eq!(preserved.context_window, Some(475_000));
+
+    // 3. Reset to default with null.
+    let id = server
+        .send_thread_settings_update_request(ThreadSettingsUpdateParams {
+            thread_id: thread_id.clone(),
+            model_context_window: Some(None),
+            ..Default::default()
+        })
+        .await?;
+    let _: ThreadSettingsUpdateResponse =
+        timeout(DEFAULT_TIMEOUT, server.read_response(id)).await??;
+    let reset_applied: ThreadSettingsUpdatedNotification = timeout(
+        DEFAULT_TIMEOUT,
+        server.read_notification("thread/settings/updated"),
+    )
+    .await??;
+    assert_eq!(reset_applied.thread_settings.model_context_window, None);
+    let reset_usage: ThreadTokenUsageUpdatedNotification = timeout(
+        DEFAULT_TIMEOUT,
+        server.read_notification("thread/tokenUsage/updated"),
+    )
+    .await??;
+    assert_eq!(reset_usage.token_usage.model_context_window, Some(258_400));
+
     Ok(())
 }

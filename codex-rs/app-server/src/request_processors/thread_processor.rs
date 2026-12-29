@@ -4775,6 +4775,15 @@ impl ThreadRequestProcessor {
         let restore_summary = !has_override("model_reasoning_summary");
         let restore_personality =
             typesafe_overrides.personality.is_none() && !has_override("personality");
+        if !has_override("model_context_window")
+            && let Some(model_context_window) =
+                history_settings.and_then(|settings| settings.model_context_window)
+        {
+            request_overrides.get_or_insert_with(HashMap::new).insert(
+                "model_context_window".into(),
+                serde_json::json!(model_context_window),
+            );
+        }
         let persisted_settings = match &thread_history {
             InitialHistory::Resumed(resumed) => {
                 PersistedResumeSettings::from_history(&resumed.history, resumed.conversation_id)
