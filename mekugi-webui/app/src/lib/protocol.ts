@@ -10,6 +10,7 @@ import type { AdditionalPermissionProfile } from "@codex-protocol/v2/AdditionalP
 import type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/CommandExecutionApprovalDecision";
 import type { QueuedSubmission } from "@codex-protocol/v2/QueuedSubmission";
 import type { Thread as StableThread } from "@codex-protocol/v2/Thread";
+import type { ThreadCapabilities } from "@codex-protocol/v2/ThreadCapabilities";
 import type { ThreadExtra } from "@codex-protocol/v2/ThreadExtra";
 import type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 import type { ThreadItem } from "@codex-protocol/v2/ThreadItem";
@@ -80,15 +81,10 @@ export type {
 export const protocolVersion = "9" as const;
 export const subprotocol = "mekugi.control.v9" as const;
 
-export type ThreadCapabilities = {
-  rollback: boolean;
-  fork: boolean;
-  sideThreads: boolean;
-  contextReset: boolean;
-};
+export type { ThreadCapabilities };
 
 export type Thread = StableThread & {
-  extra?: (ThreadExtra & { capabilities?: ThreadCapabilities | null }) | null;
+  extra?: ThreadExtra | null;
 };
 export type ThreadResumeResponse = StableThreadResumeResponse & {
   activePermissionProfile?: ActivePermissionProfile | null;
