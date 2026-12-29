@@ -1788,10 +1788,13 @@ export function projectAcpTranscript(
 
     if (item.kind === "assistant") {
       const next = projection.items[itemIdx + 1];
-      const { segments, followUps }: AcpReply =
-        agentKind !== "acp" && (!next || next.kind === "user")
+      // A tool can follow what looked like the final answer. Still strip
+      // its validated trailer, but never offer those superseded actions.
+      const { segments, followUps: actions }: AcpReply =
+        agentKind !== "acp"
           ? projectReply(item, agentKind, !!item.streaming || (!next && !!activeTurnId))
           : item;
+      const followUps = !next || next.kind === "user" ? actions : undefined;
       const parts: AcpTextSegment[] =
         item.ui && segments.at(-1)?.kind !== "markdown"
           ? [...segments, { kind: "markdown", text: "" }]

@@ -42,6 +42,13 @@ function buildIdleProjection() {
     },
   });
   state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    content: {
+      type: "text",
+      text: "I found the latency report.\n<follow_up_actions><action>Open report</action></follow_up_actions>",
+    },
+  });
+  state = applyAcpSessionUpdate(state, {
     sessionUpdate: "tool_call",
     toolCallId: "tc-exec-1",
     title: "MCP Tool exec",
@@ -331,6 +338,8 @@ export const IdleWithCodeModeAndFigure: Story = {
     },
   },
   async play({ canvas, userEvent }) {
+    await expect(canvas.getByText("I found the latency report.")).toBeVisible();
+    await expect(canvas.queryByText(/follow_up_actions|Open report/)).toBeNull();
     const command = canvas.getByText(/go test .*acpbridge/);
     const output = canvas.getByRole("button", { name: "Output: 1 line" });
     await userEvent.click(command);

@@ -149,6 +149,27 @@ const assistant = (state, text) =>
 const projectActions = (state, agent = "agy") =>
   projectAcpTranscript(state, {}, undefined, "chat", undefined, agent).entries;
 
+test("a tool after an ACP reply retires the offer without exposing its frame", () => {
+  for (const [agent, trailer] of [
+    ["agy", frame],
+    ["gemini", gemini],
+  ]) {
+    const reply = assistant(createAcpProjectionState(), "Checked.\n" + trailer);
+    const tool = applyAcpSessionUpdate(reply, {
+      sessionUpdate: "tool_call",
+      toolCallId: "verify",
+      title: "git log",
+      status: "completed",
+    });
+    for (const state of [tool, finalizeAcpStreaming(assistant(tool, "Verified."))]) {
+      const [first] = projectActions(state, agent);
+      assert.equal(first.text, "Checked.");
+      assert.equal(first.followUps, undefined);
+    }
+    assert.equal(projectActions(tool, "acp")[0].text, "Checked.\n" + trailer);
+  }
+});
+
 test("AGY validates the whole reply before splitting out figures and reuses settled actions", () => {
   const prose = "Latency increased.\n[Figure: Latency](mekugi:figure/fig_abc-1234)\n";
   const live = assistant(createAcpProjectionState(), prose + frame);
