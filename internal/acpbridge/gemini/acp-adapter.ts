@@ -1879,7 +1879,7 @@ export class GeminiAcpAdapter {
             ].join("\n");
             const initialInstructions = [
               context,
-              firstWithContext && "Interactive replies: mekugi-ui fences. Components: text(ui.help()) in exec.",
+              firstWithContext && "Inline visuals and controls: mekugi-ui fences. For workflows, prefer Diagram over text art. In exec: text(ui.help()) or text(ui.help('Diagram')).",
               baseInstructions,
             ].filter(Boolean).join("\n");
             const autoContinueInstructions = `${AUTO_CONTINUE_CONTEXT_TAG}\n${baseInstructions}`;
