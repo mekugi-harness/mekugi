@@ -3389,6 +3389,73 @@ async fn wait_reports_missing_cell_separately_from_runtime_results() {
 }
 
 #[tokio::test]
+async fn ui_binds_quoted_props_and_text_in_conditional_children_as_data() {
+    let service = InProcessCodeModeSession::new();
+    let script = r#"
+        const day = 'Tue &amp; </Text><Badge>not markup</Badge>';
+        const options = [{value:"rain",label:"Rainfall"}, {value:"how",label:"How it works"}];
+        const figure = ui`const [tab,setTab]=useState("rain");
+          <Stack>
+            <Tabs value={tab} onChange={setTab} options={${options}}/>
+            {tab==="rain" ? (
+              <Stack>
+                <Metrics><Metric label="Peak" value={${23}} detail="${day}"/></Metrics>
+                <Button label="Open" onClick={{type:"open_file",path:"daily.csv"}}/>
+              </Stack>
+            ) : <Text>Day: ${day}</Text>}
+            <Text>Été: ${day} #${23} uiSlot3</Text>
+            <Badge title="uiSlot3">Note</Badge>
+          </Stack>`;
+        if (figure !== undefined) throw Error("ui must emit, not return a figure");
+        try {
+          ui`const [tab,setTab]=useState(${"rain"});
+          <Tabs value={tab} onChange={setTab} options={${[{value:[],label:"Rainfall"}]}}/>`;
+          throw Error("accepted invalid options");
+        } catch (err) {
+          if (!String(err).includes("Tabs.options[0]") || !String(err).includes("line 2")) throw err;
+        }
+    "#;
+    let response = execute(
+        &service,
+        ExecuteRequest {
+            yield_time_ms: None,
+            ..execute_request(script)
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        content_items,
+        error_text,
+        ..
+    } = response
+    else {
+        panic!("expected a complete view: {response:?}");
+    };
+    assert_eq!(error_text, None);
+    let [FunctionCallOutputContentItem::InputFigure { json }] = content_items.as_slice() else {
+        panic!("expected a single view: {content_items:?}");
+    };
+    let data: JsonValue = serde_json::from_str(json).unwrap();
+    let day = "Tue &amp; </Text><Badge>not markup</Badge>";
+    let items = &data["nodes"][0]["children"];
+    assert_eq!(
+        items[0]["props"]["labels"],
+        serde_json::json!(["Rainfall", "How it works"])
+    );
+    let arms = &items[1]["children"];
+    assert_eq!(arms[0]["children"][0]["props"]["items"][0]["detail"], day);
+    assert_eq!(
+        arms[1]["children"][0]["props"]["value"],
+        format!("Day: {day}")
+    );
+    assert_eq!(
+        items[2]["children"][0]["props"]["value"],
+        format!("Été: {day} #23 uiSlot3")
+    );
+    assert_eq!(items[3]["props"]["title"], "uiSlot3");
+}
+
+#[tokio::test]
 async fn execute_freezes_interpolated_ui_data_and_tracks_usage() {
     let service = InProcessCodeModeSession::new();
     let script = r#"

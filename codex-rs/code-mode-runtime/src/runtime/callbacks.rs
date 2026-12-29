@@ -166,7 +166,7 @@ struct Prototypes<'s> {
 fn ui_source(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
-) -> Result<String, &'static str> {
+) -> Result<(String, Vec<usize>), &'static str> {
     use codex_code_mode_protocol::MAX_FIGURE_JSON_BYTES as LIMIT;
 
     let template = v8::Local::new(scope, args.get(0));
@@ -187,6 +187,7 @@ fn ui_source(
     };
     let mut source = String::new();
     let mut body = String::new();
+    let mut slots = Vec::new();
     for index in 0..args.length() {
         if index > 0 {
             let name = format!("uiSlot{index}");
@@ -195,7 +196,9 @@ fn ui_source(
             source.push('=');
             let value = v8::Local::new(scope, args.get(index));
             write_ui_data(scope, value, &prototypes, &mut Vec::new(), &mut source)?;
-            source.push_str(";\n");
+            // Keep diagnostics relative to the authored template.
+            source.push(';');
+            slots.push(body.len());
             body.push_str(&name);
         }
         let key = v8::String::new(scope, &index.to_string()).ok_or(INVALID_UI)?;
@@ -209,8 +212,11 @@ fn ui_source(
             return Err(UI_TOO_LARGE);
         }
     }
+    for slot in &mut slots {
+        *slot += source.len();
+    }
     source.push_str(&body);
-    Ok(source)
+    Ok((source, slots))
 }
 
 fn own_data_value<'s>(
@@ -408,8 +414,9 @@ pub(super) fn ui_callback(
     let mut invocations = Default::default();
     let json = match ui_source(scope, &args)
         .map_err(str::to_owned)
-        .and_then(|source| codex_code_mode_protocol::compile_ui_counted(&source, &mut invocations))
-    {
+        .and_then(|(source, slots)| {
+            codex_code_mode_protocol::compile_ui_template(&source, slots, &mut invocations)
+        }) {
         Ok(json) => json,
         Err(error_text) => {
             emit_figure_usage(

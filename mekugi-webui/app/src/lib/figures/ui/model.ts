@@ -44,12 +44,17 @@ type Content =
       step: number;
       unit: string;
     })
-  | (Control & { kind: "Select" | "Tabs"; options: FigureCell[]; value: FigureCell })
+  | (Control & {
+      kind: "Select" | "Tabs";
+      options: FigureCell[];
+      labels: string[];
+      value: FigureCell;
+    })
   | (Control & { kind: "Toggle"; value: boolean })
   | (Control & { kind: "Input"; value: string })
   | (Control & { kind: "Button"; next: FigureCell });
 type Item = Content & { title: string };
-type Node = Item & { key: string | number };
+type Node = Item & { key: string };
 
 export type Frame = {
   nodes: Node[];
@@ -231,9 +236,16 @@ function control(
     }
     case "Tabs":
     case "Select": {
-      const { options } = p;
+      const { options, labels } = p;
       check(Array.isArray(options) && options.every(isCell) && options.includes(value));
-      return { kind, target, label, value, options };
+      check(labels === undefined || (Array.isArray(labels) && labels.length === options.length));
+      const names = options.map((option, i) => {
+        const name = labels?.[i];
+        if (name == null) return String(option);
+        check(typeof name === "string" && name.trim());
+        return name;
+      });
+      return { kind, target, label, value, options, labels: names };
     }
     case "Toggle":
       check(typeof value === "boolean");
@@ -258,28 +270,39 @@ function render(
     const { resolve, spend, rowIndex } = evaluator(local, bindings);
     let count = 0;
 
-    function group(components: unknown[], row?: Row): Node[] {
+    // Use template paths, not visible positions: a disappearing branch
+    // must not move focus, disclosures or checklist edits to its neighbor.
+    function group(components: unknown[], parent = "", row?: Row): Node[] {
       const children: Node[] = [];
-      for (const [slot, raw] of components.entries()) {
-        if (!isRecord(raw) || raw.kind !== "Repeat") {
-          children.push({ ...node(raw, row), key: slot });
-          continue;
-        }
-        check(
-          !row && isRecord(raw.props) && Array.isArray(raw.children) && raw.children.length === 1,
-        );
-        const { as: name, data } = raw.props;
-        const items = resolve(data);
-        check(typeof name === "string" && name && Array.isArray(items));
-        for (const [i, item] of items.entries()) {
-          const key = slot + ":" + rowIndex(items, i);
-          children.push({ ...node(raw.children[0], { name, item }), key });
+      function expand(raw: unknown, key: string, scope?: Row) {
+        check(isRecord(raw));
+        if (raw.kind === "If") {
+          const { props, children: arms } = raw;
+          check(isRecord(props) && Array.isArray(arms) && (arms.length === 1 || arms.length === 2));
+          const arm = resolve(props.test, scope) ? 0 : 1;
+          if (arm < arms.length) expand(arms[arm], key + "?" + arm, scope);
+        } else if (raw.kind === "Repeat") {
+          check(
+            !scope &&
+              isRecord(raw.props) &&
+              Array.isArray(raw.children) &&
+              raw.children.length === 1,
+          );
+          const { as: name, data } = raw.props;
+          const items = resolve(data);
+          check(typeof name === "string" && name && Array.isArray(items));
+          for (const [i, item] of items.entries()) {
+            expand(raw.children[0], key + ":" + rowIndex(items, i), { name, item });
+          }
+        } else {
+          children.push({ ...node(raw, key, scope), key });
         }
       }
+      for (const [slot, raw] of components.entries()) expand(raw, parent + "/" + slot, row);
       return children;
     }
 
-    function node(raw: unknown, row?: Row): Item {
+    function node(raw: unknown, key: string, row?: Row): Item {
       check(++count <= 256 && isRecord(raw));
       const { kind, props = {}, children = [] } = raw;
       check(isRecord(props) && Array.isArray(children));
@@ -325,7 +348,7 @@ function render(
       const content = () =>
         children
           .map((child) => {
-            const part = node(child, row);
+            const part = node(child, key, row);
             check(part.kind === "Value" || part.kind === "Text");
             return part.text;
           })
@@ -340,7 +363,7 @@ function render(
           if (kind === "Details") check(children.length && text(p.label));
           const columns = number(p.columns ?? 2);
           check(Number.isInteger(columns) && columns >= 1 && columns <= 12);
-          const items = group(children, row);
+          const items = group(children, key, row);
           if (kind === "Cards") {
             check(items.every((item) => item.kind === "Card" || item.kind === "Pending"));
             if (!items.length) return { kind: "Empty", title };

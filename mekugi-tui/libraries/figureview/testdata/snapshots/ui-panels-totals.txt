@@ -1,0 +1,7 @@
+"View  [Daily totals]  Method                                    "
+"\x1b[38;2;86;212;221;1m› Rainfall  ‹ All days ›\x1b[m  \x1b[2m←/→ · Tab next · Esc exit\x1b[m             "
+"\x1b[38;2;242;192;120;1mRain per day\x1b[m                                                    "
+"Mon ███████████                      8 mm                       "
+"Tue ████████████████████████████████ 23 mm                      "
+"Wed ████████████████████████         17 mm                      "
+"Next reply                                                      "

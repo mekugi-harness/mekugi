@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseFigure } from "../../figure.ts";
 import { assistantBlocks, block, createAssistantBlocksParser } from "../../markdown.ts";
 import schedule from "../../../../../../testdata/intelligent-ui-cards.json" with { type: "json" };
+import panels from "../../../../../../testdata/intelligent-ui-panels.json" with { type: "json" };
 import series from "../../../../../../testdata/intelligent-ui-series.json" with { type: "json" };
 import specimen from "../../../../../../testdata/intelligent-ui.json" with { type: "json" };
 
@@ -72,6 +73,78 @@ test("shared native specimen updates all dependent leaves and preserves the orig
   assert.equal(changed.change("min", {}), null);
   assert.equal(changed.nodes[0].value, 20);
   assert.equal(initial.nodes[3].figure.rows.length, 2);
+});
+
+test("labeled controls switch panels by value and retain edits across revisions", () => {
+  const { initial, resume } = parseFigure(JSON.stringify(panels.view)).model;
+  const [tabs, totals] = initial.nodes[0].children;
+  assert.deepEqual(tabs.labels, ["Daily totals", "Method"]);
+  assert.equal(tabs.value, "data");
+  assert.equal(initial.change(tabs.target, "Method"), null);
+  const [filter, chart] = totals.children;
+  assert.deepEqual(filter.labels, ["All days", "20 mm or more"]);
+  assert.equal(chart.figure.model.items.length, 3);
+  const filtered = initial.change(filter.target, filter.options[1]);
+  const [, bars, reset] = filtered.nodes[0].children[1].children;
+  assert.deepEqual(
+    bars.figure.model.items.map((r) => r.label),
+    ["Tue"],
+  );
+  const notes = filtered.change(tabs.target, tabs.options[1]);
+  const card = notes.nodes[0].children[1];
+  assert.equal(card.title, "Measuring rainfall");
+  assert.notEqual(card.key, totals.key);
+  const back = card.children[1];
+  assert.deepEqual(notes.change(back.target, back.next).nodes, filtered.nodes);
+  assert.deepEqual(
+    resume(
+      new Map([
+        ["min", 20],
+        ["tab", "notes"],
+      ]),
+    ).nodes,
+    notes.nodes,
+  );
+  assert.deepEqual(filtered.change(reset.target, reset.next).nodes, initial.nodes);
+});
+
+test("conditional rows share scope, skip inactive calculations and keep stable identities", () => {
+  const rows = {
+    kind: "Repeat",
+    props: { as: "n", data: [0, 1, 2] },
+    children: [
+      {
+        kind: "If",
+        props: { test: op(">=", ref("n"), ref("min")) },
+        children: [show(op("/", 10, ref("n")))],
+      },
+    ],
+  };
+  const { initial } = parse({ state: { min: 1 }, bindings: [], nodes: [rows, show("end")] }).model;
+  assert.deepEqual(
+    initial.nodes.map((n) => n.text),
+    ["10", "5", "end"],
+  );
+  assert.deepEqual(initial.change("min", 2).nodes, initial.nodes.slice(1));
+  assert.equal(initial.change("min", 0), null);
+  assert.equal(initial.nodes[0].text, "10");
+});
+
+test("reject malformed branches and mismatched labels without breaking scalar options", () => {
+  const branch = { kind: "If", children: [show(1)] };
+  assert.equal(parse({ nodes: [branch] }).kind, "fallback");
+  for (const children of [[], [show(1), show(2), show(3)]]) {
+    assert.equal(
+      parse({ nodes: [{ ...branch, props: { test: true }, children }] }).kind,
+      "fallback",
+    );
+  }
+  const props = { value: ref("min"), onChange: "min", options: [10, 20] };
+  const withLabels = (labels) => parse({ nodes: [{ kind: "Tabs", props: { ...props, labels } }] });
+  assert.deepEqual(withLabels([null, "Twenty"]).model.initial.nodes[0].labels, ["10", "Twenty"]);
+  for (const labels of [false, [], ["Ten", 20], ["Ten", "  "]]) {
+    assert.equal(withLabels(labels).kind, "fallback");
+  }
 });
 
 test("each mapped button updates the matching intervals, milestone and target check", () => {

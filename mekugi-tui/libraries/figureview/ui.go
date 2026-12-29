@@ -226,36 +226,67 @@ func (p *uiProjection) group(source []uiNode, parent string, depth int) ([]uiNod
 	nodes := make([]uiNode, 0, min(len(source), 256-p.count))
 	for slot, n := range source {
 		n.id = parent + "/" + strconv.Itoa(slot)
-		if n.Kind != "Repeat" {
-			if !p.node(&n, depth) {
-				return nil, false
-			}
-			nodes = append(nodes, n)
-			continue
+		if !p.expand(n, depth, &nodes) {
+			return nil, false
 		}
+	}
+	return nodes, true
+}
+
+// Template positions are stable even when a sibling disappears. Give each
+// arm its own identity so focus and disclosures cannot jump between them.
+func (p *uiProjection) expand(n uiNode, depth int, nodes *[]uiNode) bool {
+	if depth > 32 {
+		return false
+	}
+	switch n.Kind {
+	case "If":
+		test, present := n.Props["test"]
+		if !present || len(n.Children) < 1 || len(n.Children) > 2 {
+			return false
+		}
+		value, ok := p.eval.resolve(test)
+		if !ok {
+			return false
+		}
+		arm := 0
+		if !uiTruthy(value) {
+			if len(n.Children) == 1 {
+				return true
+			}
+			arm = 1
+		}
+		child := n.Children[arm]
+		child.id = n.id + "?" + strconv.Itoa(arm)
+		return p.expand(child, depth+1, nodes)
+	case "Repeat":
 		name, _ := n.Props["as"].(string)
 		e := p.eval
 		if e.param != "" || name == "" || len(n.Children) != 1 {
-			return nil, false
+			return false
 		}
 		data, ok := e.resolve(n.Props["data"])
 		items, list := data.([]any)
 		if !ok || !list {
-			return nil, false
+			return false
 		}
 		e.param = name
 		for i, item := range items {
 			e.item = item
 			child := n.Children[0]
 			child.id = n.id + ":" + strconv.Itoa(e.rowIndex(items, i))
-			if !p.node(&child, depth) {
-				return nil, false
+			if !p.expand(child, depth+1, nodes) {
+				return false
 			}
-			nodes = append(nodes, child)
 		}
 		e.param, e.item = "", nil
+	default:
+		if !p.node(&n, depth) {
+			return false
+		}
+		*nodes = append(*nodes, n)
 	}
-	return nodes, true
+	return true
 }
 
 func (p *uiProjection) node(n *uiNode, depth int) bool {
@@ -536,6 +567,18 @@ func (n *uiNode) validControl(state, source map[string]any) bool {
 		for _, option := range options {
 			if !uiScalar(option) {
 				return false
+			}
+		}
+		if raw, present := n.Props["labels"]; present {
+			labels, ok := raw.([]any)
+			if !ok || len(labels) != len(options) {
+				return false
+			}
+			for _, label := range labels {
+				s, ok := label.(string)
+				if label != nil && (!ok || strings.TrimSpace(s) == "") {
+					return false
+				}
 			}
 		}
 		return slices.Contains(options, value)

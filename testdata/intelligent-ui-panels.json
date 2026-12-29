@@ -1,0 +1,105 @@
+{
+  "source": "const days=[{day:\"Mon\",mm:8},{day:\"Tue\",mm:23},{day:\"Wed\",mm:17}];\nconst [tab,setTab]=useState(\"data\");\nconst [min,setMin]=useState(0);\nconst shown=days.filter(d=>d.mm>=min);\n<Stack>\n  <Tabs label=\"View\" options={[{value:\"data\",label:\"Daily totals\"},{value:\"notes\",label:\"Method\"}]} value={tab} onChange={setTab}/>\n  {tab===\"data\" ? (\n    <Stack>\n      <Select label=\"Rainfall\" options={[{value:0,label:\"All days\"},{value:20,label:\"20 mm or more\"}]} value={min} onChange={setMin}/>\n      <BarChart title=\"Rain per day\" data={shown} x=\"day\" y=\"mm\" unit=\"mm\"/>\n      {min>0 && <Button onClick={()=>setMin(0)}>Show all days</Button>}\n    </Stack>\n  ) : (\n    <Card title=\"Measuring rainfall\">\n      <Text>Each bar shows a full day of rain, from midnight to midnight.</Text>\n      <Button onClick={()=>setTab(\"data\")}>Back to daily totals</Button>\n    </Card>\n  )}\n</Stack>",
+  "view": {
+    "version": 1,
+    "type": "ui",
+    "title": "",
+    "state": {"min":0,"tab":"data"},
+    "bindings": [
+      ["days",[{"day":"Mon","mm":8},{"day":"Tue","mm":23},{"day":"Wed","mm":17}]],
+      [
+        "shown",
+        {
+          "op": "filter",
+          "args": [
+            {"ref":"days"},
+            "d",
+            {"op":">=","args":[{"op":"get","args":[{"ref":"d"},"mm"]},{"ref":"min"}]}
+          ]
+        }
+      ]
+    ],
+    "nodes": [
+      {
+        "kind": "Stack",
+        "props": {},
+        "children": [
+          {
+            "kind": "Tabs",
+            "props": {
+              "label": "View",
+              "options": ["data","notes"],
+              "labels": ["Daily totals","Method"],
+              "value": {"ref":"tab"},
+              "onChange": "tab"
+            }
+          },
+          {
+            "kind": "If",
+            "props": {"test":{"op":"===","args":[{"ref":"tab"},"data"]}},
+            "children": [
+              {
+                "kind": "Stack",
+                "props": {},
+                "children": [
+                  {
+                    "kind": "Select",
+                    "props": {
+                      "label": "Rainfall",
+                      "options": [0,20],
+                      "labels": ["All days","20 mm or more"],
+                      "value": {"ref":"min"},
+                      "onChange": "min"
+                    }
+                  },
+                  {
+                    "kind": "BarChart",
+                    "props": {
+                      "title": "Rain per day",
+                      "data": {"ref":"shown"},
+                      "x": "day",
+                      "y": "mm",
+                      "unit": "mm"
+                    }
+                  },
+                  {
+                    "kind": "If",
+                    "props": {"test":{"op":">","args":[{"ref":"min"},0]}},
+                    "children": [
+                      {
+                        "kind": "Button",
+                        "props": {"onClick":"min","next":0},
+                        "children": [{"kind":"Value","props":{"value":"Show all days"}}]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": "Card",
+                "props": {"title":"Measuring rainfall"},
+                "children": [
+                  {
+                    "kind": "Text",
+                    "props": {},
+                    "children": [
+                      {
+                        "kind": "Value",
+                        "props": {"value":"Each bar shows a full day of rain, from midnight to midnight."}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "Button",
+                    "props": {"onClick":"tab","next":"data"},
+                    "children": [{"kind":"Value","props":{"value":"Back to daily totals"}}]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

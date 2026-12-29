@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import schedule from "../../../testdata/intelligent-ui-cards.json";
 import branches from "../../../testdata/intelligent-ui-filter.json";
+import panels from "../../../testdata/intelligent-ui-panels.json";
 import Transcript from "../src/lib/Transcript.svelte";
 import { itemToEntry } from "../src/lib/stream.svelte";
 
@@ -222,6 +223,46 @@ export const PublishedView: Story = {
     await expect(canvas.getByText("30 s")).toBeVisible();
   },
 };
+
+const rainfall = (tab = "data", min = 0) => ({
+  entries: [
+    { ...prompt, text: "Which days had at least 20 mm of rain? Show me how you counted." },
+    {
+      ...answer,
+      running: false,
+      text: "Only **Tuesday** passed 20 mm.\n\n" + inline({ ...panels.view, state: { tab, min } }),
+    },
+  ],
+});
+
+export const DailyTotals: Story = {
+  args: rainfall(),
+  async play({ canvas, userEvent }) {
+    const method = canvas.getByRole("radio", { name: "Method" });
+    const filter = canvas.getByRole("combobox", { name: /Rainfall/ });
+    await userEvent.click(filter);
+    await userEvent.click(
+      await within(document.body).findByRole("option", { name: "20 mm or more" }),
+    );
+    await waitFor(() => expect(within(document.body).queryByRole("listbox")).toBeNull());
+    await expect(canvas.getByRole("button", { name: "Show all days" })).toBeVisible();
+    await userEvent.click(method);
+    await expect(method).toHaveFocus();
+    await expect(canvas.queryByRole("combobox")).toBeNull();
+    await expect(canvas.getByRole("heading", { name: "Measuring rainfall" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Back to daily totals" }));
+    await expect(canvas.getByRole("radio", { name: "Daily totals" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Show all days" }));
+    await expect(canvas.queryByRole("button", { name: "Show all days" })).toBeNull();
+    await expect(canvas.getByText("All days")).toBeVisible();
+  },
+};
+
+export const HeavyRain: Story = { args: rainfall("data", 20) };
+export const RainfallMethod: Story = { args: rainfall("notes") };
 
 function releaseSchedule(build: number) {
   return {

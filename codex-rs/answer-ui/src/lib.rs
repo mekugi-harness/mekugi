@@ -30,4 +30,5 @@ pub use resolve::{LocalRefResolver, parse_line_range, resolve_answer_refs, resol
 pub use ui::StreamingCompiler;
 pub use ui::compile_ui;
 pub use ui::compile_ui_counted;
+pub use ui::compile_ui_template;
 pub use ui::recover_ui;

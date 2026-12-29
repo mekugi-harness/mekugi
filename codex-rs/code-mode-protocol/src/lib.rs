@@ -26,6 +26,7 @@ pub use codex_answer_ui::compile_answer;
 pub use codex_answer_ui::compile_answer_with_errors;
 pub use codex_answer_ui::compile_ui;
 pub use codex_answer_ui::compile_ui_counted;
+pub use codex_answer_ui::compile_ui_template;
 pub use codex_answer_ui::figure_contract;
 pub use codex_answer_ui::figure_help;
 pub use codex_answer_ui::figure_help_lookup;

@@ -41,12 +41,18 @@ struct Program {
     columns: BTreeMap<String, Arc<[String]>>,
     work: usize,
     copied_bytes: usize,
+    // Complete units preceding the current parse, excluding synthetic tags.
+    lines: usize,
+    offset: usize,
+    // Byte positions of Code Mode's template holes, in binding order.
+    slots: Vec<usize>,
 }
 
 struct Compiler<'a> {
     source: &'a str,
     program: &'a mut Program,
     row: Option<&'a str>,
+    prefix: usize,
 }
 
 /// Compile the contents of one mekugi-ui fence, without the fence delimiters.
@@ -60,7 +66,19 @@ pub fn compile_ui_counted(
     source: &str,
     counts: &mut BTreeMap<String, u64>,
 ) -> Result<String, String> {
+    compile_ui_template(source, Vec::new(), counts)
+}
+
+/// Compile a Code Mode template. The first bindings are the substituted
+/// JSON values. Each offset locates the corresponding inserted identifier,
+/// not similarly named text written by the author.
+pub fn compile_ui_template(
+    source: &str,
+    slots: Vec<usize>,
+    counts: &mut BTreeMap<String, u64>,
+) -> Result<String, String> {
     let mut compiler = StreamingCompiler::default();
+    compiler.program.slots = slots;
     compiler.ingest(source)?;
     let view = compiler.finish()?;
     for (key, n) in compiler.program.invocations {

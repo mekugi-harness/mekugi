@@ -39,12 +39,12 @@
     if (!preview) hostAction?.(action);
   }
 
-  function isChecked(nodeKey: string | number, index: number, fallback: boolean): boolean {
+  function isChecked(nodeKey: string, index: number, fallback: boolean): boolean {
     const k = `${nodeKey}:${index}`;
     return checkedItems.has(k) ? checkedItems.get(k)! : fallback;
   }
 
-  function toggleChecked(nodeKey: string | number, index: number, fallback: boolean) {
+  function toggleChecked(nodeKey: string, index: number, fallback: boolean) {
     if (preview) return;
     const k = `${nodeKey}:${index}`;
     checkedItems.set(k, !isChecked(nodeKey, index, fallback));
@@ -302,10 +302,7 @@
           </Field>
         {:else}
           {@const value = String(item.options.indexOf(item.value))}
-          {@const choices = item.options.map((option, i) => ({
-            value: String(i),
-            label: String(option),
-          }))}
+          {@const choices = item.labels.map((label, i) => ({ value: String(i), label }))}
           {@const onchange = (next: string) => change(target, item.options[Number(next)])}
           <div class="grid min-w-0 grid-cols-1 gap-1.5">
             <span class="font-medium">{label}</span>

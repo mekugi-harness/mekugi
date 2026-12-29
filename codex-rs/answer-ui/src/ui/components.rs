@@ -103,7 +103,7 @@ pub(super) fn known(kind: &str) -> bool {
 pub(super) fn accepts(parent: &str, child: &str) -> Result<(), String> {
     match parent {
         "Stack" | "Row" | "Grid" | "Card" | "Details" | "Repeat" => Ok(()),
-        "Cards" if matches!(child, "Card" | "Repeat") => Ok(()),
+        "Cards" if matches!(child, "Card" | "Repeat" | "If") => Ok(()),
         "Cards" => Err("Cards takes Card children".into()),
         parent if text_parent(parent) => {
             if matches!(child, "Value" | "Text") {
@@ -133,6 +133,12 @@ pub(super) fn decode_jsx(text: &str) -> String {
 
 impl<'a> Compiler<'a> {
     pub(super) fn element(&mut self, open: Node<'_>) -> Result<Element<'a>, String> {
+        let line = self.program.lines + open.start_position().row + 1;
+        self.open_element(open)
+            .map_err(|error| format!("{error} (UI line {line})"))
+    }
+
+    fn open_element(&mut self, open: Node<'_>) -> Result<Element<'a>, String> {
         if !matches!(
             open.kind(),
             "jsx_self_closing_element" | "jsx_opening_element"
@@ -159,10 +165,47 @@ impl<'a> Compiler<'a> {
         Ok(element)
     }
 
+    // The parser sees identifiers, never interpolated markup. Substitute
+    // only the recorded holes in JSX strings/text, after parsing, without
+    // interpreting entities or tags in the data itself.
+    fn jsx_text(&self, node: Node<'_>) -> Result<String, String> {
+        let quotes = usize::from(node.kind() == "string");
+        let raw = self.text(node);
+        let mut text = &raw[quotes..raw.len() - quotes];
+        let mut start = self.program.offset + node.start_byte() + quotes - self.prefix;
+        let slots = &self.program.slots;
+        let first = slots.partition_point(|pos| *pos < start);
+        let mut result = String::new();
+        for (index, &pos) in slots.iter().enumerate().skip(first) {
+            if pos >= start + text.len() {
+                break;
+            }
+            let (name, value) = self.program.bindings.get(index).ok_or(SYNTAX)?;
+            let (literal, rest) = text
+                .split_at_checked(pos.checked_sub(start).ok_or(SYNTAX)?)
+                .ok_or(SYNTAX)?;
+            result.push_str(&decode_jsx(literal));
+            match value {
+                Value::String(s) => result.push_str(s),
+                Value::Bool(_) | Value::Number(_) | Value::Null => {
+                    result.push_str(&value.to_string())
+                }
+                _ => return Err("JSX text expects a scalar; bind data in braces".into()),
+            }
+            text = rest.strip_prefix(name).ok_or(SYNTAX)?;
+            start = pos + name.len();
+        }
+        if result.is_empty() {
+            return Ok(decode_jsx(text));
+        }
+        result.push_str(&decode_jsx(text));
+        Ok(result)
+    }
+
     pub(super) fn child_value(&mut self, child: Node<'_>) -> Result<Element<'static>, String> {
         let value = match child.kind() {
             "jsx_expression" => self.expression(only_child(child)?)?,
-            "jsx_text" | "html_character_reference" => Value::from(decode_jsx(self.text(child))),
+            "jsx_text" | "html_character_reference" => Value::from(self.jsx_text(child)?),
             _ => return Err(SYNTAX.into()),
         };
         Ok(Element {
@@ -200,20 +243,26 @@ impl<'a> Compiler<'a> {
             let value = attr.named_child(1).ok_or(SYNTAX)?;
             let value = match value.kind() {
                 "string" if !matches!(key, "onClick" | "onChange") => {
-                    let text = self.text(value);
-                    coerce_string_prop(kind, key, decode_jsx(&text[1..text.len() - 1]))
+                    coerce_string_prop(kind, key, self.jsx_text(value)?)
                 }
                 "jsx_expression" => {
                     let expr = only_child(value)?;
                     match key {
                         "onChange" => self.on_change_setter(expr)?,
+                        "onClick" if expr.kind() == "object" => {
+                            let record = self.literal(expr)?;
+                            let (name, args) = action_record(record)
+                                .map_err(|err| format!("Button.onClick: {err}"))?;
+                            props.insert("action".into(), json!({"kind": name, "args": args}));
+                            Value::from(format!("@{name}"))
+                        }
                         "onClick" => {
                             if expr.kind() != "arrow_function"
                                 || expr.child_count() != 3
                                 || field(expr, "parameters")?.named_child_count() != 0
                             {
                                 return Err(
-                                    "Use onClick={() => setValue(next)} or a host action".into()
+                                    "Button.onClick: use () => setValue(next) or () => open_file(path)".into()
                                 );
                             }
                             let call = field(expr, "body")?;
@@ -245,10 +294,13 @@ impl<'a> Compiler<'a> {
                             columns = self.columns(expr);
                             data
                         }
-                        "src" | "alt" | "options" | "path" | "lines" | "changeId" => {
-                            self.literal(expr)?
-                        }
-                        "min" | "max" | "step" if kind == "Slider" => self.literal(expr)?,
+                        "src" | "alt" | "path" | "lines" | "changeId" => self.literal(expr)?,
+                        "options" => self
+                            .literal(expr)
+                            .map_err(|e| format!("{kind}.options: {e}"))?,
+                        "min" | "max" | "step" if kind == "Slider" => self
+                            .literal(expr)
+                            .map_err(|e| format!("Slider.{key}: {e}"))?,
                         _ => self.expression(expr)?,
                     }
                 }
@@ -346,36 +398,80 @@ impl<'a> Compiler<'a> {
 impl Element<'_> {
     // Validate the initial value against the same static domain in both
     // renderers. Otherwise an invalid control hides its valid siblings too.
-    fn check_control(&self, initial: &Value) -> Result<(), String> {
-        let valid = match self.kind {
+    fn check_control(&mut self, initial: &Value) -> Result<(), String> {
+        match self.kind {
             "Slider" => {
-                let bound = |key, default| match self.props.get(key) {
-                    Some(v) => v.as_f64().ok_or("Slider bounds and step must be numbers"),
+                let bound = |key: &str, default| match self.props.get(key) {
+                    Some(v) => v
+                        .as_f64()
+                        .ok_or_else(|| format!("Slider.{key}: expected a number")),
                     None => Ok(default),
                 };
                 let min = bound("min", 0.0)?;
                 let max = bound("max", 100.0)?;
-                let step = bound("step", 1.0)?;
-                min < max
-                    && (max - min).is_finite()
-                    && step > 0.0
-                    && initial.as_f64().is_some_and(|n| (min..=max).contains(&n))
+                if min >= max || !(max - min).is_finite() {
+                    return Err("Slider.max: expected a finite range above min".into());
+                }
+                if bound("step", 1.0)? <= 0.0 {
+                    return Err("Slider.step: expected a positive number".into());
+                }
+                if !initial.as_f64().is_some_and(|n| (min..=max).contains(&n)) {
+                    return Err(format!("Slider.value: expected a number in {min}..={max}"));
+                }
             }
-            "Select" | "Tabs" => self.props["options"].as_array().is_some_and(|items| {
-                items.iter().all(|v| !v.is_object() && !v.is_array())
-                    && items
-                        .iter()
-                        .any(|v| v == initial || (v.is_number() && v.as_f64() == initial.as_f64()))
-            }),
-            "Input" => initial.is_string(),
-            "Toggle" => initial.is_boolean(),
-            _ => false,
-        };
-        if !valid {
+            "Select" | "Tabs" => self.check_options(initial)?,
+            "Input" if !initial.is_string() => return Err("Input.value: expected a string".into()),
+            "Toggle" if !initial.is_boolean() => {
+                return Err("Toggle.value: expected a boolean".into());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // Keep scalar options in the frozen view. Older clients can still select
+    // the right value; new clients use the optional labels for presentation.
+    fn check_options(&mut self, initial: &Value) -> Result<(), String> {
+        let kind = self.kind;
+        let items = self
+            .props
+            .get_mut("options")
+            .and_then(Value::as_array_mut)
+            .filter(|items| !items.is_empty())
+            .ok_or_else(|| {
+                format!("{kind}.options: expected a nonempty array of scalars or {{value, label}}")
+            })?;
+        let mut labels = vec![];
+        for (i, item) in items.iter_mut().enumerate() {
+            if let Some(option) = item.as_object_mut()
+                && option.len() == 2
+                && option.contains_key("value")
+                && option
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                labels.resize(i, Value::Null);
+                labels.push(option["label"].take());
+                *item = option["value"].take();
+            }
+            if item.is_object() || item.is_array() {
+                return Err(format!(
+                    "{kind}.options[{i}]: expected a scalar or {{value: scalar, label: nonempty string}}"
+                ));
+            }
+        }
+        if !items
+            .iter()
+            .any(|v| v == initial || (v.is_number() && v.as_f64() == initial.as_f64()))
+        {
             return Err(format!(
-                "Invalid {} range, options or initial value",
-                self.kind
+                "{kind}.value: initial state must match an option value, not its label"
             ));
+        }
+        if !labels.is_empty() {
+            labels.resize(items.len(), Value::Null);
+            self.props.insert("labels".into(), Value::Array(labels));
         }
         Ok(())
     }
@@ -403,7 +499,9 @@ impl Element<'_> {
         if let Some(state) = props.get("onChange")
             && props["value"].get("ref") != Some(state)
         {
-            return Err(format!("{kind} value and setter must use the same state"));
+            return Err(format!(
+                "{kind}.value and {kind}.onChange must use the same state"
+            ));
         }
         match kind {
             "Math" => {
@@ -482,6 +580,60 @@ impl Element<'_> {
         }
         Ok(())
     }
+}
+
+// Static action records lower to the same inert action as arrow handlers.
+// Unknown keys are errors, never executable callbacks or extra arguments.
+fn action_record(mut record: Value) -> Result<(String, Vec<Value>), &'static str> {
+    let fields = record.as_object_mut().ok_or("expected a host action")?;
+    let name = fields.remove("type").ok_or("expected an action type")?;
+    let name = name.as_str().ok_or("expected an action type")?;
+    let mut args = Vec::new();
+    let mut take_text = |key| {
+        fields
+            .remove(key)
+            .filter(|v| v.as_str().is_some_and(|text| !text.trim().is_empty()))
+            .ok_or("expected a nonempty action argument")
+    };
+    match name {
+        "open_file" => {
+            let path = take_text("path")?;
+            if !path.as_str().is_some_and(valid_local_ref_path) {
+                return Err("expected a local file path");
+            }
+            args.push(path);
+            if let Some(line) = fields.remove("line") {
+                if !line.as_u64().is_some_and(|n| n > 0) {
+                    return Err("expected a positive line number");
+                }
+                args.push(line);
+            }
+        }
+        "open_change" => args.push(take_text("changeId")?),
+        "reference" | "draft_prompt" => args.push(take_text("text")?),
+        "submit_choice" => {
+            if let Some(id) = fields.remove("questionId") {
+                if !id.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                    return Err("expected a question ID");
+                }
+                args.push(id);
+            }
+            let choice = fields.remove("value").ok_or("expected a choice value")?;
+            if choice.is_null()
+                || choice.is_array()
+                || choice.is_object()
+                || choice.as_str().is_some_and(|s| s.trim().is_empty())
+            {
+                return Err("expected a nonempty choice value");
+            }
+            args.push(choice);
+        }
+        _ => return Err("unknown host action; see ui.help(\"Controls\")"),
+    }
+    if !fields.is_empty() {
+        return Err("unexpected field in host action");
+    }
+    Ok((name.to_owned(), args))
 }
 
 fn host_action_arity(name: &str) -> Option<(usize, usize)> {
