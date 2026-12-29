@@ -52,15 +52,9 @@ The wheel scrolls under the pointer. Markdown supports colored code,
 responsive tables, and terminal Mermaid flowcharts. Unsupported diagrams
 remain source.
 
-After sending a message, run `/title` to get a suggested name for Main.
-Edit the suggested `/title TITLE` in the composer and press Enter to save,
-or press Ctrl-C to discard it. You can also type `/title TITLE` directly,
-even before your first message. For example, `/title suggest` sets the
-name to “suggest”. A manual title skips automatic naming.
-
-Otherwise a new session may make a separate GPT-6 Luna medium-reasoning
-title request. If Luna or its credentials are unavailable, Mekugi
-silently skips the request.
+The agent can name the thread when the task becomes clear and rename
+it when the task changes. To set the name yourself, type
+`/title Restore saved drafts`, even before your first message.
 Notifications follow Codex's `tui.notifications`. See
 [terminal controls](../../mekugi-tui/apps/mekugi/internal/terminalsession/SPEC.md),
 native session naming, and

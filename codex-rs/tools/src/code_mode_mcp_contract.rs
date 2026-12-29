@@ -327,6 +327,36 @@ pub fn wait_tool_spec() -> ToolSpec {
     create_wait_tool(None, None)
 }
 
+pub fn title_tool_spec() -> ToolSpec {
+    ToolSpec::Function(ResponsesApiTool {
+        name: "title".into(),
+        description: "({title: string}) Set a short, specific thread title when the task becomes clear or changes.".into(),
+        strict: true,
+        defer_loading: None,
+        parameters: JsonSchema::object(
+            BTreeMap::from([("title".into(), JsonSchema::string(None))]),
+            Some(vec!["title".into()]),
+            Some(false.into()),
+        ),
+        output_schema: None,
+    })
+}
+
+pub fn validate_title_args(args: Value) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        title: String,
+    }
+    let Args { title } =
+        serde_json::from_value(args).map_err(|err| format!("invalid title: {err}"))?;
+    let title = title.trim();
+    if title.is_empty() || title.contains(char::is_control) {
+        return Err("Expected a nonempty, single-line title".into());
+    }
+    Ok(title.into())
+}
+
 pub fn schedule_wakeup_tool_spec() -> ToolSpec {
     ToolSpec::Function(ResponsesApiTool {
         name: "schedule_wakeup".to_string(),

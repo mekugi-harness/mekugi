@@ -1131,6 +1131,15 @@ export class AcpMachineState {
         break;
       }
 
+      case "bridge/session/title/changed": {
+        const { agentId, sessionId, title } = notification.params;
+        if (!agentId || !sessionId || !title) return;
+        const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+        if (session) session.title = title;
+        this.upsertListing(agentId, sessionId, { title });
+        break;
+      }
+
       case "bridge/session/cwd/changed": {
         const { agentId, sessionId, cwd } = notification.params;
         if (!agentId || !sessionId || !cwd) return;

@@ -217,7 +217,6 @@ pub mod shell;
 pub(crate) mod shell_snapshot;
 pub mod spawn;
 pub(crate) mod state_db_bridge;
-pub mod title;
 pub use state_db_bridge::StateDbHandle;
 pub use state_db_bridge::init_state_db;
 mod thread_rollout_truncation;
@@ -226,6 +225,7 @@ pub use thread_rollout_truncation::truncate_rollout_before_turn_id;
 mod observation_clock;
 mod tools;
 pub use tools::code_mode_mcp_contract;
+pub use tools::handlers::ThreadTitleWriter;
 mod turn_metadata;
 mod turn_timing;
 pub use rollout::ARCHIVED_SESSIONS_SUBDIR;
@@ -283,7 +283,6 @@ pub use exec_policy::check_execpolicy_for_warnings;
 pub use exec_policy::format_exec_policy_error_with_source;
 pub use exec_policy::load_exec_policy;
 pub use session::ComposerPredictionBudgetExempt;
-pub use session::ThreadTitleBudgetExempt;
 
 // Captured environment bindings can be passed back to ThreadManager by internal reviewers.
 pub use environment_selection::TurnEnvironmentSnapshot;

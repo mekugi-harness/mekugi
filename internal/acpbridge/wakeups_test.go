@@ -20,7 +20,8 @@ func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
 		RawInput:   jsontext.Value(`{"toolName":"schedule_wakeup","arguments":{"after":"10m","reason":"Check build"}}`),
 		RawOutput:  jsontext.Value(`{"text":"{\"id\":\"w1\",\"at\":\"` + future.Format(time.RFC3339Nano) + `\"}"}`),
 	}
-	w := extractScheduledWakeupEffect(wakeItem)
+	_, args := extractMcpToolCall(wakeItem)
+	w := extractScheduledWakeupEffect(wakeItem, args)
 	if w == nil {
 		t.Fatalf("expected scheduled wakeup effect")
 	}
@@ -35,7 +36,7 @@ func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
 		RawInput:   jsontext.Value(`{"after":"10m"}`),
 		RawOutput:  jsontext.Value(`{"text":"{\"id\":\"w0\",\"at\":\"2020-01-01T00:00:00Z\"}"}`),
 	}
-	if extractScheduledWakeupEffect(pastItem) != nil {
+	if extractScheduledWakeupEffect(pastItem, pastItem.RawInput) != nil {
 		t.Fatalf("past wakeup should be ignored")
 	}
 
@@ -185,7 +186,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(stateDir, wakeupsFileName)); err != nil {
 		t.Fatalf("expected wakeups.json: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, sessionCwdsFileName)); err != nil {
+	if _, err := os.Stat(filepath.Join(stateDir, sessionOverridesFileName)); err != nil {
 		t.Fatalf("expected session-cwds.json: %v", err)
 	}
 	b2, err := New(Config{StateDir: stateDir})
@@ -196,7 +197,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 
 	b2.mu.Lock()
 	nextMap := b2.nextWakeupsMapLocked()
-	reloadedCwd := b2.sessionCwds[key]
+	reloadedCwd := b2.sessionOverrides[key].Cwd
 	b2.mu.Unlock()
 	if nextMap["gemini:sess-1"] != dueMs/1000 {
 		t.Fatalf("reloaded wakeup = %d, want %d", nextMap["gemini:sess-1"], dueMs/1000)
@@ -210,7 +211,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 
 	// Clearing the last session must replace both snapshots with empty arrays.
 	b2.cleanupSession(key.agentID, key.sessionID)
-	for name, field := range map[string]string{wakeupsFileName: "wakeups", sessionCwdsFileName: "sessions"} {
+	for name, field := range map[string]string{wakeupsFileName: "wakeups", sessionOverridesFileName: "sessions"} {
 		data, err := os.ReadFile(filepath.Join(stateDir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -227,9 +228,9 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 
 func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 	b := &Bridge{
-		stateDir:    t.TempDir(),
-		sessions:    make(map[sessionKey]*sessionState),
-		sessionCwds: make(map[sessionKey]string),
+		stateDir:         t.TempDir(),
+		sessions:         make(map[sessionKey]*sessionState),
+		sessionOverrides: make(map[sessionKey]sessionOverride),
 	}
 	key := sessionKey{agentID: "gemini", sessionID: "sess-cwd"}
 	b.recordSessionCwd(key, "/tmp/專案 ")
@@ -239,7 +240,7 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 		"cwd":       jsontext.Value(`"/tmp/original-project"`),
 	}
 	b.mu.Lock()
-	savedCwd := b.sessionCwds[key]
+	savedCwd := b.sessionOverrides[key].Cwd
 	b.mu.Unlock()
 	if savedCwd != "/tmp/專案 " {
 		t.Fatalf("savedCwd = %q, want /tmp/專案 ", savedCwd)
@@ -281,5 +282,63 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 	}
 	if gotWorkdir != "/tmp/專案 " {
 		t.Fatalf("X-Mekugi-Workdir-Base64 = %q, want /tmp/專案 ", gotWorkdir)
+	}
+}
+
+func TestAgyMcpTitleTracksCurrentTask(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir(), Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}}
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	client := connectBridgeWS(t, b)
+	if resp := client.call("bridge/agents/list", map[string]any{}); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	update := func(id, status, title string) {
+		b.handleAgentNotification("agy", "session/update", jsontext.Value(`{
+			"sessionId":"s",
+			"update":{"sessionUpdate":"tool_call_update","toolCallId":"`+id+`",
+			"title":"MCP Tool title","status":"`+status+`",
+			"rawOutput":{"text":"{\"mekugiTitle\":\"`+title+`\"}"}}}`))
+	}
+	for _, name := range []string{"Restore drafts", "Verify recovery"} {
+		update(name, "completed", name)
+		msg := client.nextMsg()
+		var change struct {
+			Agent   string `json:"agentId"`
+			Session string `json:"sessionId"`
+			Title   string `json:"title"`
+		}
+		if msg.Method != "bridge/session/title/changed" || json.Unmarshal(msg.Params, &change) != nil ||
+			change.Agent != "agy" || change.Session != "s" || change.Title != name {
+			t.Fatalf("unexpected rename: %+v", msg)
+		}
+	}
+	update("Restore drafts", "completed", "Old")
+	update("bad", "failed", "Failed")
+	b.handleAgentNotification("agy", "session/update", jsontext.Value(`{"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"Old provider title"}}`))
+	key := sessionKey{"agy", "s"}
+	b.mu.Lock()
+	got := b.sessions[key].title
+	b.sessions[key].loading = true
+	b.mu.Unlock()
+	if got != "Verify recovery" {
+		t.Fatal(got)
+	}
+	update("replayed", "completed", "From history")
+	b.cleanupSession("agy", "s")
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	list := reopened.overlaySessionList("agy", jsontext.Value(`{"sessions":[{"sessionId":"s","title":"Old"},{"sessionId":"other","title":"Other"}]}`))
+	if err := list.Canonicalize(); err != nil {
+		t.Fatal(err)
+	}
+	if string(list) != `{"sessions":[{"sessionId":"s","title":"Verify recovery"},{"sessionId":"other","title":"Other"}]}` {
+		t.Fatalf("restored list: %s", list)
 	}
 }

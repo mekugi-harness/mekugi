@@ -1918,7 +1918,7 @@ test("AGY uses a saved WebUI name and forks the original session in its workspac
   assert.equal((await restore()).threadState(machine.id, stream.stateId)?.alias, "My review");
 });
 
-function geminiTitleFixture(t) {
+function acpTitleFixture(t, kind = "gemini") {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "title-host");
   const state = new AcpMachineState(machine);
   acp.machines.set(machine.id, state);
@@ -1937,19 +1937,20 @@ function geminiTitleFixture(t) {
   state.connection = "open";
   state.agents = [
     {
-      id: "gemini",
-      label: "Gemini",
-      kind: "gemini",
+      id: kind,
+      label: kind,
+      kind,
       ready: true,
-      agentCapabilities: { sessionCapabilities: { setTitle: {}, fork: {} } },
+      agentCapabilities:
+        kind === "gemini" ? { sessionCapabilities: { setTitle: {}, fork: {} } } : {},
     },
   ];
-  const stream = new AcpStreamAdapter(machine, "gemini", "chat");
+  const stream = new AcpStreamAdapter(machine, kind, "chat");
   return { machine, state, stream, notify };
 }
 
 test("a slow agent cannot block Gemini listings or restore an older result", async (t) => {
-  const { state } = geminiTitleFixture(t);
+  const { state } = acpTitleFixture(t);
   state.agents.push({ id: "slow", kind: "agy", ready: true });
   const slow = Promise.withResolvers();
   const older = Promise.withResolvers();
@@ -1974,7 +1975,7 @@ test("a slow agent cannot block Gemini listings or restore an older result", asy
 });
 
 test("a prompt rejected before socket dispatch leaves the composer send failed", async (t) => {
-  const { state, stream } = geminiTitleFixture(t);
+  const { state, stream } = acpTitleFixture(t);
   t.mock.method(AcpConnector.prototype, "request", async () => {
     throw new TransportError("not connected", "network");
   });
@@ -1989,7 +1990,7 @@ test("a prompt rejected before socket dispatch leaves the composer send failed",
 });
 
 test("Gemini listing activity survives idle snapshots and runtime, then refreshes the reply", async (t) => {
-  const { state, stream, notify } = geminiTitleFixture(t);
+  const { state, stream, notify } = acpTitleFixture(t);
   let running = true;
   let snapshots = 0;
   t.mock.method(AcpConnector.prototype, "request", async (method) => {
@@ -2033,7 +2034,7 @@ test("Gemini listing activity survives idle snapshots and runtime, then refreshe
 });
 
 test("Gemini raw links and retained rows converge on the mapped draft", async (t) => {
-  const { state } = geminiTitleFixture(t);
+  const { state } = acpTitleFixture(t);
   const draft = "gemini-draft:known";
   t.mock.method(AcpConnector.prototype, "request", async (method) => {
     if (method === "session/list") {
@@ -2058,7 +2059,7 @@ test("Gemini raw links and retained rows converge on the mapped draft", async (t
 });
 
 test("Gemini listing titles survive snapshots and streaming in the sidebar and breadcrumb", async (t) => {
-  const { machine, state, stream, notify } = geminiTitleFixture(t);
+  const { machine, state, stream, notify } = acpTitleFixture(t);
   const target = { agentId: "gemini", sessionId: "chat" };
   const prompt = "Check the build";
   let title;
@@ -2092,8 +2093,29 @@ test("Gemini listing titles survive snapshots and streaming in the sidebar and b
   checkTitles(title);
 });
 
+test("MCP renames update both list-only and attached sessions", async (t) => {
+  const { machine, state, stream, notify } = acpTitleFixture(t, "agy");
+  t.mock.method(AcpConnector.prototype, "request", async (method) =>
+    method === "session/list"
+      ? { sessions: [{ sessionId: "chat", title: "Original" }] }
+      : { attached: true, items: [] },
+  );
+  await state.refreshSessions(true);
+  const rename = (title) =>
+    notify({
+      method: "bridge/session/title/changed",
+      params: { agentId: "agy", sessionId: "chat", title },
+    });
+  rename("Restore drafts");
+  assert.equal(acp.listedRows([machine])[0].thread.title, "Restore drafts");
+  await state.attachSession("agy", "chat");
+  rename("Verify recovery");
+  assert.equal(stream.session.title, "Verify recovery");
+  assert.equal(acp.listedRows([machine])[0].thread.title, "Verify recovery");
+});
+
 test("Gemini renames reach the adapter and only archive state is saved locally", async (t) => {
-  const { machine, state, stream, notify } = geminiTitleFixture(t);
+  const { machine, state, stream, notify } = acpTitleFixture(t);
   assert.equal(stream.canRename, true);
   assert.equal(stream.canFork, false);
   assert.ok((await stream.fork()).error);

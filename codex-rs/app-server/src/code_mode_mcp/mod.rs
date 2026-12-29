@@ -351,6 +351,7 @@ fn create_server_state(
             exec_mcp,
             tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
             tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
+            tool_spec_to_mcp_json(&code_mode_mcp_contract::title_tool_spec()),
         ]
     });
     Arc::new(ServerState {
@@ -730,6 +731,10 @@ async fn handle_mcp_post(
             let call_res = match tool_name {
                 "exec" => handle_exec_tool(&state, &session, &arguments).await,
                 "wait" => handle_wait_tool(&state, &session, &arguments).await,
+                "title" => code_mode_mcp_contract::validate_title_args(arguments).map(|title| {
+                    let receipt = json!({"mekugiTitle": title}).to_string();
+                    (vec![json!({ "type": "text", "text": receipt })], false)
+                }),
                 "schedule_wakeup" => handle_schedule_wakeup(&arguments, &session.next_wakeup_id)
                     .map(|(text, is_error)| {
                         (vec![json!({ "type": "text", "text": text })], is_error)

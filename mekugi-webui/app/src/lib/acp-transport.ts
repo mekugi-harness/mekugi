@@ -475,6 +475,10 @@ export type AcpNotification =
       params: { nextAt: Record<string, number> };
     }
   | {
+      method: "bridge/session/title/changed";
+      params: { agentId: string; sessionId: string; title: string };
+    }
+  | {
       method: "bridge/session/cwd/changed";
       params: { agentId: string; sessionId: string; cwd: string };
     };

@@ -33,6 +33,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   executor filesystem observations and effects (`exec-server`),
   thread cwd (`core/src/session/project_switch.rs`, `tools/src/code_mode_mcp_contract.rs`),
   cwd hooks (`core/src/hook_runtime.rs`, `hooks/src/events/session_start.rs`),
+  thread titles (`core/src/tools/handlers/title.rs`,
+  `app-server/src/request_processors/thread_processor.rs`),
   one-shot wake-ups (`core/src/tools/handlers/schedule_wakeup.rs`,
   `state/src/runtime/wakeups.rs`, `app-server/src/request_processors/wakeups.rs`),
   shell comparison, session waits, PTY batches and full command logs

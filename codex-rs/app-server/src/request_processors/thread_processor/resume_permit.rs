@@ -27,7 +27,8 @@ impl<'a> ResumePermit<'a> {
         };
         let shared = thread_id.is_some_and(|id| id.to_string() == params.thread_id);
         let list = processor
-            .thread_list_state_permit
+            .thread_state_manager
+            .list
             .acquire_resume(shared)
             .await?;
         Ok(Self { list, thread_id })

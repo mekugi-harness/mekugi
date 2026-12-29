@@ -21,7 +21,6 @@ use codex_protocol::models::plaintext_agent_message_content;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_thread_store::ThreadHistoryHead;
-use futures::FutureExt;
 use std::borrow::Cow;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -44,96 +43,6 @@ pub(super) struct ListenerTaskContext {
     pub(super) thread_watch_manager: ThreadWatchManager,
     pub(super) codex_home: PathBuf,
     pub(super) skills_watcher: Arc<SkillsWatcher>,
-}
-
-/// Only new, persistent Main starts register an auto-title source.
-pub(super) struct AutoTitle {
-    pub(super) thread_id: ThreadId,
-    pub(super) permit: Arc<ThreadListState>,
-}
-
-impl AutoTitle {
-    async fn generate(
-        &self,
-        thread: &CodexThread,
-        manager: &ThreadManager,
-        outgoing: &OutgoingMessageSender,
-        turn: &str,
-        prompt: &str,
-    ) -> Option<()> {
-        let store = manager.thread_store();
-        let has_name = || async {
-            store
-                .read_thread(StoreReadThreadParams {
-                    thread_id: self.thread_id,
-                    include_archived: false,
-                    include_history: false,
-                })
-                .await
-                .is_ok_and(|existing| existing.name.is_some())
-        };
-        if has_name().await {
-            return None;
-        }
-        let codex_core::title::GeneratedTitle { title, description } = thread
-            .generate_title(turn, prompt)
-            .await
-            .or_else(|| codex_core::title::GeneratedTitle::provisional(prompt))?;
-        let _permit = self.permit.acquire_exclusive().await.ok()?;
-        if has_name().await {
-            return None;
-        }
-        for attempt in 0..2 {
-            match manager
-                .update_thread_metadata(
-                    self.thread_id,
-                    StoreThreadMetadataPatch {
-                        name: Some(Some(title.clone())),
-                        description: description.clone().map(Some),
-                        ..Default::default()
-                    },
-                    false,
-                )
-                .await
-            {
-                Ok(_) => break,
-                Err(err) if attempt == 0 => {
-                    let msg = err.to_string().to_ascii_lowercase();
-                    if !(msg.contains("rollout")
-                        || msg.contains("empty")
-                        || msg.contains("unavailable"))
-                    {
-                        tracing::warn!(
-                            thread_id = %self.thread_id,
-                            "failed to persist auto-generated thread title: {err}"
-                        );
-                        return None;
-                    }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    if has_name().await {
-                        return None;
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        thread_id = %self.thread_id,
-                        "failed to persist auto-generated thread title after retry: {err}"
-                    );
-                    return None;
-                }
-            }
-        }
-        outgoing
-            .send_server_notification(ServerNotification::ThreadNameUpdated(
-                ThreadNameUpdatedNotification {
-                    thread_id: self.thread_id.to_string(),
-                    thread_name: Some(title),
-                    thread_description: description,
-                },
-            ))
-            .await;
-        Some(())
-    }
 }
 
 // The active listener watches retaining subscriptions. After shutdown the relay
@@ -692,6 +601,31 @@ async fn start_listener(
         codex_home,
         ..
     } = listener_task_context;
+    if !config_snapshot.ephemeral && !config_snapshot.session_source.is_non_root_agent() {
+        let manager = Arc::downgrade(&thread_manager);
+        let list = Arc::clone(&thread_state_manager.list);
+        let sender = Arc::clone(&outgoing);
+        conversation
+            .thread_extension_data()
+            .insert(codex_core::ThreadTitleWriter(Box::new(move |name| {
+                let manager = manager.upgrade();
+                let list = Arc::clone(&list);
+                let sender = Arc::clone(&sender);
+                Box::pin(async move {
+                    let manager = manager.ok_or("thread manager unavailable")?;
+                    super::thread_processor::set_thread_name(
+                        &manager,
+                        &list,
+                        &sender,
+                        conversation_id,
+                        name,
+                        None,
+                    )
+                    .await
+                    .map_err(|err| err.message)
+                })
+            })));
+    }
     let outgoing_for_task = Arc::clone(&outgoing);
     let verify_mcp_results = config_snapshot.history_mode
         == codex_protocol::protocol::ThreadHistoryMode::Paginated
@@ -704,12 +638,6 @@ async fn start_listener(
                 thread_watch_manager.clone(),
             )
         });
-        let mut can_auto_title = conversation
-            .thread_extension_data()
-            .get::<AutoTitle>()
-            .is_some_and(|title| title.thread_id == conversation_id);
-        let mut deferred_title_prompt: Option<(String, String)> = None;
-        let mut title_task = std::future::pending::<()>().boxed();
         let mut replays = JoinSet::new();
         let mut image_jobs = JoinSet::new();
         let images = if config_snapshot.ephemeral {
@@ -730,9 +658,6 @@ async fn start_listener(
                 _ = &mut cancel_rx => {
                     // Listener was superseded or the thread is being torn down.
                     break false;
-                }
-                () = &mut title_task => {
-                    title_task = std::future::pending().boxed();
                 }
                 listener_command = listener_command_rx.recv() => {
                     let Some(listener_command) = listener_command else {
@@ -776,52 +701,6 @@ async fn start_listener(
                             &mut image_jobs, &completed.item, &images, config_snapshot.cwd().as_path(),
                             conversation_id, conversation.startup_metadata().session_id,
                         );
-                    }
-                    if can_auto_title {
-                        let prompt_to_generate = match &event.msg {
-                            EventMsg::UserMessage(user) if deferred_title_prompt.is_none() => {
-                                let cleaned = codex_core::title::clean_title_prompt(&user.message);
-                                if cleaned.is_empty() {
-                                    None
-                                } else if conversation.has_rollout_budget() {
-                                    deferred_title_prompt = Some((event.id.clone(), cleaned));
-                                    None
-                                } else {
-                                    Some(cleaned)
-                                }
-                            }
-                            EventMsg::RawResponseCompleted(_)
-                                if deferred_title_prompt
-                                    .as_ref()
-                                    .is_some_and(|(turn_id, _)| turn_id == &event.id) =>
-                            {
-                                deferred_title_prompt.take().map(|(_, prompt)| prompt)
-                            }
-                            _ => None,
-                        };
-                        if let Some(cleaned_prompt) = prompt_to_generate {
-                            can_auto_title = false;
-                            if let Some(title) =
-                                conversation.thread_extension_data().remove::<AutoTitle>()
-                            {
-                                let thread = Arc::clone(&conversation);
-                                let manager = Arc::clone(&thread_manager);
-                                let outgoing = Arc::clone(&outgoing_for_task);
-                                let turn = event.id.clone();
-                                title_task = async move {
-                                    title
-                                        .generate(
-                                            &thread,
-                                            &manager,
-                                            &outgoing,
-                                            &turn,
-                                            &cleaned_prompt,
-                                        )
-                                        .await;
-                                }
-                                .boxed();
-                            }
-                        }
                     }
                     // Track the event before emitting any typed translations
                     // so thread-local state such as raw event opt-in stays

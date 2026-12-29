@@ -89,7 +89,7 @@ type sessionState struct {
 	queued                []QueuedMessage
 	nextQueueSeq          uint64
 	ownedDevboxCells      map[string]int64
-	handledWakeupTools    map[string]struct{}
+	handledSessionTools   map[string]struct{}
 	handledSwitchTools    map[string]struct{}
 	lastHookStep          int
 }
@@ -209,17 +209,17 @@ type Bridge struct {
 	onClose             func() error
 	httpClient          *http.Client
 
-	persistMu       sync.Mutex
-	mu              sync.Mutex
-	closed          bool
-	clients         map[*wsClient]struct{}
-	sessions        map[sessionKey]*sessionState
-	managedSessions map[sessionKey]int64
-	wakeups         map[sessionKey][]SessionWakeup
-	sessionCwds     map[sessionKey]string
-	wakeupNotify    chan struct{}
-	pendingPerms    map[string]*pendingPermission
-	permSeq         atomic.Int64
+	persistMu        sync.Mutex
+	mu               sync.Mutex
+	closed           bool
+	clients          map[*wsClient]struct{}
+	sessions         map[sessionKey]*sessionState
+	managedSessions  map[sessionKey]int64
+	wakeups          map[sessionKey][]SessionWakeup
+	sessionOverrides map[sessionKey]sessionOverride
+	wakeupNotify     chan struct{}
+	pendingPerms     map[string]*pendingPermission
+	permSeq          atomic.Int64
 
 	turnWG sync.WaitGroup
 }
@@ -246,13 +246,13 @@ func New(cfg Config) (*Bridge, error) {
 		sessions:            make(map[sessionKey]*sessionState),
 		managedSessions:     make(map[sessionKey]int64),
 		wakeups:             make(map[sessionKey][]SessionWakeup),
-		sessionCwds:         make(map[sessionKey]string),
+		sessionOverrides:    make(map[sessionKey]sessionOverride),
 		wakeupNotify:        make(chan struct{}, 1),
 		pendingPerms:        make(map[string]*pendingPermission),
 	}
 	b.answerBin = resolveEnvironmentFactsBin(cfg.EnvironmentFactsBin)
 	b.loadManagedSessions()
-	b.loadWakeupsAndCwds()
+	b.loadWakeupsAndOverrides()
 
 	for _, raw := range cfg.Agents {
 		ac := raw
@@ -837,7 +837,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
 	if !startedHere && sessionID != "" && (msg.Method == "session/load" || msg.Method == "session/resume") {
 		b.mu.Lock()
-		savedCwd := b.sessionCwds[sessionKey{agentID: agentID, sessionID: sessionID}]
+		savedCwd := b.sessionOverrides[sessionKey{agentID: agentID, sessionID: sessionID}].Cwd
 		b.mu.Unlock()
 		if savedCwd != "" {
 			if encoded, mErr := json.Marshal(savedCwd); mErr == nil {
@@ -1208,7 +1208,30 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 			return
 		}
 		isLoading := sess.loading
+		var overrides []sessionOverrideRecord
+		if sideEffect != nil && sideEffect.title != "" {
+			saved := b.sessionOverrides[key]
+			saved.Title = sideEffect.title
+			b.sessionOverrides[key] = saved
+			overrides = b.snapshotSessionOverridesLocked()
+			sess.title = saved.Title
+		} else if sideEffect != nil && sideEffect.providerTitle {
+			// AGY's own session name must not replace a tool rename.
+			if title := b.sessionOverrides[key].Title; title != "" {
+				sess.title = title
+				encoded, _ := json.Marshal(title)
+				enrichedUpdate, _ = injectFieldIntoJSONObject(paramMap["update"], "title", encoded)
+			}
+		}
 		b.mu.Unlock()
+		if overrides != nil {
+			b.persistSessionOverrides(overrides)
+			b.broadcast("bridge/session/title/changed", &struct {
+				AgentID   string `json:"agentId"`
+				SessionID string `json:"sessionId"`
+				Title     string `json:"title"`
+			}{agentID, sessionID, sideEffect.title})
+		}
 
 		// Run external enrichment (Code Mode receipts via HTTP or agy settings.json)
 		// outside b.mu so slow I/O never stalls other sessions or clients.
@@ -1502,7 +1525,7 @@ func (b *Bridge) cleanupSession(agentID, sessionID string) {
 		b.broadcastWakeupsChanged(nextWakeups)
 	}
 	if cwdChanged {
-		b.persistSessionCwds(cwdSnap)
+		b.persistSessionOverrides(cwdSnap)
 	}
 
 	for _, id := range toResolve {

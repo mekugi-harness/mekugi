@@ -47,7 +47,7 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/predictions", Description: "Toggle next-message suggestions"},
 	{Name: "/context", Description: "Show context-window usage breakdown"},
 	{Name: "/session", Description: "Show session usage and metrics", withoutThread: true},
-	{Name: "/title", Description: "Suggest or set a session title"},
+	{Name: "/title", Description: "Set a session title"},
 	{Name: "/status", Description: "Show session settings and usage limits", withoutThread: true},
 	{Name: "/copy", Description: "Copy the last response"},
 	{Name: "/rewind", Description: "Rewind before a user turn"},

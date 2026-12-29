@@ -2,6 +2,7 @@ package acpbridge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/jsontext"
@@ -51,6 +52,8 @@ type updateSideEffect struct {
 	startedByBridge     bool
 	effectiveWindow     int64
 	refreshRuntime      bool
+	title               string
+	providerTitle       bool
 	scheduleWakeup      *SessionWakeup
 	switchProjectCwd    string
 }
@@ -398,13 +401,23 @@ func (s *sessionState) applyUpdateLocked(
 		var scheduleWakeup *SessionWakeup
 		var switchProjectCwd string
 		if !s.loading && it.Status == "completed" {
-			if _, seen := s.handledWakeupTools[u.ToolCallID]; !seen {
-				if w := extractScheduledWakeupEffect(it); w != nil {
-					if s.handledWakeupTools == nil {
-						s.handledWakeupTools = make(map[string]struct{})
+			if _, seen := s.handledSessionTools[u.ToolCallID]; !seen {
+				name, args := extractMcpToolCall(it)
+				var title string
+				switch {
+				case name == "schedule_wakeup":
+					scheduleWakeup = extractScheduledWakeupEffect(it, args)
+				case name == "title" && cfg.Kind == "agy":
+					title = extractTitleEffect(it)
+				}
+				if scheduleWakeup != nil || title != "" {
+					if s.handledSessionTools == nil {
+						s.handledSessionTools = make(map[string]struct{})
 					}
-					s.handledWakeupTools[u.ToolCallID] = struct{}{}
-					scheduleWakeup = w
+					s.handledSessionTools[u.ToolCallID] = struct{}{}
+				}
+				if title != "" {
+					return nil, &updateSideEffect{title: title}
 				}
 			}
 			switchProjectCwd = s.takeCwdChangeLocked(it)
@@ -469,6 +482,9 @@ func (s *sessionState) applyUpdateLocked(
 		}
 		if json.Unmarshal(update, &u) == nil && strings.TrimSpace(u.Title) != "" {
 			s.title = strings.TrimSpace(u.Title)
+			if cfg.Kind == "agy" {
+				return nil, &updateSideEffect{providerTitle: true}
+			}
 		}
 
 	case "usage_update":
@@ -496,6 +512,17 @@ func (s *sessionState) applyUpdateLocked(
 	}
 
 	return nil, nil
+}
+
+func extractTitleEffect(item *sessionItem) string {
+	var receipt struct {
+		Title string `json:"mekugiTitle"`
+	}
+	output := extractToolOutputText(item.RawOutput, item.Content)
+	if json.Unmarshal([]byte(output), &receipt) != nil {
+		return ""
+	}
+	return strings.TrimSpace(receipt.Title)
 }
 
 func (s *sessionState) takeCwdChangeLocked(it *sessionItem) string {
@@ -678,7 +705,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
 	cwd := params.Cwd
 	b.mu.Lock()
-	if override, ok := b.sessionCwds[key]; ok && override != "" {
+	if override := b.sessionOverrides[key].Cwd; override != "" {
 		cwd = override
 	}
 	b.mu.Unlock()
@@ -712,7 +739,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 
 	b.mu.Lock()
 	sess := b.getOrCreateSessionLocked(key)
-	if override, ok := b.sessionCwds[key]; ok && override != "" {
+	if override := b.sessionOverrides[key].Cwd; override != "" {
 		sess.cwd = override
 	} else if cwd != "" && sess.cwd == "" {
 		sess.cwd = cwd
@@ -772,7 +799,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		StartIndex:         start,
 		HasEarlier:         start > 0,
 		Items:              page,
-		Title:              sess.title,
+		Title:              cmp.Or(b.sessionOverrides[key].Title, sess.title),
 		Cwd:                sess.cwd,
 		Modes:              bytes.Clone(sess.modes),
 		Models:             bytes.Clone(sess.models),
@@ -825,7 +852,7 @@ func (b *Bridge) ensureSessionLoaded(
 ) error {
 	key := sessionKey{agentID: agent.cfg.ID, sessionID: sessionID}
 	b.mu.Lock()
-	if override, ok := b.sessionCwds[key]; ok && override != "" {
+	if override := b.sessionOverrides[key].Cwd; override != "" {
 		cwd = override
 	}
 	b.mu.Unlock()

@@ -1,8 +1,8 @@
 ---
 source: core/tests/suite/scenarios.rs
-expression: "context_snapshot::format_request_history_snapshot(\"A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium produces the same request.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
+expression: "context_snapshot::format_request_history_snapshot(\"A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium matches except for the fork's deferred tools and session directory.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
-Scenario: A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium produces the same request.
+Scenario: A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium matches except for the fork's deferred tools and session directory.
 
 ## Window 1
 Settings:
@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c3511e53e6190fec):
-        - namespace/functions; hash=a51b56b7327e028a
+00:additional_tools/developer (1; hash=13d740c4e6032c50):
+        - namespace/functions; hash=8f459814ffb36bc4
           - custom/exec
           - function/wait
           - function/new_context
@@ -79,21 +79,33 @@ Settings:
 11:reasoning:summary=Keep the existing context.:encrypted=true
 12:message/assistant:
     Ready to continue.
-13:message/user:
+13:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+14:message/user:
     <environment_context>
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
     </environment_context>
-14:message/user:
+15:message/user:
     continue identically
-15:configuration_update:reasoning={"effort":"medium"}
+16:configuration_update:reasoning={"effort":"medium"}
 
 ## Window 2 (after request 3: input diverged at item 13)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=c3511e53e6190fec):
-        - namespace/functions; hash=a51b56b7327e028a
+00:additional_tools/developer (1; hash=13d740c4e6032c50):
+        - namespace/functions; hash=8f459814ffb36bc4
           - custom/exec
           - function/wait
           - function/new_context

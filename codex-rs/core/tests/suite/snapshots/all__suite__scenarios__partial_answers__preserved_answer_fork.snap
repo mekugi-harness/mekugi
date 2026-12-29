@@ -6,8 +6,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a4256c9b1fe41936):
-        - namespace/functions; hash=13511393927190c8
+00:additional_tools/developer (1; hash=5b5868c22c0f9b06):
+        - namespace/functions; hash=5b6a7328adc296d6
           - custom/exec
           - function/wait
           - function/new_context
@@ -48,8 +48,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=a4256c9b1fe41936):
-        - namespace/functions; hash=13511393927190c8
+00:additional_tools/developer (1; hash=5b5868c22c0f9b06):
+        - namespace/functions; hash=5b6a7328adc296d6
           - custom/exec
           - function/wait
           - function/new_context
@@ -102,15 +102,15 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
     ### Session shell helpers
 
-    <OMITTED 45 LINES; ~701 TOKENS; hash=6c1ea2c7dd43c418>
-      session_id?: number;
-      status: "completed" | "backgrounded" | "interactive";
-      termination_reason?: "timeout" | "cancelled" | "failed";
-      total_lines?: number;
-      truncated: boolean;
-      wall_time_seconds: number;
-    }>; };
-    ```
+    <OMITTED 54 LINES; ~757 TOKENS; hash=c3385b1b6ff60edc>
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
 19:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.request_user_input_async

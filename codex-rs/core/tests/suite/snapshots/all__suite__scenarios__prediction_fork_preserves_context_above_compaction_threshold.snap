@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a4256c9b1fe41936):
-        - namespace/functions; hash=13511393927190c8
+00:additional_tools/developer (1; hash=5b5868c22c0f9b06):
+        - namespace/functions; hash=5b6a7328adc296d6
           - custom/exec
           - function/wait
           - function/new_context
@@ -70,14 +70,26 @@ Settings:
     The release is ready for validation.
 08:message/developer:
     Your context window is nearly exhausted (only 0 tokens remaining).
-09:message/user:
+09:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+10:message/user:
     <environment_context>
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-10:message/user:
+11:message/user:
     Suggest my next message.
 -- request 3 (turn) --
-11:function_call/functions.get_context_remaining:{}
-12:function_call_output:You have 0 tokens left in this context window.
+12:function_call/functions.get_context_remaining:{}
+13:function_call_output:You have 0 tokens left in this context window.

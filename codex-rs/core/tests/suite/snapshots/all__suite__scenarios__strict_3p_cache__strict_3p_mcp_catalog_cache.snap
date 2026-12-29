@@ -71,6 +71,7 @@ Settings:
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__baseline__ping`: Stable baseline MCP tool.
     - `tools.mcp__environment__lookup`: First environment tool.
+    - `tools.title`: ({title: string}) Set a short, specific thread title when the task becomes clear or changes.
 10:message/developer:
     <tools>
     Added deferred tool namespaces:
@@ -106,6 +107,7 @@ Settings:
     - `tools.mcp__baseline__ping`: Stable baseline MCP tool.
     - `tools.mcp__environment__resolve`: Additional tool from the refreshed environment.
     - `tools.mcp__environment__search`: Replacement environment tool.
+    - `tools.title`: ({title: string}) Set a short, specific thread title when the task becomes clear or changes.
 15:message/user:
     List and call the tools provided by the environment MCP server.
 -- request 6 (turn; turn 3: exec discovery and call results) --
@@ -134,6 +136,7 @@ Settings:
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__baseline__ping`: Stable baseline MCP tool.
+    - `tools.title`: ({title: string}) Set a short, specific thread title when the task becomes clear or changes.
 19:message/developer:
     <tools>
     Removed deferred tool namespaces:

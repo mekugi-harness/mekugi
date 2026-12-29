@@ -35,8 +35,6 @@ use codex_app_server_protocol::ThreadQueueListResponse;
 use codex_app_server_protocol::ThreadQueueStartResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
-use codex_app_server_protocol::ThreadSetNameParams;
-use codex_app_server_protocol::ThreadSetNameResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::TokenUsageBreakdown;
@@ -331,7 +329,6 @@ async fn automatic_context_reset_emits_started_and_completed_items(
         .await?;
 
     let thread_id = start_thread(&mut mcp).await?;
-    name_compaction_fixture(&mut mcp, &thread_id).await?;
     for message in ["first", "second", "third"] {
         send_turn_and_wait(&mut mcp, &thread_id, message).await?;
     }
@@ -626,18 +623,6 @@ async fn start_thread(mcp: &mut TestAppServer) -> Result<String> {
     let ThreadStartResponse { thread, .. } =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(thread_id)).await??;
     Ok(thread.id)
-}
-
-async fn name_compaction_fixture(mcp: &mut TestAppServer, thread_id: &str) -> Result<()> {
-    // Background automatic naming must not consume the compaction response sequence.
-    let id = mcp
-        .send_thread_set_name_request(ThreadSetNameParams {
-            thread_id: thread_id.to_string(),
-            name: "Compaction fixture".to_string(),
-        })
-        .await?;
-    let _: ThreadSetNameResponse = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
-    Ok(())
 }
 
 async fn send_turn_and_wait(
@@ -1014,7 +999,6 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
     let ThreadStartResponse { thread, .. } =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
     let thread_id = thread.id;
-    name_compaction_fixture(&mut mcp, &thread_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "seed history").await?;
     mcp.clear_message_buffer();
 
@@ -1170,7 +1154,6 @@ reminder_at_remaining_tokens = []
         .build_initialized()
         .await?;
     let thread_id = start_thread(&mut mcp).await?;
-    name_compaction_fixture(&mut mcp, &thread_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "exhaust the test rollout budget").await?;
     let seed_error: ErrorNotification =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("error")).await??;
@@ -1228,7 +1211,6 @@ async fn manual_reset_reload_failure_is_retained() -> Result<()> {
     let ThreadStartResponse { thread, .. } =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
     let thread_id = thread.id;
-    name_compaction_fixture(&mut mcp, &thread_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "seed retained history").await?;
     mcp.clear_message_buffer();
 
@@ -1353,7 +1335,6 @@ command = "sleep 120"
     let ThreadStartResponse { thread, .. } =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
     let thread_id = thread.id;
-    name_compaction_fixture(&mut mcp, &thread_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "seed retained history").await?;
     mcp.clear_message_buffer();
     let preceding_compact = if mode == Some(ThreadCompactMode::Queue) {

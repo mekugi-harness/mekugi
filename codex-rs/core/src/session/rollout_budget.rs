@@ -55,19 +55,6 @@ impl Session {
         }
     }
 
-    pub(crate) fn has_rollout_budget(&self) -> bool {
-        if self
-            .native_rollout_budget()
-            .is_some_and(|budget| budget.config().is_some())
-        {
-            return true;
-        }
-        matches!(
-            &self.agent_runtime,
-            AgentRuntimeServices::Host(services) if services.usage_accounting.is_some()
-        )
-    }
-
     /// All threads consult the same work gate, even when a host owns one thread's bill.
     pub(crate) fn work_budget(&self) -> &crate::RolloutBudget {
         &self.services.local_agent_runtime.rollout_budget
@@ -99,7 +86,7 @@ impl Session {
         turn_id: &str,
         usage: &SamplingUsage,
     ) -> CodexResult<()> {
-        if self.is_chatgpt_exempt_sample().await {
+        if self.is_chatgpt_exempt_composer_prediction().await {
             return Ok(());
         }
         let result = match usage.charge.posting {

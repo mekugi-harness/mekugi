@@ -277,7 +277,7 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     let tools = list_body["result"]["tools"].as_array().unwrap();
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup",]);
+    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup", "title"]);
     let exec_desc = tools[0]["description"].as_str().unwrap();
     assert!(exec_desc.contains("Mekugi Code Mode"));
     assert!(
@@ -568,6 +568,31 @@ text("done");
 
     std::fs::remove_file(figure_dir.join("receipts")).unwrap();
     std::fs::rename(figure_dir.join("previous"), figure_dir.join("receipts")).unwrap();
+
+    for (args, error) in [
+        (json!({"title":"  Restore drafts  "}), false),
+        (json!({"title":" "}), true),
+        (json!({"title":"x", "threadId":"other"}), true),
+        (json!({"title":1}), true),
+    ] {
+        let (_, _, body) = post_mcp(
+            &client,
+            &mcp_url,
+            "secret-tok",
+            Some(&sid),
+            None,
+            json!({"jsonrpc":"2.0","id":80,"method":"tools/call",
+                "params":{"name":"title","arguments":args}}),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], error);
+        if !error {
+            assert_eq!(
+                body["result"]["content"][0]["text"],
+                r#"{"mekugiTitle":"Restore drafts"}"#
+            );
+        }
+    }
 
     // schedule_wakeup validates after/at and returns id + at.
     let (status, _, wake_body) = post_mcp(
@@ -1045,7 +1070,7 @@ async fn schedule_wakeup_works_over_mcp() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup",]);
+    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup", "title"]);
 
     let (status, _, wake_body) = post_mcp(
         &client,

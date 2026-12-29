@@ -329,8 +329,6 @@ pub enum Feature {
     ChildReplySummary,
     /// Guard interactive remote VCS writes, `sudo`, and `gpg`/`gpg2` passphrases natively.
     ShellGuard,
-    /// Automatically generate a thread title and description after the first turn.
-    AutoTitle,
     /// Preserve inherited tool declarations in MCP-disabled prediction forks.
     PredictionPreserveParentTools,
     /// Diff CodeModeOnly exec definitions within the incremental tool catalog.
@@ -1890,12 +1888,6 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::ShellGuard,
         key: "shell_guard",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::AutoTitle,
-        key: "auto_title",
         stage: Stage::Stable,
         default_enabled: true,
     },

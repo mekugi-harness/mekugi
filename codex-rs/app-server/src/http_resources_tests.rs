@@ -23,7 +23,6 @@ use tokio::sync::mpsc;
 use crate::config_manager::ConfigManager;
 use crate::outgoing_message::OutgoingEnvelope;
 use crate::outgoing_message::OutgoingMessageSender;
-use crate::request_processors::thread_list_state::ThreadListState;
 use crate::skills_watcher::SkillsWatcher;
 use crate::thread_sample::SampleResponseRegistry;
 use crate::thread_state::ThreadStateManager;
@@ -77,7 +76,6 @@ async fn test_processor_with_state_db(
         Default::default(),
         thread_state_manager,
         thread_watch_manager,
-        Arc::new(ThreadListState::default()),
         state_db,
         /*log_db*/ None,
         skills_watcher,

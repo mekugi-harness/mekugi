@@ -711,8 +711,6 @@ export type { ThreadStatus } from "./ThreadStatus";
 export type { ThreadStatusChangedNotification } from "./ThreadStatusChangedNotification";
 export type { ThreadSubtreeListParams } from "./ThreadSubtreeListParams";
 export type { ThreadTimelineEntry } from "./ThreadTimelineEntry";
-export type { ThreadTitleSuggestParams } from "./ThreadTitleSuggestParams";
-export type { ThreadTitleSuggestResponse } from "./ThreadTitleSuggestResponse";
 export type { ThreadTokenUsage } from "./ThreadTokenUsage";
 export type { ThreadTokenUsageUpdatedNotification } from "./ThreadTokenUsageUpdatedNotification";
 export type { ThreadTurnsListParams } from "./ThreadTurnsListParams";
