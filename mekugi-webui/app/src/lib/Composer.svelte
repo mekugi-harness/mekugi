@@ -64,7 +64,10 @@
     asking = false,
     unavailable,
     acpStream,
-    speech = new Dictation(() => machine, dictationTarget, applyDictation),
+    speech = new Dictation(() => machine, dictationTarget, applyDictation, {
+      canStart: () => !shell && !disabled && !asking,
+      scope: () => thread,
+    }),
   }: {
     machine: Machine;
     thread: string;
@@ -252,7 +255,7 @@
   );
   let composing = $state(false);
   function dictationTarget() {
-    if (shell || disabled || asking || !thread) return;
+    if (!thread) return;
     if (acpStream) {
       const { agentKind, agentId, threadId } = acpStream;
       if (agentKind === "gemini") return { agentId, sessionId: threadId };

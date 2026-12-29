@@ -8,7 +8,9 @@ async (page) => {
   const thread = { id: "demo", name: "Existing thread", cwd: "/demo", status: { type: "idle" } };
   const submissions = [];
   const firstTurn = Promise.withResolvers();
+  let controlSocket;
   await page.routeWebSocket("**/api/control", (socket) => {
+    controlSocket = socket;
     socket.onMessage((raw) => {
       const { id, method, params } = JSON.parse(raw);
       if (id === undefined) return;
@@ -248,6 +250,42 @@ async (page) => {
   if (await draft.textContent() || submissions.length) throw Error("Cancelled edit committed");
   stopped = Promise.withResolvers();
 
+  // Incoming approval prompts and transient control-socket reconnects must not
+  // silently cancel an active recording or block stopping it with the shortcut.
+  hold = false;
+  result = "Kept across approval";
+  await record();
+  controlSocket.send(JSON.stringify({
+    jsonrpc: "2.0",
+    id: 91,
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "demo", turnId: "t1", itemId: "cmd-1", command: "echo ok" },
+  }));
+  await page.getByText("Approve command execution").waitFor();
+  if (!await button("Stop dictation").isEnabled()) throw Error("Approval cancelled active dictation");
+  await page.keyboard.press(toggle);
+  await draft.waitFor();
+  if (await draft.textContent() !== result) throw Error("Approval lost dictation: " + await draft.textContent());
+  controlSocket.send(JSON.stringify({
+    jsonrpc: "2.0",
+    method: "serverRequest/resolved",
+    params: { threadId: "demo", requestId: 91 },
+  }));
+  await page.getByText("Approve command execution").waitFor({ state: "detached" });
+  await draft.fill("");
+
+  result = "Kept across reconnect";
+  await record();
+  controlSocket.close();
+  if (!await button("Stop dictation").isEnabled()) throw Error("Control drop cancelled active dictation");
+  await button("Stop dictation").click();
+  await draft.waitFor();
+  if (await draft.textContent() !== result) throw Error("Reconnect lost dictation: " + await draft.textContent());
+  await button("Dictate").waitFor();
+  await draft.fill("");
+
+  hold = true;
+  stopped = Promise.withResolvers();
   result = "Send only these words";
   await record();
   await button("Send dictation").click();

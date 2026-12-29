@@ -43,7 +43,12 @@
   });
 
   function toggleDictation(event: KeyboardEvent) {
-    if (shortcuts.match(event) !== "Dictate" || event.defaultPrevented || !speech.available) return;
+    if (
+      shortcuts.match(event) !== "Dictate" ||
+      event.defaultPrevented ||
+      (!speech.phase && !speech.available)
+    )
+      return;
 
     event.preventDefault();
     event.stopPropagation();

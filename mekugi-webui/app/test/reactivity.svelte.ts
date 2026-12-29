@@ -16,6 +16,31 @@ export async function observeEffects(callbacks: readonly (() => void)[]): Promis
   return { flush: flushMicrotasks, dispose };
 }
 
+export function stateBox<T>(initial: T): { value: T } {
+  let value = $state.raw(initial);
+  return {
+    get value() {
+      return value;
+    },
+    set value(next: T) {
+      value = next;
+    },
+  };
+}
+
+export async function mountEffectRoot<T>(fn: () => T): Promise<{
+  value: T;
+  flush: () => Promise<void>;
+  dispose: () => void;
+}> {
+  let value!: T;
+  const dispose = $effect.root(() => {
+    value = fn();
+  });
+  await flushMicrotasks();
+  return { value, flush: flushMicrotasks, dispose };
+}
+
 export function trackDerived<T>(fn: () => T): {
   read: () => T;
   readonly runs: number;

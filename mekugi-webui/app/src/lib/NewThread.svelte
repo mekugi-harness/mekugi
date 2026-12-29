@@ -91,6 +91,9 @@
       selectedBackend = "mekugi";
     }
   });
+  const selectedAcpAgent = $derived(
+    selectedBackend !== "mekugi" ? acpState?.agent(selectedBackend) : undefined,
+  );
   const activeAcpAgent = $derived(
     selectedBackend !== "mekugi"
       ? acpAgents.find((agent) => agent.id === selectedBackend)
@@ -119,8 +122,8 @@
   });
 
   const geminiAuthDetails = $derived(
-    activeAcpAgent?.kind === "gemini"
-      ? acpState?.agentAuthDetails.get(activeAcpAgent.id)
+    selectedAcpAgent?.kind === "gemini"
+      ? acpState?.agentAuthDetails.get(selectedAcpAgent.id)
       : undefined,
   );
   const geminiAccounts = $derived(
@@ -353,24 +356,26 @@
   const speech = new Dictation(
     () => machine,
     () => {
-      // A new thread's workspace can change independently of its profile.
-      void workspace;
-      if (shell || busy || !connected) return;
       if (selectedBackend !== "mekugi") {
-        if (activeAcpAgent?.kind === "gemini" && activeGeminiAccountId)
-          return { agentId: activeAcpAgent.id, accountId: activeGeminiAccountId };
-        return activeAcpAgent?.kind === "agy" ? { agentId: activeAcpAgent.id } : undefined;
+        if (selectedAcpAgent?.kind === "gemini" && activeGeminiAccountId)
+          return { agentId: selectedAcpAgent.id, accountId: activeGeminiAccountId };
+        return selectedAcpAgent?.kind === "agy" ? { agentId: selectedAcpAgent.id } : undefined;
       }
-      if (
-        models &&
-        !loadingCatalog &&
-        profiles?.find((p) => (p.id ?? "") === profile)?.providerId === "openai"
-      )
+      if (profiles?.find((p) => (p.id ?? "") === profile)?.providerId === "openai")
         return { profile: profile || undefined };
     },
     (value, submit, position) => {
       if (!field?.insertDictation(value, position)) return;
       if (submit && ready && !/^[!/]/.test(text.trimStart())) void start();
+    },
+    {
+      canStart: () =>
+        !shell &&
+        !busy &&
+        connected &&
+        (selectedBackend !== "mekugi" ? !!activeAcpAgent : !!models && !loadingCatalog),
+      // A new thread's workspace can change independently of its profile.
+      scope: () => workspace,
     },
   );
   const sendingMessage = $derived(busy && !shell && !text.startsWith("/"));

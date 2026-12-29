@@ -22,7 +22,7 @@ class PCMRecorder extends AudioWorkletProcessor {
 
   process([input]) {
     if (this.stopped) return false;
-    if (!input[0]) return true;
+    if (!input?.[0]) return true;
     for (const sample of input[0]) {
       this.frame.setInt16(this.offset, Math.max(-32768, Math.min(32767, sample * 32768)), true);
       this.offset += 2;

@@ -304,7 +304,7 @@
   });
 
   export function insertDictation(text: string, caret = text.length) {
-    if (!view || disabled || shell) return false;
+    if (!view || shell) return false;
     const { to } = view.state.selection;
     const tr = view.state.tr.insertText(text, to);
     tr.setSelection(TextSelection.near(tr.doc.resolve(to + Math.min(text.length, caret))));

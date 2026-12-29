@@ -1,12 +1,31 @@
+import { untrack } from "svelte";
 import type { Machine } from "./hub.svelte";
 import type { DictationTarget } from "./transport";
 import worklet from "./pcm-worklet.js?url&no-inline";
 
 export type Phase = "connecting" | "recording" | "editing" | "finishing";
 
+export interface DictationOptions {
+  canStart?: () => boolean;
+  scope?: () => string;
+}
+
 export const waveformBars = 160;
 const disconnected = "Dictation disconnected. Try again.";
 const unavailable = "Could not record. Check microphone access and try again.";
+
+function targetKey(target: DictationTarget | undefined): string {
+  if (!target) return "";
+  if ("thread" in target) return `thread:${target.thread}`;
+  if ("agentId" in target) {
+    if ("sessionId" in target && target.sessionId)
+      return `gemini-session:${target.agentId}:${target.sessionId}`;
+    if ("accountId" in target && target.accountId)
+      return `gemini-account:${target.agentId}:${target.accountId}`;
+    return `agy:${target.agentId}`;
+  }
+  return `profile:${target.profile ?? ""}`;
+}
 
 export class Dictation {
   phase = $state<Phase>();
@@ -25,6 +44,7 @@ export class Dictation {
   #expiry?: ReturnType<typeof setTimeout>;
   #socket?: WebSocket;
   #audio?: AudioContext;
+  #source?: MediaStreamAudioSourceNode;
   #recorder?: AudioWorkletNode;
   #stream?: MediaStream;
   #pending: (ArrayBuffer | null)[] = [];
@@ -37,22 +57,51 @@ export class Dictation {
     private owner: () => Machine,
     private target: () => DictationTarget | undefined,
     private insert: (text: string, submit: boolean, caret?: number) => void,
+    private options?: DictationOptions,
   ) {
-    // Retire even when a new session uses the same provider.
+    // Retire when switching machine or draft target, even if the provider
+    // matches. Compare by primitive key so background reactive refreshes
+    // (models, profiles, ACP agents) never cancel an active recording.
+    const key = $derived(targetKey(this.target()));
+    const scope = $derived(this.options?.scope?.() ?? "");
+    let prevOwner: Machine | undefined;
+    let prevKey: string | undefined;
+    let prevScope: string | undefined;
     $effect(() => {
-      owner();
-      target();
-      return () => this.cancel();
+      const currentOwner = this.owner();
+      const currentKey = key;
+      const currentScope = scope;
+      if (prevOwner !== undefined) {
+        const ownerChanged = currentOwner !== prevOwner;
+        const targetChanged = currentKey !== prevKey;
+        // Hydrating an initially empty scope (such as a new thread's default
+        // workspace) is not a target switch.
+        const scopeChanged = Boolean(prevScope) && currentScope !== prevScope;
+        if (ownerChanged || targetChanged || scopeChanged) {
+          untrack(() => this.cancel());
+        }
+      }
+      prevOwner = currentOwner;
+      prevKey = currentKey;
+      prevScope = currentScope;
     });
+    $effect(() => {
+      if (!this.available && !untrack(() => this.phase)) {
+        this.#takeWarm()?.close();
+      }
+    });
+    $effect(() => () => this.cancel());
   }
 
   get available() {
-    return !!this.target();
+    return !!this.target() && (this.options?.canStart ? this.options.canStart() : true);
   }
 
   #release() {
     this.#stream?.getTracks().forEach((track) => track.stop());
     this.#stream = undefined;
+    this.#source?.disconnect();
+    this.#source = undefined;
     this.#recorder?.disconnect();
     this.#recorder = undefined;
     void this.#audio?.close();
@@ -116,6 +165,7 @@ export class Dictation {
   }
 
   prewarm() {
+    if (!this.available) return;
     const target = this.target();
     if (
       this.phase ||
@@ -149,8 +199,9 @@ export class Dictation {
   }
 
   start() {
+    if (!this.available || this.phase) return;
     const target = this.target();
-    if (!target || this.phase) return;
+    if (!target) return;
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       this.error = "Microphone access requires HTTPS or localhost.";
       return;
@@ -196,7 +247,7 @@ export class Dictation {
     };
     socket.addEventListener("close", () => fail(disconnected));
     socket.addEventListener("message", ({ data }) => {
-      if (socket !== this.#socket || socket.readyState !== WebSocket.OPEN) return;
+      if (socket !== this.#socket) return;
       try {
         const event = JSON.parse(data);
         if (typeof event.failure === "string") return fail(event.failure);
@@ -310,7 +361,13 @@ export class Dictation {
         if (this.#socket) this.#flush(this.#socket);
       });
       recorder.port.start();
-      audio.createMediaStreamSource(stream).connect(recorder);
+      const source = (this.#source = audio.createMediaStreamSource(stream));
+      source.connect(recorder);
+      if (audio.state === "suspended") {
+        void audio.resume().catch(() => {
+          if (audio === this.#audio) this.cancel(unavailable);
+        });
+      }
       this.phase = "recording";
       if (this.#ready) clearTimeout(this.#startup);
       this.#timer = setTimeout(() => this.stop(), 200000);
