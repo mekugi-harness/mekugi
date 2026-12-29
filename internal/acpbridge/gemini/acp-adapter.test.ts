@@ -1308,6 +1308,7 @@ try {
       assert.ok(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"));
       assert.equal(ps.text(turn).includes(`[Workspace: ${workspace}]`), turn === 0);
       assert.match(ps.text(turn), /^\/\/ mekugi-chat:[0-9a-f]{24}$/m);
+      assert.ok(ps.text(turn).includes("Never dump base64 or binary blobs via text()"));
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
 
       ps.checkTurn(turn, 3, turn === 0 ? [
