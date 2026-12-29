@@ -291,15 +291,14 @@ impl<'a> Compiler<'a> {
                 Ok(Some(op("**", args)))
             }
             "min" | "max" => {
-                if args.len() < 2 {
-                    return Err(format!("Math.{name} expects at least 2 arguments"));
-                }
                 let mut iter = args.into_iter();
-                let mut acc = iter.next().unwrap();
-                for arg in iter {
-                    acc = op(name, vec![acc, arg]);
-                }
-                Ok(Some(acc))
+                let (Some(first), Some(second)) = (iter.next(), iter.next()) else {
+                    return Err(format!("Math.{name} expects at least 2 arguments"));
+                };
+                let initial = op(name, vec![first, second]);
+                Ok(Some(
+                    iter.fold(initial, |acc, arg| op(name, vec![acc, arg])),
+                ))
             }
             _ => Err(format!("Unsupported Math helper: Math.{name}")),
         }
