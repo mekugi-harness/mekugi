@@ -10,7 +10,7 @@ pub(crate) const NEW_CONTEXT_WINDOW_TOOL_NAME: &str = "new_context";
 pub fn create_new_context_window_tool(messages: Option<&ToolMessage>) -> ToolSpec {
     let tool = ResponsesApiTool {
         name: NEW_CONTEXT_WINDOW_TOOL_NAME.to_string(),
-        description: "Start a summary-free context window to continue unfinished work or switch to a new task cleanly. Persist current task state and reset at clean boundaries (phase changes such as discovery to implementation or verification, after dead-end debugging, or when switching tasks) whenever dropping stale context helps, not only near the window limit. Batch task-state updates ahead of this call in the same checkpoint. Pass reload.sources with any immediately needed guidance and targeted file line ranges for the next step (omitted reload reuses the retained selection; sources:[] clears it for a clean task switch). Sources are read before inference after this and later manual or automatic resets. Environment state is unchanged.".to_string(),
+        description: "Start a summary-free context window to continue unfinished work or switch to a new task cleanly. Persist current task state and reset at clean boundaries (phase changes such as discovery to implementation or verification, after dead-end debugging, or when switching tasks) whenever dropping stale context helps, not only near the window limit. Batch task-state updates ahead of this call in the same checkpoint. Pass reload.sources with any immediately needed guidance and targeted file line ranges for the next step (omitted reload reuses the retained selection; sources:[] clears it for an unrelated task switch; do not clear context with sources:[] for a brief follow-up question on the same thread when substantial context remains). Sources are read before inference after this and later manual or automatic resets. Environment state is unchanged.".to_string(),
         strict: false,
         defer_loading: None,
         parameters: JsonSchema::object(
@@ -43,7 +43,11 @@ mod tests {
         assert!(tool.description.contains("when switching tasks"));
         assert!(
             tool.description
-                .contains("sources:[] clears it for a clean task switch")
+                .contains("sources:[] clears it for an unrelated task switch")
+        );
+        assert!(
+            tool.description
+                .contains("do not clear context with sources:[] for a brief follow-up question")
         );
         let reload = tool
             .parameters
