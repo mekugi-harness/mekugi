@@ -190,7 +190,6 @@ fn test_tool_router(
         step_context.turn.model_info(),
         registry,
         hosted_specs,
-        &Default::default(),
     )
 }
 

@@ -3,7 +3,6 @@ use crate::unified_exec::output::CaptureLimit;
 use crate::unified_exec::output::CapturedStream;
 use codex_protocol::models::DEFAULT_IMAGE_DETAIL;
 use codex_protocol::models::ImageReference;
-use codex_protocol::models::SearchToolCallParams;
 use codex_utils_head_tail_buffer::format_output_omission_marker;
 use core_test_support::assert_regex_match;
 use pretty_assertions::assert_eq;
@@ -350,59 +349,6 @@ fn custom_tool_calls_can_derive_text_from_content_items() {
             assert_eq!(output.success, Some(true));
         }
         other => panic!("expected CustomToolCallOutput, got {other:?}"),
-    }
-}
-
-#[test]
-fn tool_search_payloads_roundtrip_as_tool_search_outputs() {
-    let payload = ToolPayload::ToolSearch {
-        arguments: SearchToolCallParams {
-            query: "calendar".to_string(),
-            limit: None,
-        },
-    };
-    let response = ToolSearchOutput {
-        tools: vec![LoadableToolSpec::Function(codex_tools::ResponsesApiTool {
-            name: "create_event".to_string(),
-            description: String::new(),
-            strict: false,
-            defer_loading: Some(true),
-            parameters: codex_tools::JsonSchema::object(
-                /*properties*/ Default::default(),
-                /*required*/ None,
-                /*additional_properties*/ None,
-            ),
-            output_schema: None,
-        })],
-    }
-    .to_response_item("search-1", &payload);
-
-    match response {
-        ResponseInputItem::ToolSearchOutput {
-            call_id,
-            status,
-            execution,
-            tools,
-        } => {
-            assert_eq!(call_id, "search-1");
-            assert_eq!(status, "completed");
-            assert_eq!(execution, "client");
-            assert_eq!(
-                tools,
-                vec![json!({
-                    "type": "function",
-                    "name": "create_event",
-                    "description": "",
-                    "strict": false,
-                    "defer_loading": true,
-                    "parameters": {
-                        "type": "object",
-                        "properties": {}
-                    }
-                })]
-            );
-        }
-        other => panic!("expected ToolSearchOutput, got {other:?}"),
     }
 }
 

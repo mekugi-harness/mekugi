@@ -17,7 +17,6 @@ use crate::runtime_auth::RuntimeAuthSlot;
 use crate::shell_guard::ShellGuardService;
 use crate::tools::ExecutedToolCalls;
 use crate::tools::code_mode::CodeModeService;
-use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::policy_transforms::merge_permission_profiles;
 use crate::tools::sandboxing::ApprovalStore;
 use crate::unified_exec::UnifiedExecProcessManager;
@@ -94,7 +93,6 @@ pub(crate) struct SessionServices {
     pub(crate) model_client: ModelClient,
     pub(crate) executed_tool_calls: ExecutedToolCalls,
     pub(crate) code_mode_service: CodeModeService,
-    pub(crate) tool_search_handler_cache: ToolSearchHandlerCache,
     pub(crate) turn_environments: Arc<ThreadEnvironments>,
     /// Root session's change-history store under `CODEX_HOME`.
     pub(crate) change_history_dir: std::path::PathBuf,

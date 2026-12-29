@@ -40,7 +40,6 @@ fn plain_tools_join_an_existing_functions_group_only_with_a_prefix() {
             namespaces,
             codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS,
             codex_code_mode::ImageDetailVisibility::Visible,
-            codex_code_mode::DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             codex_code_mode::ToolCatalogFormat::Legacy,
             /*messages*/ None,

@@ -282,7 +282,6 @@ async fn output_context(session: Arc<Session>, turn_context: Arc<TurnContext>) -
         step_context.turn.model_info(),
         registry,
         hosted_specs,
-        &Default::default(),
     ));
     let step_context = step_context.with_tool_router_for_test(router);
     let tool_runtime = ToolCallRuntime::new(Arc::clone(&session), Arc::clone(&step_context));

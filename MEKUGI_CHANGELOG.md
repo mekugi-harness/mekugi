@@ -16,10 +16,11 @@ git diff rust-v0.173.0 HEAD
 ## Runtime and distribution
 
 - Code mode is streamlined into a minimal harness: `code_mode_only` and
-  `code_mode_tool_search` toggles are removed (code mode and nested
-  `tool_search` are always enabled), `web__run` is deferred with schemas
-  stripped to one-line summaries in `exec`, and unused upstream tools and
-  globals are removed (`write_stdin`, MCP resource tools, `setTimeout` /
+  `code_mode_tool_search` toggles are removed (code mode is always enabled
+  and deferred tools are discovered via `ALL_TOOLS` instead of
+  `tool_search`), `web__run` is deferred with schemas stripped to one-line
+  summaries in `exec`, and unused upstream tools and globals are removed
+  (`tool_search`, `write_stdin`, MCP resource tools, `setTimeout` /
   `clearTimeout`, `notify`, `yield_control`, `wait_for_environment`,
   `request_permissions`, plugin-install tools, `skills__*` tools,
   `test_sync_tool`, and the memories feature/crates).

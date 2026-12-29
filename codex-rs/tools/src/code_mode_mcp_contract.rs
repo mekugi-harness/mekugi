@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use chrono::DateTime;
 use chrono::TimeDelta;
 use chrono::Utc;
-use codex_code_mode::DeferredToolDiscovery;
 use codex_code_mode::ImageDetailVisibility;
 use codex_code_mode::PUBLIC_TOOL_NAME;
 use codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME;
@@ -549,7 +548,6 @@ pub fn build_mcp_exec_tool_description(
         &BTreeMap::new(),
         default_exec_yield_time_ms,
         ImageDetailVisibility::Hidden,
-        DeferredToolDiscovery::Catalog,
         /*incremental_exec_enabled*/ false,
         ToolCatalogFormat::Structured,
         /*messages*/ None,

@@ -12,7 +12,6 @@ use crate::tools::handlers::GetContextRemainingHandler;
 use crate::tools::handlers::NewContextWindowHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
-use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitCommandHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
@@ -25,7 +24,6 @@ use crate::tools::handlers::multi_agents_v2::ListAgentsHandler as ListAgentsHand
 use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
 use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
-use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::hosted_spec::WebSearchToolOptions;
 use crate::tools::hosted_spec::create_web_search_tool;
@@ -132,13 +130,7 @@ pub(crate) fn build_tool_router(
         standalone_web_search_tool.as_slice(),
     );
 
-    let router = finalize_tool_router(
-        turn_context,
-        model_info,
-        registry,
-        hosted_specs,
-        &session.services.tool_search_handler_cache,
-    )?;
+    let router = finalize_tool_router(turn_context, model_info, registry, hosted_specs)?;
     if crate::skills::pathless_host_skills_enabled(turn_context, model_info)
         && router.exposes_tool(&ToolName::namespaced("skills", "read"))
     {
@@ -314,7 +306,6 @@ pub(crate) fn finalize_tool_router(
     model_info: &ModelInfo,
     mut registry: ToolRegistry,
     mut hosted_specs: Vec<ToolSpec>,
-    tool_search_handler_cache: &ToolSearchHandlerCache,
 ) -> CodexResult<ToolRouter> {
     let model_messages = ResolvedModelMessages::from_model(model_info);
     model_messages
@@ -332,62 +323,9 @@ pub(crate) fn finalize_tool_router(
             registry.record_collision(tool_name);
         }
     }
-    let tool_search_name = ToolName::plain(TOOL_SEARCH_TOOL_NAME);
-    let search_exposure = if tool_search_enabled(&registry)
-        && registry.entries().any(|tool| {
-            tool.runtime.tool_name() != tool_search_name
-                && tool.exposure.is_deferred()
-                && tool.runtime.search_info().is_some()
-        }) {
-        Some(tool_exposure_with_namespace_override(
-            turn_context,
-            tool_search_name.clone(),
-            ToolExposure::Direct,
-        ))
-    } else {
-        None
-    };
-    if search_exposure.is_some() {
-        if registry.remove(&tool_search_name).is_some() {
-            registry.record_collision(tool_search_name.clone());
-        }
-        // Special model tools own the namespace matching their wire identity, so
-        // regular namespace tools cannot advertise that same model-visible surface.
-        let conflicting_tool_names = registry
-            .entries()
-            .filter_map(|tool| {
-                let owned_spec;
-                let spec = if let Some(spec) = tool.runtime.immutable_spec() {
-                    spec.as_ref()
-                } else {
-                    owned_spec = tool.runtime.spec();
-                    &owned_spec
-                };
-                let ToolSpec::Namespace(namespace) = spec else {
-                    return None;
-                };
-                (namespace.name == tool_search_name.name).then(|| tool.runtime.tool_name())
-            })
-            .collect::<Vec<_>>();
-        for tool_name in conflicting_tool_names {
-            if registry.remove(&tool_name).is_some() {
-                registry.record_collision(tool_name);
-            }
-        }
-    }
-
     registry.apply_functions_namespace_function_prefixes(
         model_messages.functions_namespace_functions_description_prefixes(),
     );
-
-    if let Some(exposure) = search_exposure {
-        append_tool_search_executor(
-            turn_context,
-            &mut registry,
-            tool_search_handler_cache,
-            exposure,
-        );
-    }
 
     let indirect_prefixes = registry
         .indirect_namespace_prefixes(model_messages.indirect_description_prefixes())
@@ -775,19 +713,13 @@ fn exec_enabled(registry: &ToolRegistry) -> bool {
         .allows(&ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME))
 }
 
-fn tool_search_enabled(registry: &ToolRegistry) -> bool {
-    registry
-        .tool_policy
-        .allows(&ToolName::plain(TOOL_SEARCH_TOOL_NAME))
-}
-
 fn code_mode_tools<'a>(
     turn_context: &'a TurnContext,
     registry: &'a ToolRegistry,
 ) -> impl Iterator<Item = (String, Arc<ToolSpec>, &'a RegisteredTool)> {
     let enabled = exec_enabled(registry);
     let mut seen = HashSet::new();
-    registry.entries().filter_map(move |tool| {
+    registry.entries().filter_map(move |tool: &RegisteredTool| {
         if !enabled || !tool.exposure.is_available_in_code_mode() {
             return None;
         }
@@ -809,8 +741,7 @@ fn code_mode_tools<'a>(
             ToolSpec::Namespace(namespace) if !namespace.tools.is_empty() => {
                 codex_tools::code_mode_name_for_tool_name(&tool_name)
             }
-            ToolSpec::ToolSearch { .. } => codex_tools::code_mode_name_for_tool_name(&tool_name),
-            ToolSpec::Namespace(_) | ToolSpec::WebSearch { .. } => {
+            ToolSpec::Namespace(_) | ToolSpec::ToolSearch { .. } | ToolSpec::WebSearch { .. } => {
                 return None;
             }
         };
@@ -860,14 +791,6 @@ fn register_code_mode_executors(
         ));
     }
 
-    let deferred_tool_discovery = if exec_prompt_tool_specs
-        .iter()
-        .any(|spec| matches!(spec, ToolSpec::ToolSearch { .. }))
-    {
-        codex_code_mode::DeferredToolDiscovery::RankedSearch
-    } else {
-        codex_code_mode::DeferredToolDiscovery::Catalog
-    };
     let mut namespace_descriptions = code_mode_namespace_descriptions(&exec_prompt_tool_specs);
     let code_mode_input_schema_max_bytes =
         turn_context.config.code_mode.tool_input_schema_max_bytes;
@@ -917,7 +840,6 @@ fn register_code_mode_executors(
             &namespace_descriptions,
             turn_context.config.code_mode.default_exec_yield_time_ms,
             image_detail_visibility,
-            deferred_tool_discovery,
             incremental_exec_enabled,
             catalog_format,
             code_mode_messages,
@@ -1347,26 +1269,6 @@ fn append_dynamic_tool_runtimes(dynamic_tools: &[DynamicToolSpec], registry: &mu
             }
         }
     }
-}
-
-#[instrument(level = "trace", skip_all)]
-fn append_tool_search_executor(
-    turn_context: &TurnContext,
-    registry: &mut ToolRegistry,
-    tool_search_handler_cache: &ToolSearchHandlerCache,
-    exposure: ToolExposure,
-) {
-    let source_listing = if turn_context
-        .config
-        .features
-        .enabled(Feature::DeferredToolWorldState)
-    {
-        ToolSearchSourceListing::Omit
-    } else {
-        ToolSearchSourceListing::Include
-    };
-    let handler = tool_search_handler_cache.get_or_build(registry, source_listing);
-    registry.register_trusted_with_exposure(handler, exposure);
 }
 
 fn append_extension_tool_executors(

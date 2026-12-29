@@ -2,7 +2,6 @@
 
 use super::CodeModeToolKind;
 use super::DEFERRED_NESTED_TOOLS_GUIDANCE;
-use super::DeferredToolDiscovery;
 use super::FS_DESCRIPTION;
 use super::ImageDetailVisibility;
 use super::LEGACY_IMAGE_HELPER_DESCRIPTION;
@@ -35,7 +34,6 @@ fn exec_override_renders_only_known_literal_placeholders() {
             &BTreeMap::new(),
             /*default_exec_yield_time_ms*/ 4567,
             image_detail_visibility,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
@@ -66,7 +64,6 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
                 &BTreeMap::new(),
                 crate::DEFAULT_EXEC_YIELD_TIME_MS,
                 ImageDetailVisibility::Visible,
-                DeferredToolDiscovery::Catalog,
                 /*incremental_exec_enabled*/ false,
                 crate::ToolCatalogFormat::Legacy,
                 Some(&CodeModeToolMessages {
@@ -164,7 +161,6 @@ fn exec_override_preserves_runtime_sections() {
                 &BTreeMap::new(),
                 crate::DEFAULT_EXEC_YIELD_TIME_MS,
                 ImageDetailVisibility::Visible,
-                DeferredToolDiscovery::Catalog,
                 /*incremental_exec_enabled*/ false,
                 crate::ToolCatalogFormat::Legacy,
                 Some(&CodeModeToolMessages {
@@ -208,7 +204,6 @@ fn ranked_search_guidance_honors_overrides() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::RankedSearch,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
@@ -250,7 +245,6 @@ fn mcp_types_stay_stable_when_a_deferred_tool_changes_its_output_schema() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
@@ -297,7 +291,6 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
@@ -344,7 +337,6 @@ fn exec_catalog_guidance_matches_the_selected_format() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             format,
             /*messages*/ None,
@@ -374,7 +366,6 @@ fn structured_catalog_guidance_accompanies_custom_exec_descriptions() {
         &BTreeMap::new(),
         crate::DEFAULT_EXEC_YIELD_TIME_MS,
         ImageDetailVisibility::Visible,
-        DeferredToolDiscovery::Catalog,
         /*incremental_exec_enabled*/ false,
         crate::ToolCatalogFormat::Structured,
         Some(&CodeModeToolMessages {
