@@ -1264,6 +1264,38 @@ export function buildFeed(
       if (type === "agentMessage" || type === "userMessage") break;
       lastMessage--;
     }
+    let offerIndex = -1;
+    if (turn.status === "completed") {
+      let scanHookIdx = 0;
+      let afterHookBlock = false;
+      for (let i = 0; i < turn.items.length; i++) {
+        while (scanHookIdx < turnHooks.length && turnHooks[scanHookIdx].afterItemCount <= i) {
+          if (turnHooks[scanHookIdx++].run.status === "blocked") afterHookBlock = true;
+        }
+        const item = turn.items[i];
+        if (item.type === "userMessage") {
+          offerIndex = -1;
+          afterHookBlock = false;
+        } else if (
+          item.type === "hookPrompt" ||
+          (item.type === "hookRun" && item.run.status === "blocked")
+        ) {
+          afterHookBlock = true;
+        } else if (
+          item.type === "agentMessage" &&
+          !item.delivery &&
+          (!item.phase || item.phase === "final_answer") &&
+          !liveItemIds?.has(item.id)
+        ) {
+          if (replyContent(item.text, "mekugi").followUps) {
+            offerIndex = i;
+            afterHookBlock = false;
+          } else if (!afterHookBlock) {
+            offerIndex = -1;
+          }
+        }
+      }
+    }
     let hookIdx = 0;
     for (let i = 0; i < turn.items.length; i++) {
       while (hookIdx < turnHooks.length && turnHooks[hookIdx].afterItemCount <= i) {
@@ -1278,9 +1310,13 @@ export function buildFeed(
         !item.delivery &&
         (!item.phase || item.phase === "final_answer") &&
         !live
-          ? i === lastMessage
-            ? turn.status
-            : "historical"
+          ? turn.status === "completed"
+            ? i === offerIndex
+              ? "completed"
+              : "historical"
+            : i === lastMessage
+              ? turn.status
+              : "historical"
           : undefined;
       const cached = itemRows?.get(item);
       let entry: ProjectedEntry | undefined =

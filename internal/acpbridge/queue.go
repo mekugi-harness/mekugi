@@ -274,6 +274,16 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 	}
 	cancelled := json.Unmarshal(reply.Result, &result) == nil && result.StopReason == "cancelled"
 
+	if agent.cfg.Kind == "agy" {
+		b.mu.Lock()
+		lastHookStep := 0
+		if sess, ok := b.sessions[key]; ok {
+			lastHookStep = sess.lastHookStep
+		}
+		b.mu.Unlock()
+		b.syncLiveAgyHooks(agent.cfg, key, lastHookStep, 0)
+	}
+
 	b.mu.Lock()
 	if sess, ok := b.sessions[key]; ok {
 		if sess.turnGen == turnGen && sess.activePrompts == 1 {

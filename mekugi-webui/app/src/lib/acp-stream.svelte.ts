@@ -216,9 +216,9 @@ export class AcpStreamAdapter extends AcpThreadActions {
   }
 
   get followUp(): Entry | undefined {
-    const last = this.transcriptEntries.at(-1);
+    const offer = this.transcript.latestFollowUp;
     if (
-      !last?.followUps ||
+      !offer?.followUps ||
       (!this.#fixture && !this.liveSession?.followUpSource) ||
       this.connection !== "open" ||
       !this.attached ||
@@ -231,7 +231,7 @@ export class AcpStreamAdapter extends AcpThreadActions {
     )
       return;
     const stop = this.liveSession?.stopReason;
-    if (!stop || stop === "end_turn") return last;
+    if (!stop || stop === "end_turn") return offer;
   }
 
   get questions(): readonly QuestionCall[] {

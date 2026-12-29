@@ -55,19 +55,33 @@ type updateSideEffect struct {
 	switchProjectCwd    string
 }
 
+// sessionHook describes a hook execution (such as an AGY Stop hook block)
+// surfaced in an ACP session transcript so WebUI renders it like Codex hooks.
+type sessionHook struct {
+	Event         string `json:"event"`
+	Status        string `json:"status"`
+	SourcePath    string `json:"sourcePath,omitempty"`
+	Command       string `json:"command,omitempty"`
+	StatusMessage string `json:"statusMessage,omitempty"`
+	Text          string `json:"text,omitempty"`
+	ObservedAt    int64  `json:"observedAt,omitempty"`
+}
+
 // sessionItem is a normalized, chunk-collapsed ACP transcript entry cached
 // server-side in acpbridge so browsers only fetch paginated tail snapshots.
 type sessionItem struct {
 	answer      *answerSource
+	stepIndex   int
 	UI          *answerTail      `json:"ui,omitempty"`
 	Generation  uint64           `json:"generation,omitzero"`
 	Sequence    uint64           `json:"sequence,omitzero"`
 	Streaming   bool             `json:"streaming,omitzero"`
 	toolMessage string           // Markdown published by an async message tool.
-	Kind        string           `json:"kind"` // "user" | "thought" | "assistant" | "tool"
+	Kind        string           `json:"kind"` // "user" | "thought" | "assistant" | "tool" | "hook"
 	ID          string           `json:"id"`
 	Text        string           `json:"text,omitempty"`
 	Images      []jsontext.Value `json:"images,omitempty"`
+	Hook        *sessionHook     `json:"hook,omitempty"`
 	ToolCallID  string           `json:"toolCallId,omitempty"`
 	Name        string           `json:"name,omitempty"`
 	Title       string           `json:"title,omitempty"`
@@ -111,8 +125,13 @@ type sessionSnapshotResult struct {
 }
 
 func lastReply(items []sessionItem) string {
-	if n := len(items); n != 0 && items[n-1].Kind == "assistant" {
-		return items[n-1].Text
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind == "user" {
+			return ""
+		}
+		if items[i].Kind == "assistant" && items[i].Text != "" {
+			return items[i].Text
+		}
 	}
 	return ""
 }
@@ -242,7 +261,8 @@ func (s *sessionState) applyUpdateLocked(
 
 	case "agent_thought_chunk":
 		var u struct {
-			Content jsontext.Value `json:"content"`
+			Content   jsontext.Value `json:"content"`
+			MessageID string         `json:"messageId"`
 		}
 		if json.Unmarshal(update, &u) != nil {
 			return nil, nil
@@ -251,15 +271,47 @@ func (s *sessionState) applyUpdateLocked(
 		if text == "" {
 			return nil, nil
 		}
+		stepIndex := parseAgyStepID(u.MessageID)
 		items := *itemsPtr
-		if n := len(items); n > 0 && items[n-1].Kind == "thought" {
+		if n := len(items); n > 0 && items[n-1].Kind == "thought" &&
+			(stepIndex == 0 || items[n-1].stepIndex == 0 || items[n-1].stepIndex == stepIndex) {
 			items[n-1].Text += text
+			if items[n-1].stepIndex == 0 && stepIndex > 0 {
+				items[n-1].stepIndex = stepIndex
+			}
 			return nil, nil
 		}
 		*itemsPtr = append(items, sessionItem{
-			Kind: "thought",
-			ID:   "th-" + strconv.Itoa(len(items)),
-			Text: text,
+			Kind:      "thought",
+			ID:        "th-" + strconv.Itoa(len(items)),
+			Text:      text,
+			stepIndex: stepIndex,
+		})
+
+	case "hook":
+		var u struct {
+			ItemID string       `json:"itemId"`
+			Hook   *sessionHook `json:"hook"`
+		}
+		if json.Unmarshal(update, &u) != nil || u.Hook == nil {
+			return nil, nil
+		}
+		items := *itemsPtr
+		id := u.ItemID
+		if id == "" {
+			id = "hook-" + strconv.Itoa(len(items))
+		}
+		hookCopy := *u.Hook
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind == "hook" && items[i].ID == id {
+				items[i].Hook = &hookCopy
+				return nil, nil
+			}
+		}
+		*itemsPtr = append(items, sessionItem{
+			Kind: "hook",
+			ID:   id,
+			Hook: &hookCopy,
 		})
 
 	case "agent_message_chunk":
@@ -910,8 +962,14 @@ func (b *Bridge) runServerSideSessionLoad(
 		}
 	}
 
+	var agyHooks []agyTranscriptHook
+	if agent.cfg.Kind == "agy" {
+		agyHooks = readAgyTranscriptHooks(agent.cfg, sessionID)
+	}
+
 	b.mu.Lock()
 	b.finishHistoryLocked(staging)
+	maxAgyHookStep := mergeAgyHooksIntoTranscript(staging, agyHooks)
 	var stagedUsage *sessionUsage
 	var stagedRawSize int64
 	if staging.usageSeq > 0 && staging.usage != nil {
@@ -970,6 +1028,9 @@ func (b *Bridge) runServerSideSessionLoad(
 		sess.items = staging.items
 		sess.toolIndex = staging.toolIndex
 		sess.ownedDevboxCells = staging.ownedDevboxCells
+		if maxAgyHookStep > sess.lastHookStep {
+			sess.lastHookStep = maxAgyHookStep
+		}
 	}
 	sess.usage = finalUsage
 	sess.usageRawSize = stagedRawSize

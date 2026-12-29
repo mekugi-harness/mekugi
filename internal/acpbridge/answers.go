@@ -15,6 +15,7 @@ type answerSource struct {
 	strings.Builder
 	projected  strings.Builder
 	providerID string
+	messageID  string
 	candidate  string
 	index      int
 	stream     string
@@ -44,6 +45,7 @@ func (s *sessionState) appendAnswerLocked(items *[]sessionItem, raw jsontext.Val
 		Content   jsontext.Value `json:"content"`
 		Operation string         `json:"operation"`
 		AnswerID  string         `json:"answerId"`
+		MessageID string         `json:"messageId"`
 		Candidate string         `json:"candidateId"`
 	}
 	if json.Unmarshal(raw, &u) != nil {
@@ -61,20 +63,28 @@ func (s *sessionState) appendAnswerLocked(items *[]sessionItem, raw jsontext.Val
 	if s.staging != nil {
 		drafts = &s.staging.answers
 	}
+	stepIndex := parseAgyStepID(u.MessageID)
 	var src *answerSource
 	if n := len(*drafts); n > 0 {
 		last := (*drafts)[n-1]
+		sameMessage := last.messageID == "" || u.MessageID == "" || last.messageID == u.MessageID
 		// A named answer can span an intervening thought or tool update.
-		if last.providerID == u.AnswerID && (u.AnswerID != "" || last.index == len(*items)-1) {
+		if sameMessage && last.providerID == u.AnswerID && (u.AnswerID != "" || last.index == len(*items)-1) {
 			src = last
 		}
 	}
 	if src == nil {
-		src = &answerSource{providerID: u.AnswerID, index: len(*items)}
+		src = &answerSource{providerID: u.AnswerID, messageID: u.MessageID, index: len(*items)}
 		*drafts = append(*drafts, src)
-		*items = append(*items, sessionItem{Kind: "assistant", ID: "a-" + strconv.Itoa(src.index), answer: src, Generation: 1})
+		*items = append(*items, sessionItem{Kind: "assistant", ID: "a-" + strconv.Itoa(src.index), answer: src, Generation: 1, stepIndex: stepIndex})
 	}
 	it := &(*items)[src.index]
+	if src.messageID == "" && u.MessageID != "" {
+		src.messageID = u.MessageID
+	}
+	if it.stepIndex == 0 && stepIndex > 0 {
+		it.stepIndex = stepIndex
+	}
 	if replace && strings.HasPrefix(text, src.String()) && (u.Candidate == "" || src.candidate == u.Candidate) {
 		text = text[src.Len():]
 		replace = false

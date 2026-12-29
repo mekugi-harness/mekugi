@@ -101,7 +101,7 @@ async function waitForPaint(page, paired) {
       // token spans only when the page actually has a syntax surface.
       if (
         document.querySelector('link[rel="modulepreload"][href*="/engine-javascript-"]') &&
-        document.querySelector("#storybook-root :is(pre, code, [data-diff-row])") &&
+        document.querySelector("#storybook-root :is(pre:has(code, span), code, [data-diff-row])") &&
         !document.querySelector('span[style*="--shiki-"]')
       )
         return "syntax highlighting";

@@ -11,6 +11,7 @@ const {
   appendAcpUserMessage,
   applyAcpSessionUpdate,
   finalizeAcpStreaming,
+  snapshotItemsToProjectedItems,
 } = await import("./acp-projection.ts");
 
 const frame =
@@ -215,4 +216,220 @@ test("malformed, embedded or fenced frames are never promoted", () => {
   ])
     assert.deepEqual(replyContent(text, "mekugi"), { text });
   assert.ok(replyContent(wrap(action("🧪".repeat(80))), "mekugi").followUps);
+});
+
+test("Codex stop hook block preserves earlier follow-up actions unless replaced or followed by user", () => {
+  const reply = {
+    type: "agentMessage",
+    id: "a1",
+    phase: "final_answer",
+    text: "Report ready.\n" + frame,
+  };
+  const blockedHook = {
+    id: "hook:stop:1",
+    type: "hookRun",
+    run: {
+      id: "stop:1:/home/yusing/.codex/hooks.json",
+      eventName: "stop",
+      handlerType: "command",
+      executionMode: "sync",
+      scope: "turn",
+      sourcePath: "/home/yusing/.codex/hooks.json",
+      source: "user",
+      displayOrder: 0n,
+      status: "blocked",
+      statusMessage: null,
+      command: "central-hook",
+      startedAt: 1700000000n,
+      completedAt: 1700000001n,
+      durationMs: 20n,
+      entries: [{ kind: "feedback", text: "Finish Central task line L2 before stopping." }],
+    },
+  };
+  const postHookReply = {
+    type: "agentMessage",
+    id: "a2",
+    phase: "final_answer",
+    text: "Central corrected and verified.",
+  };
+
+  // Post-hook confirmation without replacement actions keeps earlier options active.
+  const preserved = buildFeed([
+    { id: "t1", status: "completed", items: [reply, blockedHook, postHookReply] },
+  ]);
+  assert.equal(preserved.entries[1].text, "Report ready.");
+  assert.equal(preserved.entries[1].followUps.actions.length, 2);
+  assert.equal(preserved.latestFollowUp.seq, preserved.entries[1].seq);
+  assert.equal(preserved.entries[2].kind, "hook");
+  assert.equal(preserved.entries[2].outcome, "error");
+  assert.equal(preserved.entries[3].followUps, undefined);
+
+  // Live blocked hook in the separate hooks channel preserves actions too.
+  const liveHookFeed = buildFeed(
+    [{ id: "t1", status: "completed", items: [reply, postHookReply] }],
+    undefined,
+    undefined,
+    [{ key: "stop:1", id: "stop:1", turnId: "t1", afterItemCount: 1, run: blockedHook.run }],
+  );
+  assert.equal(liveHookFeed.latestFollowUp.text, "Report ready.");
+  assert.equal(liveHookFeed.latestFollowUp.followUps.actions.length, 2);
+
+  // Replacement actions on the post-hook reply take over cleanly without duplicates.
+  const replacement = {
+    ...postHookReply,
+    text: "Central corrected.\n<follow_up_actions><action>Ship it</action></follow_up_actions>",
+  };
+  const replaced = buildFeed([
+    { id: "t1", status: "completed", items: [reply, blockedHook, replacement] },
+  ]);
+  assert.equal(replaced.entries[1].text, "Report ready.");
+  assert.equal(replaced.entries[1].followUps, undefined);
+  assert.equal(replaced.latestFollowUp.text, "Central corrected.");
+  assert.deepEqual(replaced.latestFollowUp.followUps.actions, [
+    { label: "Ship it", query: "Ship it" },
+  ]);
+});
+
+test("ACP hook block renders like Codex and never supersedes follow-up actions", () => {
+  let state = appendAcpUserMessage(createAcpProjectionState(), "Check the workspace.");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-72",
+    content: { type: "text", text: "Proposal ready.\n" + frame },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "hook",
+    itemId: "hook-step-73",
+    hook: {
+      event: "stop",
+      status: "blocked",
+      text: "Notice: 'main' has landed 2 new commits.",
+      observedAt: 1798538172000,
+    },
+  });
+
+  // 1. Directly trailing hook block: renders like Codex hook and keeps follow-up active.
+  const afterHook = projectAcpTranscript(
+    finalizeAcpStreaming(state),
+    {},
+    undefined,
+    "chat",
+    undefined,
+    "agy",
+  );
+  assert.equal(afterHook.entries[1].text, "Proposal ready.");
+  assert.equal(afterHook.entries[1].followUps.actions.length, 2);
+  assert.equal(afterHook.latestFollowUp.seq, afterHook.entries[1].seq);
+  const hookEntry = afterHook.entries[2];
+  assert.equal(hookEntry.kind, "hook");
+  assert.equal(hookEntry.outcome, "error");
+  assert.equal(hookEntry.values[0].kind, "hook");
+  assert.equal(hookEntry.values[0].hook.event, "stop");
+  assert.equal(hookEntry.values[0].hook.status, "blocked");
+  assert.equal(hookEntry.values[0].hook.blocked, true);
+  assert.deepEqual(hookEntry.values[0].tail, ["Notice: 'main' has landed 2 new commits."]);
+
+  // 2. Post-hook tool + brief reply without actions still preserves pre-hook options.
+  let continued = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "verify-main",
+    title: "git log -n 2",
+    kind: "execute",
+    status: "completed",
+  });
+  continued = applyAcpSessionUpdate(continued, {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-74",
+    content: { type: "text", text: "No local conflicts." },
+  });
+  const preserved = projectAcpTranscript(
+    finalizeAcpStreaming(continued),
+    {},
+    undefined,
+    "chat",
+    undefined,
+    "agy",
+  );
+  assert.equal(preserved.entries[1].text, "Proposal ready.");
+  assert.equal(preserved.entries[1].followUps.actions.length, 2);
+  assert.equal(preserved.latestFollowUp.seq, preserved.entries[1].seq);
+
+  // 3. Post-hook reply with replacement actions supersedes the earlier offer without raw XML.
+  let replacedState = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-74",
+    content: {
+      type: "text",
+      text: "Checked main.\n<follow_up_actions><action>Proceed now</action></follow_up_actions>",
+    },
+  });
+  const replaced = projectAcpTranscript(
+    finalizeAcpStreaming(replacedState),
+    {},
+    undefined,
+    "chat",
+    undefined,
+    "agy",
+  );
+  assert.equal(replaced.entries[1].text, "Proposal ready.");
+  assert.equal(replaced.entries[1].followUps, undefined);
+  assert.equal(replaced.latestFollowUp.text, "Checked main.");
+  assert.deepEqual(replaced.latestFollowUp.followUps.actions, [
+    { label: "Proceed now", query: "Proceed now" },
+  ]);
+
+  // 4. Snapshot hydration projects hook items identically and a later user turn clears latestFollowUp.
+  const hydrated = {
+    ...createAcpProjectionState(),
+    items: snapshotItemsToProjectedItems([
+      { kind: "user", id: "u-0", text: "Check" },
+      { kind: "assistant", id: "a-1", text: "Done.\n" + frame },
+      {
+        kind: "hook",
+        id: "hook-step-73",
+        hook: { event: "stop", status: "blocked", text: "Notice: 'main' updated." },
+      },
+    ]),
+  };
+  const fromSnap = projectAcpTranscript(hydrated, {}, undefined, "chat", undefined, "agy");
+  assert.equal(fromSnap.entries[2].kind, "hook");
+  assert.equal(fromSnap.latestFollowUp.seq, fromSnap.entries[1].seq);
+  const afterUser = projectAcpTranscript(
+    appendAcpUserMessage(hydrated, "Deploy to staging"),
+    {},
+    undefined,
+    "chat",
+    undefined,
+    "agy",
+  );
+  assert.equal(afterUser.latestFollowUp, undefined);
+});
+
+test("distinct ACP messageIds do not concatenate into a double-frame reply", () => {
+  let state = applyAcpSessionUpdate(createAcpProjectionState(), {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-72",
+    content: { type: "text", text: "First.\n" + frame },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-74",
+    content: {
+      type: "text",
+      text: "Second.\n<follow_up_actions><action>Continue</action></follow_up_actions>",
+    },
+  });
+  const projected = projectAcpTranscript(
+    finalizeAcpStreaming(state),
+    {},
+    undefined,
+    "chat",
+    undefined,
+    "agy",
+  );
+  assert.equal(projected.entries.length, 2);
+  assert.equal(projected.entries[0].text, "First.");
+  assert.equal(projected.entries[0].followUps, undefined);
+  assert.equal(projected.entries[1].text, "Second.");
+  assert.equal(projected.latestFollowUp.seq, projected.entries[1].seq);
 });

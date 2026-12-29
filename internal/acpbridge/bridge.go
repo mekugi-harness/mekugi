@@ -90,6 +90,7 @@ type sessionState struct {
 	ownedDevboxCells      map[string]int64
 	handledWakeupTools    map[string]struct{}
 	handledSwitchTools    map[string]struct{}
+	lastHookStep          int
 }
 
 func (s *sessionState) isEmptyLocked() bool {
@@ -1161,12 +1162,39 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 	encodedAgentID, _ := json.Marshal(agentID)
 	paramMap["agentId"] = encodedAgentID
 	if method == "session/update" && sessionID != "" {
-		b.mu.Lock()
 		key := sessionKey{agentID: agentID, sessionID: sessionID}
+		b.mu.Lock()
 		sess := b.getOrCreateSessionLocked(key)
 		var agentCfg AgentConfig
 		if ap, ok := b.agents[agentID]; ok {
 			agentCfg = ap.cfg
+		}
+		shouldCheckAgyHooks := false
+		incomingStep := 0
+		lastHookStep := sess.lastHookStep
+		if agentCfg.Kind == "agy" && !sess.loading && len(sess.items) > 0 && sess.items[len(sess.items)-1].Kind == "assistant" {
+			var updateHead struct {
+				SessionUpdate string `json:"sessionUpdate"`
+				MessageID     string `json:"messageId"`
+			}
+			if json.Unmarshal(paramMap["update"], &updateHead) == nil {
+				last := sess.items[len(sess.items)-1]
+				incomingStep = parseAgyStepID(updateHead.MessageID)
+				switch updateHead.SessionUpdate {
+				case "tool_call":
+					shouldCheckAgyHooks = true
+				case "agent_thought_chunk":
+					shouldCheckAgyHooks = incomingStep == 0 || last.stepIndex == 0 || incomingStep > last.stepIndex
+				case "agent_message_chunk":
+					shouldCheckAgyHooks = incomingStep > 0 && last.stepIndex > 0 && incomingStep > last.stepIndex
+				}
+			}
+		}
+		if shouldCheckAgyHooks {
+			b.mu.Unlock()
+			b.syncLiveAgyHooks(agentCfg, key, lastHookStep, incomingStep)
+			b.mu.Lock()
+			sess = b.getOrCreateSessionLocked(key)
 		}
 		enrichedUpdate, sideEffect := sess.applyUpdateLocked(paramMap["update"], agentCfg, b.codeModeMCPBaseURL() != "")
 		if sideEffect != nil && sideEffect.discardAnswer {

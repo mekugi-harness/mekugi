@@ -1819,6 +1819,49 @@ for (const kind of ["agy", "gemini"]) {
       { ...plain, followUpSource: "live" },
       plain,
     ]);
+
+    // A Stop hook block after the reply renders as a hook entry and keeps the offer active.
+    notify({
+      method: "session/update",
+      params: {
+        ...target,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          messageId: "step-72",
+          content: { type: "text", text: "Ready to ship.\n" + actions },
+        },
+      },
+    });
+    notify({
+      method: "session/update",
+      params: {
+        ...target,
+        update: {
+          sessionUpdate: "hook",
+          itemId: "hook-step-73",
+          hook: { event: "stop", status: "blocked", text: "Notice: 'main' updated." },
+        },
+      },
+    });
+    notify({
+      method: "session/update",
+      params: {
+        ...target,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          messageId: "step-74",
+          content: { type: "text", text: "Checked main; no conflicts." },
+        },
+      },
+    });
+    notify({
+      method: "bridge/session/turn/ended",
+      params: { ...target, result: { stopReason: "end_turn" }, followUpSource: "post-hook" },
+    });
+    assert.equal(stream.transcriptEntries.at(-2).kind, "hook");
+    assert.equal(stream.followUp.text, "Ready to ship.");
+    await stream.sendFollowUp(query);
+    assert.deepEqual(sent.at(-1), { ...plain, followUpSource: "post-hook" });
   });
 }
 

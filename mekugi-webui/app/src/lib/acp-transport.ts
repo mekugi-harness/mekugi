@@ -148,15 +148,26 @@ export type AcpCodeModeOp =
   | { kind: "image"; path: string }
   | { kind: "figure"; id: string; title: string };
 
+export interface AcpHookData {
+  event: string;
+  status: "running" | "completed" | "failed" | "blocked" | "stopped";
+  sourcePath?: string;
+  command?: string;
+  statusMessage?: string;
+  text?: string;
+  observedAt?: number;
+}
+
 export interface AcpSnapshotItem {
   ui?: AgentUiSnapshot;
   generation?: number;
   sequence?: number;
   streaming?: boolean;
-  kind: "user" | "thought" | "assistant" | "tool";
+  kind: "user" | "thought" | "assistant" | "tool" | "hook";
   id: string;
   text?: string;
   images?: Array<{ data?: string; mimeType?: string; uri?: string }>;
+  hook?: AcpHookData;
   toolCallId?: string;
   name?: string;
   title?: string;
@@ -296,10 +307,12 @@ export interface AcpAvailableCommand {
 
 export interface AcpSessionUpdate {
   itemId?: string;
+  messageId?: string;
   generation?: number;
   sequence?: number;
   streaming?: boolean;
   ui?: AgentUiPatch;
+  hook?: AcpHookData;
   reset?: boolean;
   clear?: boolean;
   sessionUpdate: string;

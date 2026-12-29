@@ -8,6 +8,7 @@ import {
   type AcpCodeModeOp,
   type AcpConfigOption,
   type AcpContentBlock,
+  type AcpHookData,
   type AcpModeState,
   type AcpModelState,
   type AcpPendingPermission,
@@ -42,6 +43,7 @@ import {
 import { acpCatalogToModels, createAcpProjectionState, type AcpCatalogView } from "./acp-catalog";
 import type {
   Entry,
+  HookRunSummary,
   Question,
   QuestionCall,
   QuestionOption,
@@ -50,7 +52,7 @@ import type {
   ThreadItem,
   Value,
 } from "./protocol";
-import { itemToEntry } from "./stream.svelte";
+import { hookRunToEntry, itemToEntry } from "./stream.svelte";
 
 export { acpCatalogToModels, createAcpProjectionState, type AcpCatalogView };
 export type { AcpCodeModeCell, AcpEmittedFigure, AcpMcpMeta };
@@ -83,6 +85,7 @@ export type AcpProjectedItem =
   | {
       kind: "assistant";
       id: string;
+      messageId?: string;
       text: string;
       segments: AcpTextSegment[];
       scanFrom?: number;
@@ -94,8 +97,14 @@ export type AcpProjectedItem =
   | {
       kind: "thought";
       id: string;
+      messageId?: string;
       text: string;
       streaming?: boolean;
+    }
+  | {
+      kind: "hook";
+      id: string;
+      hook: AcpHookData;
     }
   | {
       kind: "tool_call";
@@ -658,6 +667,15 @@ export function snapshotItemsToProjectedItems(
           streaming: false,
         });
         break;
+      case "hook":
+        if (item.hook) {
+          out.push({
+            kind: "hook",
+            id: item.id,
+            hook: item.hook,
+          });
+        }
+        break;
       case "tool": {
         const toolCallId = item.toolCallId ?? item.id;
         const title = item.title || item.name || "Tool call";
@@ -1016,12 +1034,19 @@ export function applyAcpSessionUpdate(
         return { ...state, items };
       }
       if (!chunk) return state;
+      const msgId =
+        typeof update.messageId === "string" && update.messageId ? update.messageId : undefined;
       const last = state.items.at(-1);
-      if (last && last.kind === "assistant") {
+      if (
+        last &&
+        last.kind === "assistant" &&
+        (!last.messageId || !msgId || last.messageId === msgId)
+      ) {
         const { text, scanFrom } = appendReply(last, chunk);
         const next = state.items.slice();
         next[next.length - 1] = {
           ...last,
+          messageId: last.messageId ?? msgId,
           text,
           scanFrom,
           segments: parseAcpFigureSegments(text),
@@ -1039,6 +1064,7 @@ export function applyAcpSessionUpdate(
           {
             kind: "assistant",
             id: `assistant-${seq}`,
+            messageId: msgId,
             text: chunk,
             segments: parseAcpFigureSegments(chunk),
             streaming: true,
@@ -1213,6 +1239,23 @@ export function applyAcpSessionUpdate(
       };
     }
 
+    case "hook": {
+      if (!update.hook) return state;
+      const id = update.itemId || `hook-${state.seq + 1}`;
+      const existingIndex = state.items.findIndex((item) => item.kind === "hook" && item.id === id);
+      if (existingIndex >= 0) {
+        const next = state.items.slice();
+        next[existingIndex] = { kind: "hook", id, hook: update.hook };
+        return { ...state, items: next };
+      }
+      const seq = state.seq + 1;
+      return {
+        ...state,
+        seq,
+        items: [...stopTrailingStreaming(state.items), { kind: "hook", id, hook: update.hook }],
+      };
+    }
+
     case "plan": {
       const entries = Array.isArray(update.entries) ? update.entries : [];
       const last = state.items.at(-1);
@@ -1339,7 +1382,49 @@ function clampLabel(raw: string): string {
 export interface AcpProjectedTranscript {
   entries: Entry[];
   questions: QuestionCall[];
+  latestFollowUp?: Entry;
   hasEarlier: boolean;
+}
+
+const KNOWN_HOOK_EVENTS = new Set<HookRunSummary["eventName"]>([
+  "preModelRequest",
+  "postModelRequest",
+  "preToolUse",
+  "permissionRequest",
+  "postToolUse",
+  "preCompact",
+  "postCompact",
+  "sessionStart",
+  "sessionEnd",
+  "userPromptSubmit",
+  "subagentStart",
+  "subagentStop",
+  "stop",
+  "interrupt",
+]);
+
+function normalizeAcpHookEvent(event: string): HookRunSummary["eventName"] {
+  const trimmed = event.trim() as HookRunSummary["eventName"];
+  if (KNOWN_HOOK_EVENTS.has(trimmed)) return trimmed;
+  switch (event.trim().toLowerCase()) {
+    case "subagent_stop":
+    case "subagent-stop":
+      return "subagentStop";
+    case "pre_tool_use":
+    case "pre-tool-use":
+      return "preToolUse";
+    case "post_tool_use":
+    case "post-tool-use":
+      return "postToolUse";
+    case "session_start":
+    case "session-start":
+      return "sessionStart";
+    case "user_prompt_submit":
+    case "user-prompt-submit":
+      return "userPromptSubmit";
+    default:
+      return "stop";
+  }
 }
 
 // Old direct MCP tools persisted both arguments and the result. A restored
@@ -1466,6 +1551,55 @@ export function projectAcpTranscript(
   let seq = 1;
   let turnNum = 0;
   let currentTurnId: string | undefined;
+  let latestFollowUp: Entry | undefined;
+
+  // Determine which assistant reply owns each turn segment's follow-up actions.
+  // Hooks (completed or blocked) and post-hook-block work never supersede
+  // earlier options unless a later reply provides replacement actions or a
+  // user message starts a new turn.
+  const turnOfferIndices = new Set<number>();
+  const projectedReplies = new Map<number, AcpReply>();
+  let latestTurnOfferIdx = -1;
+  if (agentKind !== "acp") {
+    let segStart = startIdx;
+    while (segStart < projection.items.length) {
+      if (projection.items[segStart].kind === "user") {
+        segStart++;
+        continue;
+      }
+      let segEnd = segStart;
+      while (segEnd < projection.items.length && projection.items[segEnd].kind !== "user") {
+        segEnd++;
+      }
+      const isLastTurn = segEnd === projection.items.length;
+      let offerIdx = -1;
+      let afterHookBlock = false;
+      for (let idx = segStart; idx < segEnd; idx++) {
+        const it = projection.items[idx];
+        if (it.kind === "hook") {
+          if (it.hook.status === "blocked") afterHookBlock = true;
+        } else if (it.kind === "assistant") {
+          const next = projection.items[idx + 1];
+          const streaming = !!it.streaming || (!next && !!activeTurnId);
+          const reply = projectReply(it, agentKind, streaming);
+          projectedReplies.set(idx, reply);
+          if (reply.followUps) {
+            offerIdx = idx;
+            afterHookBlock = false;
+          } else if (!afterHookBlock) {
+            offerIdx = -1;
+          }
+        } else if (it.kind === "tool_call") {
+          if (!afterHookBlock) offerIdx = -1;
+        }
+      }
+      if (offerIdx >= 0) {
+        turnOfferIndices.add(offerIdx);
+        if (isLastTurn && !activeTurnId) latestTurnOfferIdx = offerIdx;
+      }
+      segStart = segEnd;
+    }
+  }
 
   const embeddedFigureIds = new Set<string>();
   for (let idx = startIdx; idx < projection.items.length; idx++) {
@@ -1786,15 +1920,52 @@ export function projectAcpTranscript(
       continue;
     }
 
+    if (item.kind === "hook") {
+      const { hook } = item;
+      const eventName = normalizeAcpHookEvent(hook.event);
+      const body = hook.text?.trim() ?? "";
+      const observedMs =
+        typeof hook.observedAt === "number" &&
+        Number.isFinite(hook.observedAt) &&
+        hook.observedAt > 0
+          ? BigInt(Math.trunc(hook.observedAt))
+          : 0n;
+      const run: HookRunSummary = {
+        id: item.id,
+        eventName,
+        handlerType: "command",
+        executionMode: "sync",
+        scope: eventName === "sessionStart" ? "thread" : "turn",
+        sourcePath: hook.sourcePath ?? "",
+        source: "user",
+        displayOrder: 0n,
+        status: hook.status,
+        statusMessage: hook.statusMessage ?? null,
+        command: hook.command ?? null,
+        startedAt: observedMs,
+        completedAt: hook.status === "running" ? null : observedMs > 0n ? observedMs : null,
+        durationMs: null,
+        entries: body
+          ? [{ kind: hook.status === "blocked" ? "feedback" : "context", text: body }]
+          : [],
+      };
+      const entrySeq = seq++;
+      entries.push({
+        ...hookRunToEntry(run, entrySeq, turnId, "/root"),
+        position: entrySeq - 1,
+        itemId: item.id,
+      });
+      continue;
+    }
+
     if (item.kind === "assistant") {
       const next = projection.items[itemIdx + 1];
-      // A tool can follow what looked like the final answer. Still strip
-      // its validated trailer, but never offer those superseded actions.
       const { segments, followUps: actions }: AcpReply =
-        agentKind !== "acp"
+        projectedReplies.get(itemIdx) ??
+        (agentKind !== "acp"
           ? projectReply(item, agentKind, !!item.streaming || (!next && !!activeTurnId))
-          : item;
-      const followUps = !next || next.kind === "user" ? actions : undefined;
+          : item);
+      const followUps = turnOfferIndices.has(itemIdx) ? actions : undefined;
       const parts: AcpTextSegment[] =
         item.ui && segments.at(-1)?.kind !== "markdown"
           ? [...segments, { kind: "markdown", text: "" }]
@@ -1804,7 +1975,7 @@ export function projectAcpTranscript(
         if (seg.kind === "markdown") {
           const tail = i === parts.length - 1;
           if (!seg.text && !(tail && (followUps || item.ui))) continue;
-          entries.push({
+          const entry: Entry = {
             seq: seq++,
             position: seq - 1,
             turnId,
@@ -1815,7 +1986,11 @@ export function projectAcpTranscript(
             ...(tail && item.ui ? { ui: item.ui } : {}),
             followUps: tail ? followUps : undefined,
             running: item.streaming && tail,
-          });
+          };
+          if (tail && followUps && itemIdx === latestTurnOfferIdx) {
+            latestFollowUp = entry;
+          }
+          entries.push(entry);
         } else if (seg.kind === "figure") {
           const rawInline = seg.raw;
           if (rawInline) {
@@ -2099,5 +2274,5 @@ export function projectAcpTranscript(
     const remaining = call.questions.filter((q) => unsettled.has(q.id));
     return remaining.length ? [{ ...call, questions: remaining }] : [];
   });
-  return { entries, questions, hasEarlier: startIdx > 0 };
+  return { entries, questions, latestFollowUp, hasEarlier: startIdx > 0 };
 }

@@ -657,3 +657,69 @@ export const GeminiLiveTurnWithQueue: Story = {
     await expect(canvasElement.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
   },
 };
+
+function buildStopHookBlockProjection() {
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Propose how to handle out-of-workspace file links.");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-72",
+    content: {
+      type: "text",
+      text:
+        "Recommendation: lift workspace confinement on human file preview links while keeping size and UTF-8 checks.\n" +
+        "<follow_up_actions><action>Implement Option 1</action><action>Keep Check workspace-scoped</action></follow_up_actions>",
+    },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "hook",
+    itemId: "hook-step-73",
+    hook: {
+      event: "stop",
+      status: "blocked",
+      text: "Notice: 'main' has landed 2 new commits while you were working. Consider rebasing if changes overlap.",
+      observedAt: Date.now() - 12_000,
+    },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-git-log",
+    title: "git log --oneline -n 2",
+    kind: "execute",
+    status: "completed",
+    rawOutput:
+      "55c881f2 chore(mise): lock linux review tools\neb12ab90 feat(setup): run linux review tools",
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "step-74",
+    content: {
+      type: "text",
+      text: "No local edits were made for this proposal, so the commits on main do not affect it.",
+    },
+  });
+  return finalizeAcpStreaming(state);
+}
+
+export const StopHookBlockKeepsActions: Story = {
+  args: {
+    fixture: {
+      agentLabel: "Antigravity",
+      agentKind: "agy",
+      title: "Out-of-workspace file preview proposal",
+      cwd: "/home/yusing/projects/mekugi",
+      activeTurn: false,
+      projection: buildStopHookBlockProjection(),
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/Recommendation: lift workspace confinement/)).toBeVisible();
+    await expect(canvas.getByText("blocked")).toBeVisible();
+    await expect(
+      canvas.getByText(/Notice: 'main' has landed 2 new commits while you were working/),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Implement Option 1" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Keep Check workspace-scoped" })).toBeVisible();
+    await expect(canvas.queryByText(/follow_up_actions/)).toBeNull();
+  },
+};
