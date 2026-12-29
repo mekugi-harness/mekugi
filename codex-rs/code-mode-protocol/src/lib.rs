@@ -47,6 +47,7 @@ pub use description::enabled_tool_metadata;
 pub use description::is_code_mode_nested_tool;
 pub use description::normalize_code_mode_identifier;
 pub use description::parse_exec_source;
+pub use description::parse_exec_source_with_receipt;
 pub use description::render_code_mode_sample;
 pub use description::render_code_mode_signature;
 pub use json_schema_types::DEFAULT_INPUT_SCHEMA_MAX_BYTES;

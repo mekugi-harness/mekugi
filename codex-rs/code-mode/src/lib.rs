@@ -1,4 +1,6 @@
 mod async_user;
+#[cfg(unix)]
+pub mod devbox;
 mod disabled;
 mod fs_ops;
 mod grpc_session;

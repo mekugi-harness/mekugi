@@ -46,8 +46,8 @@
       "ops", "retention", "store"
     ],
     "code-mode": [
-      "async_user", "disabled", "fs_ops", "grpc_session", "lib", "mcp_session",
-      "process_provider", "receipts", "recovery"
+      "async_user", "devbox", "disabled", "fs_ops", "grpc_session", "lib",
+      "mcp_session", "process_provider", "receipts", "recovery"
     ],
     "code-mode-host": [
       "grpc", "grpc_stdio", "grpc_transport", "lib", "main", "process_metrics",
