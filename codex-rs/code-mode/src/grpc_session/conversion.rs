@@ -162,6 +162,7 @@ fn code_mode_figure_usage(usage: grpc::FigureUsage) -> CodeModeFigureUsage {
         omitted: usage.omitted,
         receipts_omitted: usage.receipts_omitted,
         reports: usage.reports,
+        invocations: usage.invocations.into_iter().collect(),
     }
 }
 

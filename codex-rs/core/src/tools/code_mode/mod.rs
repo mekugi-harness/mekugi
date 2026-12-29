@@ -784,6 +784,8 @@ pub(super) fn record_code_mode_figure_use(
                 },
             );
     }
+    exec.session
+        .record_invocations("cell", call_id, usage.invocations);
 }
 
 /// Publish transcript media without copying image payloads into notifications.

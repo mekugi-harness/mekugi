@@ -8,8 +8,9 @@
   let { machine, thread }: { machine: Machine; thread: string } = $props();
 
   // Native u64 counts are numbers on JSON-RPC, not JavaScript bigint values.
-  type Counts = { [K in keyof FeatureUseCounts]: number };
-  type Row = [label: string, ...keys: (keyof Counts)[]];
+  type Metric = Exclude<keyof FeatureUseCounts, "invocations">;
+  type Counts = Record<Metric, number> & { invocations?: Record<string, number> };
+  type Row = [label: string, ...keys: (Metric | { invocation: string })[]];
   const groups: { title: string; rows: Row[] }[] = [
     {
       title: "Compaction",
@@ -146,8 +147,44 @@
     void read(machine, thread, getAbortSignal());
   });
 
-  function count(rows: Counts[], keys: (keyof Counts)[]) {
-    return rows.reduce((total, row) => keys.reduce((sum, key) => sum + row[key], total), 0);
+  const visibleGroups = $derived.by(() => {
+    if (!snapshot) return groups;
+    const keys = [
+      ...new Set(
+        [snapshot.self, ...snapshot.descendants].flatMap((row) =>
+          Object.keys(row.invocations ?? {}),
+        ),
+      ),
+    ];
+    // oxlint-disable-next-line unicorn/no-array-sort
+    keys.sort();
+    const extra = [
+      ["helper.", "Shell helpers"],
+      ["js.", "JS helpers"],
+      ["tool.", "Tools"],
+      ["ui.", "UI primitives"],
+    ] as const;
+    return [
+      ...groups,
+      ...extra
+        .map(([prefix, title]) => ({
+          title,
+          rows: keys
+            .filter((key) => key.startsWith(prefix))
+            .map((key): Row => [key.slice(prefix.length), { invocation: key }]),
+        }))
+        .filter(({ rows }) => rows.length),
+    ];
+  });
+
+  function count(rows: Counts[], keys: (Metric | { invocation: string })[]) {
+    let total = 0;
+    for (const row of rows) {
+      for (const key of keys) {
+        total += (typeof key === "string" ? row[key] : row.invocations?.[key.invocation]) ?? 0;
+      }
+    }
+    return total;
   }
 </script>
 
@@ -172,7 +209,7 @@
             <th class="text-right font-normal" scope="col">Descendants</th>
           </tr>
         </thead>
-        {#each groups as { title, rows } (title)}
+        {#each visibleGroups as { title, rows } (title)}
           <tbody>
             <tr
               ><th colspan="3" scope="rowgroup" class="border-t border-rule pt-1 text-left"

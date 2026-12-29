@@ -706,7 +706,7 @@ impl UnifiedExecProcessManager {
                     {
                         process.check_for_sandbox_denial_with_output(&collected_output)?;
                     }
-                    process.record_skill_reads();
+                    process.record_shell_usage(&context.session, &context.call_id);
                     (None, exit_code, CapturedStream::from(&collected_output))
                 }
                 ProcessStatus::Unknown => {
@@ -719,7 +719,7 @@ impl UnifiedExecProcessManager {
             let exit_code = process.exit_code();
             let exit = exit_code.unwrap_or(-1);
             process.wait_for_evidence().await;
-            process.record_skill_reads();
+            process.record_shell_usage(&context.session, &context.call_id);
             let collected = CapturedStream::from(&collected_output);
             emit_exec_end_for_unified_exec(
                 process.sandbox_type(),

@@ -27,4 +27,5 @@ pub use figure::validate_figure_spec;
 pub use resolve::{LocalRefResolver, parse_line_range, resolve_answer_refs, resolve_view_refs};
 pub use ui::StreamingCompiler;
 pub use ui::compile_ui;
+pub use ui::compile_ui_counted;
 pub use ui::recover_ui;

@@ -33,7 +33,7 @@ func TestFeatureMetrics(t *testing.T) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		data := fmt.Sprintf(`{"at":%d,"session":"root","thread":%q,"client":"cli","outcome":"completed","native":{"spawns":1},"turn":{"primary":%q,"mcp":{"example":{"policy":1}},"counts":{"scripts":3},"models":{%q:{"requests":1,"measured":1,"input":100,"cache_input":%d,"cache_reports":%d,"cached":%d}}}}`, at, thread, model, model, 100*cache, cache, 50*cache)
+		data := fmt.Sprintf(`{"at":%d,"session":"root","thread":%q,"client":"cli","outcome":"completed","native":{"spawns":1},"turn":{"primary":%q,"mcp":{"example":{"policy":1}},"counts":{"scripts":3,"helper.mcat":2,"tool.repair":1,"ui.Badge":4},"models":{%q:{"requests":1,"measured":1,"input":100,"cache_input":%d,"cache_reports":%d,"cached":%d}}}}`, at, thread, model, model, 100*cache, cache, 50*cache)
 		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestFeatureMetrics(t *testing.T) {
 	write("old", 72*3600+1, "root", "A", 1)
 	write("future", -1, "root", "A", 1)
 	result := run(0, "--since", "72h")
-	for _, want := range []string{"1 families, 1 roots, 1 agents", "spawns 3 1 3", "scripts 9 1 9", "agent.completed 1 1 1", "mcp.example.policy 3 1 3", "Cache coverage: 2/3 requests, 50.00%"} {
+	for _, want := range []string{"1 families, 1 roots, 1 agents", "spawns 3 1 3", "scripts 9 1 9", "helper.mcat 6 1 6", "tool.repair 3 1 3", "ui.Badge 12 1 12", "agent.completed 1 1 1", "mcp.example.policy 3 1 3", "Cache coverage: 2/3 requests, 50.00%"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("missing %q in %s", want, result)
 		}

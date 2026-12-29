@@ -140,6 +140,11 @@ impl ToolExecutor<ToolInvocation> for ScheduleWakeup {
         ToolInvocation: 'a,
     {
         Box::pin(async move {
+            invocation.session.record_invocations(
+                NAME,
+                &invocation.call_id,
+                [("tool.schedule_wakeup".into(), 1)].into(),
+            );
             let ToolPayload::Function { arguments } = &invocation.payload else {
                 return Err(FunctionCallError::RespondToModel(
                     "expected a function call".into(),

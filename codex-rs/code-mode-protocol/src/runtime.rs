@@ -184,7 +184,7 @@ impl RuntimeResponse {
         match self {
             Self::Yielded { figure_usage, .. }
             | Self::Terminated { figure_usage, .. }
-            | Self::Result { figure_usage, .. } => *figure_usage,
+            | Self::Result { figure_usage, .. } => figure_usage.clone(),
         }
     }
 

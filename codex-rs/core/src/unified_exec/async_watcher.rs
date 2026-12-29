@@ -296,7 +296,7 @@ pub(crate) fn spawn_exit_watcher(
         }
         let duration = Instant::now().saturating_duration_since(started_at);
         if let Some(message) = process.failure_message() {
-            process.record_skill_reads();
+            process.record_shell_usage(&session_ref, &call_id);
             emit_failed_exec_end_for_unified_exec(
                 process.sandbox_type(),
                 Arc::clone(&session_ref),
@@ -315,7 +315,7 @@ pub(crate) fn spawn_exit_watcher(
         } else {
             let exit_code = process.exit_code().unwrap_or(-1);
             let timed_out = process.timed_out();
-            process.record_skill_reads();
+            process.record_shell_usage(&session_ref, &call_id);
             emit_exec_end_for_unified_exec(
                 process.sandbox_type(),
                 Arc::clone(&session_ref),

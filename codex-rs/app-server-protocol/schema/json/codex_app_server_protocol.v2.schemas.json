@@ -9281,6 +9281,14 @@
           "minimum": 0.0,
           "type": "integer"
         },
+        "invocations": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
         "messageSources": {
           "format": "uint64",
           "minimum": 0.0,

@@ -82,7 +82,11 @@ git diff rust-v0.173.0 HEAD
   approval instead of reporting a user rejection. Explicit declines and
   ordinary server elicitations keep their existing behavior.
 - The stock product analytics and OpenTelemetry export pipelines are absent.
-  Local tracing and per-launch feature-use accounting remain. Retained turns
+  Local tracing and per-launch feature-use accounting remain.
+  `featureUse/read` adds optional invocation counts for shell helpers,
+  filesystem, editing and UI helpers, directory and title changes,
+  exec repairs, wake-up requests and UI components.
+  Code Mode hosts can report helper use over gRPC. Retained turns
   also write private, content-free counter snapshots under
   `$CODEX_HOME/feature-use/v1`; this adds no RPC or rollout requirements.
 - The runtime does not load stock cloud configuration bundles or expose

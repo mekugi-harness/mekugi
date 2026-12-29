@@ -185,6 +185,7 @@ fn proto_figure_usage(usage: CodeModeFigureUsage) -> proto::FigureUsage {
         omitted: usage.omitted,
         receipts_omitted: usage.receipts_omitted,
         reports: usage.reports,
+        invocations: usage.invocations.into_iter().collect(),
     }
 }
 

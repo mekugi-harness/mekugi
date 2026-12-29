@@ -19,6 +19,7 @@ const MAX_PRELOAD_BINDING_CHARS: usize = 96;
 pub(super) fn install_globals(
     scope: &mut v8::PinScope<'_, '_>,
     tool_preloads: &[ToolPreload],
+    report_helpers: bool,
 ) -> Result<(), String> {
     let global = scope.get_current_context().global(scope);
     delete_global(scope, global, "console")?;
@@ -65,6 +66,11 @@ pub(super) fn install_globals(
     let replace_text_error = v8::Function::new(scope, replace_text_error_callback)
         .ok_or_else(|| "failed to create replaceText error callback".to_string())?;
     set_global(scope, global, "utils", replace_text_error.into())?;
+    if report_helpers {
+        let report = v8::Function::new(scope, super::callbacks::js_helper_callback)
+            .ok_or_else(|| "failed to create helper counter".to_string())?;
+        set_global(scope, global, "__reportHelper", report.into())?;
+    }
     let helpers = concat!(
         include_str!("settled.js"),
         "\n",
@@ -76,6 +82,7 @@ pub(super) fn install_globals(
         "\n}"
     );
     run_helpers(scope, helpers, "built-in JavaScript helpers")?;
+    delete_global(scope, global, "__reportHelper")?;
     for (index, preload) in tool_preloads.iter().enumerate() {
         let binding: String = preload
             .tool

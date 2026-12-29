@@ -151,6 +151,11 @@ impl<'a> Compiler<'a> {
                 .ok_or("Unknown control state")?;
             element.check_control(initial)?;
         }
+        *self
+            .program
+            .invocations
+            .entry(format!("ui.{kind}"))
+            .or_default() += 1;
         Ok(element)
     }
 

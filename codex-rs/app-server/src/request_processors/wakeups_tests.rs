@@ -21,6 +21,14 @@ async fn schedule_wakeup_from_js_defers_busy_turn_then_resumes_once() -> anyhow:
         .unwrap();
     let (mut processor, _outgoing) = test_processor(&test).await?;
     processor.state_db = Some(Arc::clone(&db));
+    let features = Arc::new(std::sync::Mutex::new(
+        crate::feature_use::FeatureUse::default(),
+    ));
+    let recorder = Arc::clone(&features);
+    assert!(test.codex.install_feature_use_recorder(
+        move |thread, fact| recorder.lock().unwrap().record(thread.to_string(), fact),
+        |_| Default::default(),
+    ));
     let mut changes = db.subscribe_wakeups();
     let initial = responses::mount_sse_once(
         &server,
@@ -131,6 +139,12 @@ text(await tools.schedule_wakeup({after:"24h", reason:"SSD metrics"}))"#,
         }
     }
     assert_eq!(receipts, ["schedule_wakeup", "scheduled_wakeup"]);
+    let thread = test.codex.agent_root_id().to_string();
+    let counts = features.lock().unwrap().read(vec![thread.clone()]);
+    assert_eq!(
+        counts[&thread].invocations,
+        std::collections::BTreeMap::from([("tool.schedule_wakeup".into(), 1)])
+    );
     let request = wake.single_request();
     assert!(request.has_content_kinds(&["scheduled_wakeup.internal_context"]));
     assert!(

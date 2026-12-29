@@ -92,7 +92,7 @@ tools.echo("late"); fs.rm("late");
         let scope = &mut v8::ContextScope::new(scope, context);
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
         let tool_name = ToolName::plain("echo");
-        globals::install_globals(scope, &[]).expect("install globals");
+        globals::install_globals(scope, &[], /*report_helpers*/ false).expect("install globals");
         scope.set_slot(RuntimeState {
             event_tx: event_tx.into(),
             pending_tool_calls: HashMap::new(),
@@ -178,7 +178,7 @@ fn ui_rejects_active_or_oversized_data_without_running_author_code() {
     v8::scope!(let scope, isolate);
     let context = v8::Context::new(scope, Default::default());
     let scope = &mut v8::ContextScope::new(scope, context);
-    globals::install_globals(scope, &[]).expect("globals");
+    globals::install_globals(scope, &[], /*report_helpers*/ false).expect("globals");
     let program = v8::String::new(scope, r#"
         let calls = 0;
         const trap = () => { calls++; return "bad" };
@@ -227,7 +227,7 @@ fn ui_help_returns_strings_without_host_output_or_coercion() {
     v8::scope!(let scope,isolate);
     let context = v8::Context::new(scope, Default::default());
     let scope = &mut v8::ContextScope::new(scope, context);
-    globals::install_globals(scope, &[]).expect("globals");
+    globals::install_globals(scope, &[], /*report_helpers*/ false).expect("globals");
     for (source, kind) in [
         ("ui.help()", None),
         ("ui.help('table')", Some("table")),

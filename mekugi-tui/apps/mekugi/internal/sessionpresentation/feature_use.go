@@ -48,6 +48,12 @@ func ReadNativeFeatureUse(ctx context.Context, thread string, descendants []stri
 }
 
 func addFeatureUse(u *observation.FeatureUse, other observation.FeatureUse) {
+	if len(other.Invocations) > 0 && u.Invocations == nil {
+		u.Invocations = make(map[string]uint64)
+	}
+	for key, n := range other.Invocations {
+		u.Invocations[key] += n
+	}
 	u.OutputDeduplicationBytes += other.OutputDeduplicationBytes
 	u.OutputDeduplicationTokens += other.OutputDeduplicationTokens
 	u.Compactions += other.Compactions

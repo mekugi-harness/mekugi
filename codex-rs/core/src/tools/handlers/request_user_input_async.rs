@@ -71,6 +71,7 @@ impl RequestUserInputAsyncHandler {
                 return Err(FunctionCallError::RespondToModel(err.into_message()));
             }
         };
+        session.record_invocations("questions", &call_id, args.invocations);
         let mut with_options = 0;
         let mut recommendations = 0;
         let mut preview_text_options = 0u64;

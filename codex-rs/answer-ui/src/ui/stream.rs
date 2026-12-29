@@ -21,7 +21,7 @@ pub struct StreamingCompiler {
     source: String,
     scanner: Scanner,
     syntax: Syntax,
-    program: Program,
+    pub(super) program: Program,
     view: View,
     stopped: bool,
     preview: Preview,
@@ -127,7 +127,7 @@ impl StreamingCompiler {
         self.view.recovered()
     }
 
-    pub(super) fn finish(self) -> Result<String, String> {
+    pub(super) fn finish(&self) -> Result<String, String> {
         if self.scanner.unit != Unit::Between
             || !self.view.at_root()
             || !self.source[self.scanner.start..]

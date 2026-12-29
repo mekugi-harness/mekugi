@@ -1,0 +1,22 @@
+    ── Session · Features ─────────────────────────────────── [×] ──
+
+    Followups             0            0                            
+    Messages              0            0                            
+                                                                    
+    Shell helpers      Self  Descendants                            
+    mcat                  3            0                            
+                                                                    
+    JS helpers         Self  Descendants                            
+    utils.replaceText     2            0                            
+                                                                    
+    Tools              Self  Descendants                            
+    cd                    0            1                            
+    repair                0            1                            
+    title                 1            0                            
+                                                                    
+    UI primitives      Self  Descendants                            
+    Badge                 2            3                            
+                                                                    
+    Figures            Self  Descendants                            
+
+    tab/⇧tab views · ↑↓ scroll · r refresh · ← back · esc close · 3…

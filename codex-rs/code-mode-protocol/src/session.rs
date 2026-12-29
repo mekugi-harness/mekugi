@@ -85,6 +85,8 @@ pub enum CodeModeOutputTruncation {
 /// Settings shared by every cell in one code-mode session.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CodeModeSessionOptions {
+    /// Return per-observation helper counts to native feature-use consumers.
+    pub report_helpers: bool,
     pub cell_execution_limits: CodeModeSessionCellExecutionLimits,
     pub output_truncation: CodeModeOutputTruncation,
     /// Interval for idle gRPC heartbeats. Zero disables them.

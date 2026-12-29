@@ -146,6 +146,7 @@ impl InProcessCodeModeSession {
             // A late full request runs with its own tools after cancellation.
         }
         Ok(runtime::CreateCellRequest {
+            report_helpers: self.options.report_helpers,
             output_truncation: self.options.output_truncation,
             enabled_tools: tools,
             tool_preloads: self.tool_preloads,

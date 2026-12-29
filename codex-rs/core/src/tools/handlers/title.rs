@@ -35,6 +35,11 @@ impl ToolExecutor<ToolInvocation> for Title {
         ToolInvocation: 'a,
     {
         Box::pin(async move {
+            invocation.session.record_invocations(
+                "title",
+                &invocation.call_id,
+                [("tool.title".into(), 1)].into(),
+            );
             let ToolPayload::Function { arguments } = &invocation.payload else {
                 return Err(FunctionCallError::RespondToModel(
                     "expected a function call".into(),

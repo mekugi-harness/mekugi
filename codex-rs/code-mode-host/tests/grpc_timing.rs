@@ -44,6 +44,7 @@ async fn execution_timing_includes_javascript_but_excludes_delayed_reads() -> Re
             max_pending_delegate_calls: None,
             cell_execution_limits: None,
             truncated_output_dir: None,
+            report_helpers: false,
             output_truncation: None,
         })
         .await?

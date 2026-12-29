@@ -40,8 +40,10 @@ pub struct ValidatedFigure {
     pub is_report: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CodeModeFigureUsage {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub invocations: std::collections::BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub help_index: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -89,6 +91,9 @@ impl CodeModeFigureUsage {
     }
 
     pub fn merge(&mut self, other: Self) {
+        for (key, n) in other.invocations {
+            *self.invocations.entry(key).or_default() += n;
+        }
         self.help_index = self.help_index.saturating_add(other.help_index);
         self.help_by_type = self.help_by_type.saturating_add(other.help_by_type);
         self.help_unknown = self.help_unknown.saturating_add(other.help_unknown);
