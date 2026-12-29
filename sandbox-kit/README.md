@@ -23,7 +23,7 @@ with passwordless `sudo`, Docker Engine) with toolchains matching
 - **Just 1.51.0**, **Python 3**, **`uv` 0.13.10** (for `just fmt` locked `ruff`), `kantei` 0.10.1, `kagami` 0.14.2, `togi` 0.1.3 (plus `mekugi-sync-harness-tools` for runtime prep updates), `ripgrep`, `clang`/`gcc`/`cmake`, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`
 - **Capabilities**: default compute (`4` vCPU, `8g` RAM via `resources@1`),
   optional Docker-in-Docker (`dockerd@1`, `privileged@1`), optional persistent
-  cache volumes (`volume@1` for Go modules, Cargo registry/git, Rust artifacts,
+  cache volumes (`volume@1` for Go builds, Cargo registry/git, Rust artifacts,
   Bun, and `uv`), and a scoped `network-policy@1` egress allowlist (Go,
   Cargo/rustup, GitHub/prebuilt V8, npm/Bun, PyPI, Ubuntu/Docker apt,
   Docker Hub, and GHCR)
@@ -91,10 +91,12 @@ sbx run docker.io/yusing/mekugi-dev:latest --cpus 8 --memory 16g .
 
 Or override the kit's `memory` argument directly with `--kit-arg memory=16g`.
 
-To test local edits to `sandbox-kit/` before publishing, pass the directory
-directly from the repository root:
+The image includes the Go modules pinned by the repository. To test or
+build the kit locally, stage the manifests in its build context first,
+as CI does. Run from the repository root:
 
 ```sh
+cp go.mod go.sum sandbox-kit/
 sbx run ./sandbox-kit .
 ```
 
@@ -113,11 +115,12 @@ annotation (the classic `docker` driver can drop manifest annotations):
 ```sh
 docker buildx create --name kit-builder --driver docker-container --bootstrap
 docker login
+cp go.mod go.sum sandbox-kit/
 docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.4.0 \
+  --tag docker.io/yusing/mekugi-dev:1.5.0 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -129,13 +132,14 @@ Override any pinned toolchain version at build time with `--build-arg`, using
 the kit argument name declared in `mekugi-dev.yaml`:
 
 ```sh
+cp go.mod go.sum sandbox-kit/
 docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.101.0 \
-  --tag docker.io/yusing/mekugi-dev:1.4.0 \
+  --tag docker.io/yusing/mekugi-dev:1.5.0 \
   --push
 ```
 

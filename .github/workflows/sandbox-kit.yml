@@ -4,11 +4,15 @@ on:
   push:
     branches: [main]
     paths:
+      - go.mod
+      - go.sum
       - sandbox-kit/**
       - .github/workflows/sandbox-kit.yml
   pull_request:
     branches: [main]
     paths:
+      - go.mod
+      - go.sum
       - sandbox-kit/**
       - .github/workflows/sandbox-kit.yml
   workflow_dispatch:
@@ -31,6 +35,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Stage locked Go dependencies for the kit build
+        run: cp go.mod go.sum sandbox-kit/
 
       - name: Test harness tool updater
         run: sh sandbox-kit/test-harness-tools.sh

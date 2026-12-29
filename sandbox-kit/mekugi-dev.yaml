@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 schemaVersion: "3"
 kind: workload
-version: "1.4.0"
+version: "1.5.0"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
@@ -164,7 +164,7 @@ capabilities:
   - type: com.docker.sandbox/volume@1
     optional: true
     config:
-      path: /home/agent/go/pkg/mod
+      path: /home/agent/.cache/go-build
       mode: "0755"
 
   - type: com.docker.sandbox/volume@1
@@ -213,7 +213,7 @@ capabilities:
             set -eu
             for d in \
               /home/agent/go/bin \
-              /home/agent/go/pkg/mod \
+              /home/agent/.cache/go-build \
               /home/agent/.cargo/registry \
               /home/agent/.cargo/git \
               /home/agent/.cache/rust/cas \

@@ -266,6 +266,11 @@ cargo build --offline --target-dir second
 test ! -s "$CARGO_CAS_LOG"
 SCRIPT
 
+# Bake the locked modules into the agent's default cache. Keep manifest
+# changes below the toolchain layers and the seed outside runtime mounts.
+COPY --chown=agent:agent go.mod go.sum /home/agent/.local/share/mekugi-go/
+RUN cd /home/agent/.local/share/mekugi-go && go mod download && go mod verify
+
 # Transition: runtimes predating dockerd@1 start the engine for this label.
 LABEL org.opencontainers.image.source="https://github.com/mekugi-harness/mekugi"
 LABEL org.opencontainers.image.licenses="MIT AND Apache-2.0"
