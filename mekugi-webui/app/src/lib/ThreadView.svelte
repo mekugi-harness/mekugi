@@ -182,7 +182,16 @@
       focusCurrentThread();
     }
   }
+  let content = $state<HTMLDivElement>();
+  // Selecting transcript text blurs the editor before the action is clicked.
+  let referenceInput: { field: Element; question?: string } | undefined;
+
   function trackFocus(event: Event) {
+    const target = event.target;
+    if (target instanceof Element && content?.contains(target)) {
+      const field = target.closest("#composer-text, [data-prompt] textarea, [data-prompt] input");
+      if (field) referenceInput = { field, question: currentQuestion?.key };
+    }
     if (event.target instanceof Element && event.target.closest("[data-thread-reader]")) {
       focusCurrentThread();
     } else hub.clearThreadFocus();
@@ -617,8 +626,43 @@
   });
 
   function addReference(text: string, description: string, source: string): boolean {
-    return composer?.addReference(text, description, source) ?? false;
+    const last = referenceInput?.field;
+    const active =
+      last && content?.contains(last) && referenceInput?.question === currentQuestion?.key
+        ? last
+        : undefined;
+    const answer = (
+      active?.closest("[data-prompt]") ?? content
+    )?.querySelector<HTMLTextAreaElement>("[data-prompt] textarea:enabled");
+    if (answer && active?.id !== "composer-text") {
+      answer.setRangeText(text, answer.selectionStart, answer.selectionEnd, "end");
+      answer.dispatchEvent(new Event("input", { bubbles: true }));
+      void tick().then(() => answer.focus());
+    } else if (!composer?.addReference(text, description, source)) return false;
+    if (narrow && panel === "details") panel = undefined;
+    return true;
   }
+
+  async function askSelection(text: string) {
+    const owner = machine;
+    const thread = displayed;
+    if (narrow && panel === "details") panel = undefined;
+    semantic.error = undefined;
+    const error = await semantic.sendInput(`/btw ${text}`);
+    if (error && semantic.machine === owner && semantic.threadId === thread) semantic.error = error;
+  }
+
+  const selectionActions = $derived(
+    activeStream.connection === "open"
+      ? {
+          reference: addReference,
+          ask:
+            !acpStream && semantic.machine === machine && semantic.threadId === displayed
+              ? askSelection
+              : undefined,
+        }
+      : undefined,
+  );
 
   setContext(uiHostActions, (action: UiHostAction) => {
     switch (action.kind) {
@@ -1028,7 +1072,10 @@
       role={oneOff ? "tabpanel" : undefined}
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
     >
-      <div class="thread-content @container flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        bind:this={content}
+        class="thread-content @container flex min-h-0 min-w-0 flex-1 flex-col"
+      >
         {#if !acpStream && semantic.hookReviewError}
           <div class="px-4 py-2">
             <Alert>{semantic.hookReviewError}</Alert>
@@ -1053,7 +1100,7 @@
                 onchanges={hasChanges ? openChanges : undefined}
                 hasSavedChange={hasChanges ? hasSavedChange : undefined}
                 onselect={openDetails}
-                onreference={activeStream.connection === "open" ? addReference : undefined}
+                {selectionActions}
               />
             </div>
             {#if !acpStream && preferences.liveDiff && stream.connection === "open"}
@@ -1270,13 +1317,7 @@
               {machine}
               onchanges={hasChanges ? openChanges : undefined}
               hasSavedChange={hasChanges ? hasSavedChange : undefined}
-              onreference={activeStream.connection === "open"
-                ? (text, description, source) => {
-                    if (!addReference(text, description, source)) return false;
-                    if (narrow) panel = undefined;
-                    return true;
-                  }
-                : undefined}
+              {selectionActions}
               onclose={() => {
                 void closeInspector();
                 selectedEntry = undefined;

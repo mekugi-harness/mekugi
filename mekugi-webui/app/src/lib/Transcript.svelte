@@ -20,7 +20,7 @@
   import { groupTools, activitySummary } from "./tool-activity";
   import Path from "./Path.svelte";
   import { preferences } from "./preferences.svelte";
-  import ReferenceSelection from "./ReferenceSelection.svelte";
+  import ReferenceSelection, { type SelectionActions } from "./ReferenceSelection.svelte";
   import TranscriptScrubber from "./TranscriptScrubber.svelte";
   import {
     extractLandmarks,
@@ -56,7 +56,7 @@
     jumps = 0,
     empty = "No messages yet.",
     onselect,
-    onreference,
+    selectionActions,
     onchanges,
     hasSavedChange,
     onhiddenhooks,
@@ -69,7 +69,7 @@
     jumps?: number;
     empty?: string;
     onselect?: (entry: Entry) => void;
-    onreference?: (text: string, description: string, source: string) => boolean;
+    selectionActions?: SelectionActions;
     onchanges?: (paths: string[]) => void;
     hasSavedChange?: (paths: string[]) => boolean;
     onhiddenhooks?: (count: number) => void;
@@ -1398,8 +1398,8 @@
       </div>
     </div>
   {/key}
-  {#if onreference}
-    <ReferenceSelection root={scroller} {onreference} />
+  {#if selectionActions}
+    <ReferenceSelection root={scroller} actions={selectionActions} />
   {/if}
   {#if landmarks.length >= 2}
     <TranscriptScrubber

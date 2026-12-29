@@ -290,6 +290,11 @@ Web links open in a new tab, while
 Markdown file and command output links open details from a connected live
 thread on the selected execution machine.
 
+Select text in the conversation or details and choose **Reference** to
+insert it into the current answer or note. Focus the composer instead to
+attach the selection to your message. In a native thread, **Ask in /btw**
+sends the selection as a side question immediately, leaving drafts alone.
+
 `/btw QUESTION` opens a separate answer dock. Repeat `/btw` for a follow-up.
 `/oneoff TASK` opens a work-capable fork with Main's current model and
 reasoning effort and a separate draft. Switch between **Main** and **One-off**

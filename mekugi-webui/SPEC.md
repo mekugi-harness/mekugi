@@ -101,8 +101,10 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   Workspace filters include nested worktrees, which are hidden from new
   thread suggestions.
   The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,
-  inline selection Reference, active-process bar with Stop,
-  and Retry/Edit/Discard recovery for rejected submissions.
+  active-process bar with Stop, and Retry/Edit/Discard recovery for
+  rejected submissions. Transcript and details selections offer Reference
+  for the active answer, note or composer. Native threads also offer
+  Ask in /btw to send the selection without touching the draft.
   The title, sidebar and workbench share a thread menu with Pin or Unpin,
   Rename, Fork (except Gemini and agents without fork support), Archive
   and Delete or Close when supported. List actions target their own row.

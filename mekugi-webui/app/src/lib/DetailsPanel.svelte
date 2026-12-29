@@ -15,7 +15,7 @@
   import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
-  import ReferenceSelection from "./ReferenceSelection.svelte";
+  import ReferenceSelection, { type SelectionActions } from "./ReferenceSelection.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
   import SourceDetails from "./SourceDetails.svelte";
   import { mcpToolEnvelope, streams } from "./stream.svelte";
@@ -29,7 +29,7 @@
     machine,
     thread,
     onclose,
-    onreference,
+    selectionActions,
     onchanges,
     hasSavedChange,
   }: {
@@ -38,7 +38,7 @@
     machine: Machine;
     thread: string;
     onclose: () => void;
-    onreference?: (text: string, description: string, source: string) => boolean;
+    selectionActions?: SelectionActions;
     onchanges?: (paths: string[]) => void;
     hasSavedChange?: (paths: string[]) => boolean;
   } = $props();
@@ -219,12 +219,12 @@
       <Button variant="quiet" size="sm" icon="close" label="Close details" onclick={onclose} />
     </div>
   </div>
-  {#if onreference}
+  {#if selectionActions}
     <ReferenceSelection
       root={content}
       description="dialog"
       source={link?.kind === "file" ? link.path : ""}
-      {onreference}
+      actions={selectionActions}
     />
   {/if}
   <div bind:this={content} class="min-h-0 flex-1 overflow-y-auto px-3 py-3 text-small">
