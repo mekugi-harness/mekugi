@@ -2219,6 +2219,15 @@ impl Session {
                     .turn_environments
                     .update_configured_selections(&updated.environments);
             }
+            let previous_cwd = state.session_configuration.cwd();
+            if updated.cwd() != previous_cwd {
+                let change = crate::state::PendingCwdChange {
+                    previous: previous_cwd.clone(),
+                    current: updated.cwd().clone(),
+                    progress: Default::default(),
+                };
+                state.pending_cwd_changes.push_back(change);
+            }
             state.session_configuration = updated;
             let explicit_service_tier = updates.step_settings.service_tier.is_some();
             let retry_failed_handoff = updates.host_acceptance_in_reply
@@ -2513,7 +2522,10 @@ impl Session {
                 &config,
             ) && state.active_disabled_plugin_ids == disabled_plugin_ids
             {
-                let hooks = self.hooks().reconfigured(hooks_config);
+                let hooks = self
+                    .hooks()
+                    .reconfigured(hooks_config)
+                    .bind_project_cwd(config.cwd.as_path());
                 self.services.hooks.store(Arc::new(hooks));
                 return;
             }

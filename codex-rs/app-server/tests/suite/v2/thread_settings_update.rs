@@ -747,13 +747,31 @@ async fn turn_start_settings_override_emits_thread_settings_updated() -> Result<
 #[test_case(r#"await fs.writeFile("result", "edited")"#; "filesystem")]
 #[test_case(r#"text(await tools.exec_command({cmd:"printf edited > result"}))"#; "shell")]
 #[tokio::test]
-async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> Result<()> {
+async fn cd_retargets_active_step_listing_and_resume(edit: &str) -> Result<()> {
     core_test_support::skip_if_remote!(Ok(()), "switches local projects");
     let server = responses::start_mock_server().await;
     let home = TempDir::new()?;
     let old = TempDir::new()?;
     let new = TempDir::new()?;
-    super::thread_revert::init_capture_workspace(new.path())?;
+    super::thread_revert::init_capture_workspace(old.path())?;
+    for args in [
+        vec!["commit", "--allow-empty", "-m", "initial"],
+        vec!["worktree", "add", "--detach", new.path().to_str().unwrap()],
+    ] {
+        let output = std::process::Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(old.path())
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+    }
     std::fs::write(old.path().join("AGENTS.md"), "Old project instructions.")?;
     std::fs::write(
         new.path().join("AGENTS.md"),
@@ -765,7 +783,7 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
         .write(home.path())?;
 
     let change = |id: &str, cwd: &std::path::Path| {
-        responses::ev_function_call(id, "switch_project", &json!({"cwd": cwd}).to_string())
+        responses::ev_custom_tool_call(id, "exec", &format!("cd({})", json!(cwd)))
     };
     let step = |id: &str, item| {
         responses::sse(vec![
@@ -788,7 +806,8 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
             const tmp = await tools.exec_command({cmd:'printf %s "$SESSION_TMP"'});
             await fs.writeFile(tmp.output + "/scratch", "temp");
             text(await fs.readFile(tmp.output + "/scratch", "utf8"));
-            const run = await tools.exec_command({cmd:"read answer", tty:true});
+            await tools.exec_command({cmd:"mkfifo gate"});
+            const run = await tools.exec_command({cmd:"read answer < gate", background:true});
             store("running", run.session_id);
         "#,
                 ),
@@ -800,18 +819,22 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
                     "exit",
                     "exec",
                     r#"
-            text(await tools.write_stdin({session_id:load("running"),chars:"ok\n"}));
+            await tools.exec_command({cmd:"echo ok > gate"});
+            text(await tools.wait_command({session_ids:[load("running")]}));
         "#,
                 ),
             ),
+            step("override", responses::ev_custom_tool_call("scoped", "exec",
+                &format!(r#"text(await tools.exec_command({{workdir:{}, cmd:"printf local > scoped; printf unrelated > " + {} + "/unrelated"}}))"#,
+                    json!(new.path()), json!(old.path())))),
             step("switch", change("move", new.path())),
             step(
                 "write",
                 responses::ev_custom_tool_call("edit", "exec", edit),
             ),
-            step("locked", change("back", old.path())),
+            step("same", change("same", std::path::Path::new("."))),
             answer("first"),
-            step("still-locked", change("retry", old.path())),
+            step("return", change("back", old.path())),
             answer("second"),
         ],
     )
@@ -843,18 +866,23 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
     )
     .await??;
     for (call, expected) in [
-        ("file", "Expected a project directory"),
+        ("file", "Expected a directory"),
         ("early", "shell commands"),
         ("move", new.path().to_str().expect("utf-8 temp path")),
-        ("back", "recorded workspace change"),
+        ("same", new.path().to_str().expect("utf-8 temp path")),
     ] {
-        let output = mock.function_call_output_text(call);
+        let output = mock
+            .requests()
+            .iter()
+            .flat_map(|r| r.input())
+            .find(|v| v["type"] == "custom_tool_call_output" && v["call_id"] == call)
+            .map(|v| v["output"].to_string());
         assert!(
             output.as_deref().is_some_and(|s| s.contains(expected)),
             "{call}: {output:?}"
         );
     }
-    let request = &mock.requests()[5];
+    let request = &mock.requests()[6];
     let context = request.message_input_texts("user").join("\n");
     assert!(context.contains(&format!("<cwd>{}</cwd>", new.path().display())));
     assert!(context.contains("Use the switched project convention."));
@@ -863,6 +891,31 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
         "edited"
     );
     assert!(!old.path().join("result").exists());
+    assert!(old.path().join("unrelated").exists());
+    let store = codex_change_history::ChangeHistoryStore::open_existing(
+        codex_protocol::shell_environment::change_history_path(
+            home.path(),
+            codex_protocol::ThreadId::from_string(&thread.id)?.into(),
+        ),
+    )?;
+    let ids = store
+        .list_entries()?
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect::<Vec<_>>();
+    let records = store.load_records(&ids)?;
+    let shell = records
+        .iter()
+        .find(|record| record.files.iter().any(|file| file.rel_path == "scoped"))
+        .context("workdir capture")?;
+    assert_eq!(shell.metadata.workspace_root, new.path().canonicalize()?);
+    assert_eq!(shell.files.len(), 1);
+    assert!(
+        !records
+            .iter()
+            .flat_map(|r| &r.files)
+            .any(|file| file.rel_path == "unrelated")
+    );
     mcp.shutdown_gracefully().await?;
 
     let mut mcp = app().build_initialized().await?;
@@ -911,16 +964,13 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
         vec![("move", old_canonical.as_path(), new_canonical.as_path())]
     );
     start_text_turn(&mut mcp, thread.id).await?;
+    let returned = read_thread_settings_updated(&mut mcp).await?;
+    assert_eq!(returned.thread_settings.cwd.as_path(), old.path());
     timeout(
         DEFAULT_TIMEOUT,
         mcp.read_stream_until_notification_message("turn/completed"),
     )
     .await??;
-    assert!(
-        mock.function_call_output_text("retry")
-            .expect("retry output")
-            .contains("recorded workspace change")
-    );
     Ok(())
 }
 

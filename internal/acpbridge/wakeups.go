@@ -70,7 +70,7 @@ func (b *Bridge) loadWakeupsAndCwds() {
 			for _, rec := range parsed.Sessions {
 				aid := strings.TrimSpace(rec.AgentID)
 				sid := strings.TrimSpace(rec.SessionID)
-				cwd := filepath.Clean(strings.TrimSpace(rec.Cwd))
+				cwd := filepath.Clean(rec.Cwd)
 				if aid == "" || sid == "" || !filepath.IsAbs(cwd) {
 					continue
 				}
@@ -211,7 +211,7 @@ func (b *Bridge) recordSessionWakeup(key sessionKey, alarm SessionWakeup) {
 }
 
 func (b *Bridge) recordSessionCwd(key sessionKey, cwd string) {
-	cleaned := filepath.Clean(strings.TrimSpace(cwd))
+	cleaned := filepath.Clean(cwd)
 	if !filepath.IsAbs(cleaned) {
 		return
 	}

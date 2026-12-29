@@ -61,6 +61,10 @@ pub enum StartHookTarget {
     SessionStart {
         source: SessionStartSource,
     },
+    CwdChanged {
+        previous_cwd: AbsolutePathBuf,
+        turn_id: String,
+    },
     SubagentStart {
         turn_id: String,
         agent_id: String,
@@ -72,14 +76,16 @@ impl StartHookTarget {
     fn event_name(&self) -> HookEventName {
         match self {
             Self::SessionStart { .. } => HookEventName::SessionStart,
+            Self::CwdChanged { .. } => HookEventName::CwdChanged,
             Self::SubagentStart { .. } => HookEventName::SubagentStart,
         }
     }
 
-    fn matcher_input(&self) -> &str {
+    fn matcher_input(&self) -> Option<&str> {
         match self {
-            Self::SessionStart { source } => source.as_str(),
-            Self::SubagentStart { agent_type, .. } => agent_type.as_str(),
+            Self::SessionStart { source } => Some(source.as_str()),
+            Self::CwdChanged { .. } => None,
+            Self::SubagentStart { agent_type, .. } => Some(agent_type.as_str()),
         }
     }
 }
@@ -128,15 +134,17 @@ impl SessionStartProgress {
 
 pub(crate) fn preview(
     handlers: &[ConfiguredHandler],
+    origin: Option<&std::path::Path>,
     request: &SessionStartRequest,
     progress: Option<&SessionStartProgress>,
 ) -> Vec<HookRunSummary> {
     dispatcher::select_handlers(
         handlers,
         request.target.event_name(),
-        Some(request.target.matcher_input()),
+        request.target.matcher_input(),
     )
     .into_iter()
+    .filter(|handler| dispatcher::eligible_in_cwd(handler, origin, request.cwd.as_path()))
     .filter(|handler| !progress.is_some_and(|state| state.result(handler).is_some()))
     .map(|handler| dispatcher::running_summary(&handler))
     .collect()
@@ -151,7 +159,7 @@ pub(crate) async fn run(
     let matched = dispatcher::select_handlers(
         &engine.handlers,
         request.target.event_name(),
-        Some(request.target.matcher_input()),
+        request.target.matcher_input(),
     );
     if matched.is_empty() {
         return SessionStartOutcome {
@@ -184,6 +192,22 @@ pub(crate) async fn run(
                 }
             };
             (input, turn_id)
+        }
+        StartHookTarget::CwdChanged {
+            previous_cwd,
+            turn_id,
+        } => {
+            let input = crate::schema::CwdChangedCommandInput {
+                session_id: request.session_id.to_string(),
+                turn_id: turn_id.clone(),
+                transcript_path: NullableString::from_path(request.transcript_path.clone()),
+                previous_cwd: previous_cwd.display().to_string(),
+                cwd: request.cwd.display().to_string(),
+                hook_event_name: "CwdChanged".to_string(),
+                model: request.model.clone(),
+                permission_mode: request.permission_mode.clone(),
+            };
+            (serde_json::json!(input), Some(turn_id))
         }
         StartHookTarget::SubagentStart {
             turn_id: subagent_turn_id,
@@ -277,9 +301,9 @@ pub(crate) async fn run(
     }
 }
 
-/// Interprets completed `SessionStart` and `SubagentStart` hook runs.
+/// Interprets startup and cwd-change context hooks.
 ///
-/// The two events have different input payloads but share most output
+/// These events have different input payloads but share most output
 /// handling: hook JSON can emit warnings/context, invalid JSON-looking stdout
 /// fails, and plain stdout becomes model context. Only `SessionStart` honors
 /// `continue:false`; `SubagentStart` stays context-injection-only.
@@ -306,17 +330,9 @@ fn parse_completed(
             Some(0) => {
                 let trimmed_stdout = run_result.stdout.trim();
                 if trimmed_stdout.is_empty() {
-                } else if let Some(parsed) = match handler.event_name {
-                    HookEventName::SessionStart => {
-                        output_parser::parse_session_start(&run_result.stdout)
-                    }
-                    HookEventName::SubagentStart => {
-                        output_parser::parse_subagent_start(&run_result.stdout)
-                    }
-                    event_name => {
-                        panic!("expected start hook event, got {event_name:?}")
-                    }
-                } {
+                } else if let Some(parsed) =
+                    output_parser::parse_session_start(&run_result.stdout, handler.event_name)
+                {
                     if let Some(system_message) = parsed.universal.system_message {
                         entries.push(HookOutputEntry {
                             kind: HookOutputEntryKind::Warning,
@@ -352,6 +368,9 @@ fn parse_completed(
                     entries.push(HookOutputEntry {
                         kind: HookOutputEntryKind::Error,
                         text: match handler.event_name {
+                            HookEventName::CwdChanged => {
+                                "hook returned invalid cwd change JSON output"
+                            }
                             HookEventName::SessionStart => {
                                 "hook returned invalid session start JSON output"
                             }
@@ -439,6 +458,38 @@ mod tests {
     use crate::engine::HandlerRunResult;
     use crate::output_spill::AdditionalContext;
     use crate::output_spill::AdditionalContextLimit;
+
+    #[test]
+    fn cwd_changed_does_not_retarget_project_commands() {
+        let global = handler_for(HookEventName::CwdChanged);
+        let mut local = global.clone();
+        local.source = codex_protocol::protocol::HookSource::Project;
+        local.source_path = test_path_buf("/repo/.codex/hooks.json").abs().into();
+        let handlers = [global.clone(), local];
+        let mut request = super::SessionStartRequest {
+            session_id: codex_protocol::ThreadId::new(),
+            cwd: test_path_buf("/other").abs(),
+            transcript_path: None,
+            model: "test".into(),
+            permission_mode: "default".into(),
+            target: super::StartHookTarget::CwdChanged {
+                previous_cwd: test_path_buf("/repo").abs(),
+                turn_id: "turn".into(),
+            },
+        };
+        let other = request.cwd.clone();
+        let global_only = [super::dispatcher::running_summary(&global)];
+        assert_eq!(super::preview(&handlers, None, &request, None), global_only);
+        request.cwd = test_path_buf("/repo").abs();
+        assert_eq!(
+            super::preview(&handlers, Some(other.as_path()), &request, None),
+            global_only
+        );
+        assert_eq!(
+            super::preview(&handlers, Some(request.cwd.as_path()), &request, None).len(),
+            2
+        );
+    }
 
     #[test]
     fn plain_stdout_becomes_model_context() {

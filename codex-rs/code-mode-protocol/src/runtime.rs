@@ -154,6 +154,9 @@ pub enum RuntimeResponse {
         /// Server mode includes the diagnostic in the already-budgeted content and
         /// supplies an independently bounded copy here for logging; do not append it again.
         error_text: Option<String>,
+        /// Directory change requested by a successful cell. Applied only by the live caller.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        requested_cwd: Option<String>,
         /// Time between completion and retrieval when the result was buffered.
         #[serde(default, skip_serializing_if = "Duration::is_zero")]
         result_buffered_for: Duration,

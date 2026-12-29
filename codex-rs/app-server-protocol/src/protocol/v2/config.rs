@@ -698,6 +698,9 @@ pub struct ManagedHooksRequirements {
     #[serde(rename = "SessionStart")]
     #[ts(rename = "SessionStart")]
     pub session_start: Vec<ConfiguredHookMatcherGroup>,
+    #[serde(rename = "CwdChanged", default)]
+    #[ts(rename = "CwdChanged")]
+    pub cwd_changed: Vec<ConfiguredHookMatcherGroup>,
     #[serde(rename = "SessionEnd", default)]
     #[ts(rename = "SessionEnd")]
     pub session_end: Vec<ConfiguredHookMatcherGroup>,

@@ -47,7 +47,7 @@ history; legacy sessions are refused before edits change.
 also undoes eligible [recorded changes](agent-tools.md#captured-changes)
 from the selected point onward, including descendant agents' changes.
 For example, if the agent edits a file and then runs a formatter in a
-session started at a Git worktree root, Revert can undo both records.
+Git worktree, Revert can undo both records.
 It does not restore the entire workspace to an earlier state.
 
 Without eligible edits, only Keep is available. Incomplete undo evidence

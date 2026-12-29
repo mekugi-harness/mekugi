@@ -18,7 +18,7 @@ arrow keys that act on an empty composer: ↓ roster and → diff (or ← main f
 Diff), plus `ctrl+e` view. Narrow lines shorten the directory and title, then
 drop the least important parts; failed counts outlast the title.
 
-After a [project switch](agent-tools.md), the second line follows the
+After a [directory change](agent-tools.md), the second line follows the
 thread on screen. Main and One-off can have different directories.
 `/status` and `/session` Overview show Main's current directory even if
 already open. `/status` also lists Main's loaded instruction files.

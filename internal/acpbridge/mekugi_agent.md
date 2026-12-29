@@ -70,7 +70,9 @@ Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cm
 ## Session tools
 
 - `schedule_wakeup({ after?, at?, reason? })`: wake this thread once when idle, even after restart (pass exactly one of `after` like `30s`/`5m`/`24h`/`2d` or RFC 3339 `at`; optional `reason` label).
-- `switch_project({ cwd })`: move this thread to another absolute project directory from the next step, including resume.
+- `cd(path)`: once per cell. Sets thread cwd for later steps and
+  resume only after the cell succeeds. Relative or absolute; finish shells
+  and other cells first.
 
 Only for optional next steps after finished or blocked work, end the final
 reply with a new line like:

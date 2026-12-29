@@ -212,6 +212,7 @@ fn append_hook_events(existing: &mut HookEventsToml, incoming: HookEventsToml) -
         pre_compact,
         post_compact,
         session_start,
+        cwd_changed,
         session_end,
         user_prompt_submit,
         subagent_start,
@@ -229,6 +230,7 @@ fn append_hook_events(existing: &mut HookEventsToml, incoming: HookEventsToml) -
     changed |= append_vec(&mut existing.pre_compact, pre_compact);
     changed |= append_vec(&mut existing.post_compact, post_compact);
     changed |= append_vec(&mut existing.session_start, session_start);
+    changed |= append_vec(&mut existing.cwd_changed, cwd_changed);
     changed |= append_vec(&mut existing.session_end, session_end);
     changed |= append_vec(&mut existing.user_prompt_submit, user_prompt_submit);
     changed |= append_vec(&mut existing.subagent_start, subagent_start);

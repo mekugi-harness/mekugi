@@ -74,6 +74,7 @@ pub(crate) enum RuntimeEvent {
         pauses_cell_deadline: bool,
     },
     Result {
+        requested_cwd: Option<String>,
         fs_disposition: codex_code_mode_protocol::FsDisposition,
         stored_value_writes: HashMap<String, Arc<JsonValue>>,
         error_text: Option<String>,
@@ -158,6 +159,7 @@ pub(super) struct RuntimeState {
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     enabled_tools: ToolCatalog,
     next_tool_call_id: u64,
+    requested_cwd: Option<String>,
     exit_requested: bool,
     deferred_errors: Vec<String>,
     omitted_deferred_errors: usize,
@@ -216,6 +218,7 @@ fn run_runtime(
         stored_value_writes: HashMap::new(),
         enabled_tools: config.enabled_tools,
         next_tool_call_id: 1,
+        requested_cwd: None,
         exit_requested: false,
         deferred_errors: Vec::new(),
         omitted_deferred_errors: 0,
@@ -226,6 +229,7 @@ fn run_runtime(
             &event_tx,
             HashMap::new(),
             Some(error_text),
+            None,
             codex_code_mode_protocol::FsDisposition::Rollback,
         );
         return;
@@ -351,6 +355,9 @@ fn send_scope_result(
         event_tx,
         stored_value_writes,
         combined_error,
+        scope
+            .get_slot_mut::<RuntimeState>()
+            .and_then(|s| s.requested_cwd.take()),
         fs_disposition,
     );
 }
@@ -359,9 +366,11 @@ fn send_result(
     event_tx: &RuntimeEventSender,
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     error_text: Option<String>,
+    requested_cwd: Option<String>,
     fs_disposition: codex_code_mode_protocol::FsDisposition,
 ) {
     let _ = event_tx.blocking_send(RuntimeEvent::Result {
+        requested_cwd: requested_cwd.filter(|_| error_text.is_none()),
         fs_disposition,
         stored_value_writes,
         error_text,

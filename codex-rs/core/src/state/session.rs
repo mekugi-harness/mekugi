@@ -71,6 +71,13 @@ impl ReasoningEffortPin {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct PendingCwdChange {
+    pub previous: codex_utils_absolute_path::AbsolutePathBuf,
+    pub current: codex_utils_absolute_path::AbsolutePathBuf,
+    pub progress: Arc<codex_hooks::SessionStartProgress>,
+}
+
 /// Persistent, session-scoped state previously stored directly on `Session`.
 pub(crate) struct SessionState {
     pub(crate) question_id_high_water_mark: u64,
@@ -124,6 +131,7 @@ pub(crate) struct SessionState {
     pub(crate) shell_snapshot_prewarm: Option<AbortOnDropHandle<()>>,
     pub(crate) current_time_reminder: CurrentTimeReminderState,
     pub(crate) active_connector_selection: HashSet<String>,
+    pub(crate) pending_cwd_changes: VecDeque<PendingCwdChange>,
     pub(crate) pending_session_start_sources: VecDeque<(
         codex_hooks::SessionStartSource,
         Arc<codex_hooks::SessionStartProgress>,
@@ -176,6 +184,7 @@ impl SessionState {
             shell_snapshot_prewarm: None,
             current_time_reminder: CurrentTimeReminderState::default(),
             active_connector_selection: HashSet::new(),
+            pending_cwd_changes: VecDeque::new(),
             pending_session_start_sources: VecDeque::new(),
             initial_settings_pending: true,
         }

@@ -41,7 +41,7 @@ git diff rust-v0.173.0 HEAD
   not require a separate Codex executable.
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
-  `schedule_wakeup`, `switch_project`). Async questions and messages are
+  `schedule_wakeup`). Async questions, messages and `cd(path)` are
   nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
   sibling `codex-code-mode-host` for bundled ACP sessions. It persists
   structured execution receipts in `<figure_dir>/receipts/`. Async
@@ -109,10 +109,12 @@ git diff rust-v0.173.0 HEAD
 - Native app-server publishes explicit command and file-change decisions with
   `item/approval/updated` and retains them on their transcript item, separate
   from execution results. Older history without a decision remains readable.
-- The `switch_project` tool changes a local thread's working directory
-  for subsequent steps and resume, including shell evidence discovery.
-  It requires idle commands and cells and no recorded workspace change
-  in this thread. Directory changes reach sidebar clients via the existing
+- Code Mode's `cd(path)` changes a local thread's working directory for
+  subsequent steps and resume after a successful cell, including after
+  edits. It requires idle commands and cells. The native `CwdChanged`
+  hook receives the previous and current directory before model work.
+  Compact and stop hooks use the current directory even within a turn.
+  Directory changes reach sidebar clients via the existing
   experimental `thread/settings/updated` notification, even without a
   transcript subscription. Its nullable `instructionSources` contains
   the loaded paths on workspace changes, or an empty list to clear them.
@@ -155,8 +157,10 @@ git diff rust-v0.173.0 HEAD
   deadlines pause, and async questions hold model continuation while Away. A
   new user message or an accepted prompt answer clears the mode.
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
-  runs in sessions started at a Git worktree root compare private Git
-  trees across the command's execution. Verified Git transitions, such
+  runs compare private Git trees for the launch checkout, including
+  explicit workdirs. Undo checks recorded checkout identities before
+  writing to the original paths. Older records without checkout evidence
+  remain readable but cannot authorize writes. Verified Git transitions, such
   as adding a linked worktree or rebasing, do not create edit receipts
   or enter rewind. Other changes in the same command remain eligible.
   Comparisons skip sockets, named
@@ -460,6 +464,9 @@ git diff rust-v0.173.0 HEAD
   `SESSION_TMP`, and appends it to `PATH` (reported via `on_path="true"` on
   `<session_tmp>`). The native skills extension uses the local `skills-mgr`
   catalog where configured and otherwise retains stock skill discovery.
+  Changing directory preserves managed discovery without transferring
+  command trust. Managed updates can send only differences against a
+  visible developer catalog, retaining complete snapshots for reset.
 - Model requests reuse repeated tool output and source text without replacing
   the original retained records, preferring a single-base unified diff over
   fragmented multi-segment references when savings stay within a bounded

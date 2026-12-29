@@ -26,7 +26,7 @@ pub use engine::dispatcher::hook_execution_mode_label;
 pub use engine::dispatcher::hook_handler_type_label;
 pub use events::common::SubagentHookContext;
 /// Hook event names as they appear in hooks JSON and config files.
-pub const HOOK_EVENT_NAMES: [&str; 14] = [
+pub const HOOK_EVENT_NAMES: [&str; 15] = [
     "PreModelRequest",
     "PostModelRequest",
     "PreToolUse",
@@ -35,6 +35,7 @@ pub const HOOK_EVENT_NAMES: [&str; 14] = [
     "PreCompact",
     "PostCompact",
     "SessionStart",
+    "CwdChanged",
     "SessionEnd",
     "UserPromptSubmit",
     "SubagentStart",
@@ -113,6 +114,7 @@ pub fn hook_event_key_label(event_name: HookEventName) -> &'static str {
         HookEventName::PreModelRequest => "pre_model_request",
         HookEventName::PostModelRequest => "post_model_request",
         HookEventName::SessionStart => "session_start",
+        HookEventName::CwdChanged => "cwd_changed",
         HookEventName::SessionEnd => "session_end",
         HookEventName::UserPromptSubmit => "user_prompt_submit",
         HookEventName::SubagentStart => "subagent_start",

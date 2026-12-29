@@ -376,6 +376,7 @@ message ExecutionTerminated {}
 
 message ExecutionCompleted {
   optional string error_text = 1;
+  optional string requested_cwd = 2;
 }
 
 message ToolDefinition {

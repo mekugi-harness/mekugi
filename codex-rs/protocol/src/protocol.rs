@@ -1955,6 +1955,7 @@ pub enum HookEventName {
     PreCompact,
     PostCompact,
     SessionStart,
+    CwdChanged,
     SessionEnd,
     UserPromptSubmit,
     SubagentStart,

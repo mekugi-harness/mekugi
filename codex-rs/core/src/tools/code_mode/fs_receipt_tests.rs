@@ -221,6 +221,7 @@ fn handle_runtime_response_orders_fs_receipt_before_script_error() {
                 cell_id: CellId::new("cell-1".into()),
                 content_items: items,
                 error_text: Some("boom".into()),
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 code_mode_host_duration: Some(Duration::from_millis(10)),
                 figure_usage: Default::default(),

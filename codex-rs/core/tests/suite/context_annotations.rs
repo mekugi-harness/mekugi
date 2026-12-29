@@ -244,12 +244,8 @@ Read "$first", $later and $later."#;
         test.submit_turn("Read `$parent` and @guide.txt.").await?;
 
         let input = response.single_request().input();
-        let attachment = input
-            .iter()
-            .find(|item| item["content"][0]["text"] == "Tool context: context.attachments")
-            .expect("source attachment");
         let mut previews = codex_protocol::source_frame::SourcePreviews::default();
-        let receipts = previews.receipts(attachment["content"][1]["text"].as_str().unwrap());
+        let receipts = previews.receipts(source_attachment(&input));
         let bodies = receipts
             .iter()
             .map(|receipt| {
@@ -342,6 +338,198 @@ impl ExtensionEventSink for CatalogWarningSink {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_refreshes_managed_skills_and_runs_only_destination_context_hooks() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    core_test_support::skip_if_remote!(Ok(()), "requires local cwd");
+    let server = start_mock_server().await;
+    let mut steps = Vec::new();
+    for (id, source) in [
+        ("failed", "cd('next'); throw Error('failed')"),
+        ("noop", "cd('.')"),
+        ("enter", "cd('next')"),
+        ("leave", "cd('..')"),
+    ] {
+        steps.push(sse(vec![
+            ev_response_created(id),
+            ev_custom_tool_call(id, "exec", source),
+            ev_completed(id),
+        ]));
+    }
+    steps.push(sse(vec![ev_completed("done")]));
+    let responses = mount_sse_sequence(&server, steps).await;
+    let (warning_tx, _warnings) = std::sync::mpsc::channel();
+    let mut extensions = ExtensionRegistryBuilder::<Config>::with_event_sink(Arc::new(
+        CatalogWarningSink(warning_tx),
+    ));
+    codex_skills_extension::install(&mut extensions, |config| SkillsExtensionConfig {
+        include_instructions: config.include_skill_instructions,
+        catalog_deltas_enabled: true,
+        omit_descriptions: false,
+        max_context_tokens: None,
+        bundled_skills_enabled: false,
+        cloud_skill_enabled: false,
+    });
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            let script = home.join("on_cd.py");
+            std::fs::write(
+                &script,
+                r#"import json, pathlib, sys
+data = json.load(sys.stdin)
+assert data["hook_event_name"] == "CwdChanged"
+assert pathlib.Path.cwd() == pathlib.Path(data["cwd"])
+print("directory transition: " + data["previous_cwd"] + " -> " + data["cwd"])
+"#,
+            )
+            .unwrap();
+            std::fs::write(
+                home.join("hooks.json"),
+                serde_json::json!({"hooks":{"CwdChanged":[{"hooks":[{
+                    "type":"command", "command":format!("python3 {}", script.display())
+                }]}]}})
+                .to_string(),
+            )
+            .unwrap();
+        })
+        .with_config(|config| {
+            config.active_project.trust_level = Some(TrustLevel::Trusted);
+            let _ = config.features.enable(Feature::CodeModeOnly);
+            core_test_support::hooks::trust_discovered_hooks(config);
+        })
+        .with_workspace_setup(|cwd, _| async move {
+            for root in [cwd.clone(), cwd.join("next")] {
+                let skills = root.join(".agents/skills");
+                for name in ["common", "conditional"] {
+                    let dir = skills.join(name);
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(
+                        dir.join("SKILL.md"),
+                        format!("---\nname: {name}\ndescription: unique-{name} description\n---\n"),
+                    )?;
+                }
+                let condition = if cwd == root {
+                    "false"
+                } else {
+                    "touch unexpected-command"
+                };
+                std::fs::write(
+                    root.join(".skills-mgr.json"),
+                    serde_json::json!({"schema_revision":3,"skills":{
+                        "common":{"enabled":true}, "conditional":{"enabled":condition}
+                    }})
+                    .to_string(),
+                )?;
+            }
+            Ok(())
+        })
+        .with_extensions(Arc::new(extensions.build()))
+        .build(&server)
+        .await?;
+    test.submit_turn("Change directories.").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 5);
+    let root = test.cwd_path().canonicalize()?;
+    let next = root.join("next");
+    for (index, request) in requests.iter().enumerate() {
+        let text = request.message_input_texts("developer").join("\n");
+        assert_eq!(
+            text.matches("## Host skills (replaces").count(),
+            1,
+            "step {index}"
+        );
+        assert!(!text.contains("No host skills are currently available"));
+        assert!(text.contains("unique-common description"));
+        assert!(!text.contains("unique-conditional description"));
+        assert_eq!(
+            text.matches("directory transition:").count(),
+            index.saturating_sub(2),
+            "step {index}"
+        );
+        if index == 3 {
+            assert!(text.contains(&format!(
+                "directory transition: {} -> {}",
+                root.display(),
+                next.display()
+            )));
+        }
+    }
+    assert!(!next.join("unexpected-command").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_updates_compact_and_stop_hook_directories() -> Result<()> {
+    use core_test_support::responses::ev_function_call;
+
+    skip_if_no_network!(Ok(()));
+    core_test_support::skip_if_remote!(Ok(()), "requires local cwd");
+    let server = start_mock_server().await;
+    let _responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("move"),
+                ev_custom_tool_call("enter", "exec", "cd('next'); text('queued')"),
+                ev_completed("move"),
+            ]),
+            sse(vec![
+                ev_response_created("reset"),
+                ev_function_call("reset", "new_context", "{}"),
+                ev_completed("reset"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            let script = home.join("record.py");
+            std::fs::write(&script, r#"import json, pathlib, sys
+event = json.load(sys.stdin)
+assert pathlib.Path.cwd() == pathlib.Path(event["cwd"])
+with pathlib.Path(__file__).with_name("events").open("a") as log:
+    print(event["hook_event_name"], event["cwd"], file=log)
+"#).unwrap();
+            let group = serde_json::json!([{"hooks":[{"type":"command","command":format!("python3 \"{}\"", script.display())}]}]);
+            std::fs::write(home.join("hooks.json"), serde_json::json!({"hooks":{
+                "SessionStart":group, "PreCompact":group, "PostCompact":group, "Stop":group
+            }}).to_string()).unwrap();
+        })
+        .with_config(|config| {
+            core_test_support::hooks::trust_discovered_hooks(config);
+            config.features.enable(Feature::TokenBudget).unwrap();
+            config.features.enable(Feature::CodeModeOnly).unwrap();
+        })
+        .with_workspace_setup(|cwd, _| async move {
+            std::fs::create_dir(cwd.join("next"))?;
+            Ok(())
+        })
+        .build(&server).await?;
+    test.submit_turn("Move and reset.").await?;
+    let root = test.cwd_path().canonicalize()?;
+    let next = root.join("next");
+    let root = root.display();
+    let next = next.display();
+    assert_eq!(
+        std::fs::read_to_string(test.codex_home_path().join("events"))?,
+        format!(
+            "SessionStart {root}\nPreCompact {next}\nPostCompact {next}\nSessionStart {next}\nStop {next}\n"
+        )
+    );
+    Ok(())
+}
+
+fn source_attachment(items: &[serde_json::Value]) -> &str {
+    items
+        .iter()
+        .find(|item| item["content"][0]["text"] == "Tool context: context.attachments")
+        .and_then(|item| item["content"][1]["text"].as_str())
+        .expect("source attachment")
+}
+
 async fn check_managed_skill_catalog(
     trust: TrustLevel,
     max_context_tokens: Option<NonZeroUsize>,
@@ -373,6 +561,13 @@ async fn check_managed_skill_catalog(
         cloud_skill_enabled: false,
     });
     let test = test_codex()
+        // The default mock server returns an empty model list. Keep the
+        // bundled skills section without overriding its config provenance.
+        .with_models_manager(Arc::new(codex_models_manager::manager::StaticModelsManager::new(
+            /*auth_manager*/ None,
+            codex_models_manager::bundled_models_response()?,
+            codex_models_manager::ModelOrigin::ExplicitConfig,
+        )))
         .with_model("gpt-6.2-sol")
         .with_config(move |config| {
             config.active_project.trust_level = Some(trust);
@@ -503,18 +698,11 @@ async fn check_managed_skill_catalog(
     if cfg!(unix) {
         assert!(test.cwd_path().join("managed-condition-ran").exists());
     }
-    let selected = requests[0].body_json();
-    let outputs = selected["input"]
-        .as_array()
-        .expect("responses input")
-        .iter()
-        .filter(|item| item["type"] == "function_call_output")
-        .filter_map(|item| item["output"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let selected = requests[0].input();
+    let outputs = source_attachment(&selected);
     assert_eq!(outputs.matches("current managed body").count(), 1);
     assert_eq!(outputs.matches("manager-only reference body").count(), 1);
-    assert!(!selected.to_string().contains("stale local body"));
+    assert!(!outputs.contains("stale local body"));
     Ok(())
 }
 
@@ -642,11 +830,7 @@ async fn output_deduplication_projects_sources_only_in_model_requests() -> Resul
                         .any(|part| part["text"].as_str() == Some(input))
                 }))
         );
-        let sources = items
-            .iter()
-            .filter_map(|item| item["output"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let sources = source_attachment(&items);
         assert_eq!(sources.matches(&body).count(), 1);
         assert!(sources.contains("[identical to @first.txt above]"));
         assert!(!sources.contains("not reacquired"));

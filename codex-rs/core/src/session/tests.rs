@@ -5596,7 +5596,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         mcp_handler_cache: Default::default(),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
-            Default::default(),
         ),
         elicitations: crate::elicitation::ElicitationService::new(),
         hooks: arc_swap::ArcSwap::from_pointee(hooks),
@@ -7311,7 +7310,6 @@ where
         mcp_handler_cache: Default::default(),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
-            Default::default(),
         ),
         elicitations: crate::elicitation::ElicitationService::new(),
         hooks: arc_swap::ArcSwap::from_pointee(hooks),

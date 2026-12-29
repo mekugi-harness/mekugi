@@ -36,6 +36,7 @@ pub(super) fn install_globals(
     let generated_image = helper_function(scope, "generatedImage", generated_image_callback)?;
     let store = helper_function(scope, "store", store_callback)?;
     let load = helper_function(scope, "load", load_callback)?;
+    let cd = helper_function(scope, "cd", super::callbacks::cd_callback)?;
     let exit = helper_function(scope, "exit", exit_callback)?;
 
     for name in ["tools", "ALL_TOOLS"] {
@@ -53,6 +54,7 @@ pub(super) fn install_globals(
     set_global(scope, global, "generatedImage", generated_image.into())?;
     set_global(scope, global, "store", store.into())?;
     set_global(scope, global, "load", load.into())?;
+    set_global(scope, global, "cd", cd.into())?;
     set_global(scope, global, "exit", exit.into())?;
 
     // fs.js replaces this callback with the declared API before any cell code runs.

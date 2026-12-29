@@ -192,6 +192,7 @@ pub(crate) fn matcher_pattern_for_event(
         | HookEventName::PostCompact => matcher,
         HookEventName::PreModelRequest
         | HookEventName::PostModelRequest
+        | HookEventName::CwdChanged
         | HookEventName::UserPromptSubmit
         | HookEventName::Stop
         | HookEventName::Interrupt => None,

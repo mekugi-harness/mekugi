@@ -105,6 +105,117 @@ fn pending_at(
 }
 
 #[test]
+fn undo_rejects_missing_and_reused_checkout_even_with_matching_bytes() {
+    let f = Fixture::new();
+    let linked = f.ws.join("wt");
+    fs::create_dir(&linked).unwrap();
+    fs::write(linked.join(".git"), "gitdir: ../git/worktrees/wt").unwrap();
+    let record = f.record(
+        "root",
+        "edit",
+        ChangeSourceKind::AgentFs,
+        vec![pending(&linked, "result", Some(b"before"), Some(b"after"))],
+    );
+    let undo = || {
+        f.mutate(
+            MutationDirection::Revert,
+            std::slice::from_ref(&record.id),
+            &[],
+        )
+    };
+    fs::rename(&linked, f.ws.join("removed")).unwrap();
+    assert!(
+        undo()
+            .unwrap_err()
+            .to_string()
+            .contains("original checkout")
+    );
+    assert!(!linked.exists());
+    fs::create_dir(&linked).unwrap();
+    fs::write(linked.join(".git"), "gitdir: ../git/worktrees/wt").unwrap();
+    fs::write(linked.join("result"), "after").unwrap();
+    assert!(
+        undo()
+            .unwrap_err()
+            .to_string()
+            .contains("original checkout")
+    );
+    assert_eq!(fs::read(linked.join("result")).unwrap(), b"after");
+}
+
+#[test]
+fn deferred_edits_reject_a_new_nested_checkout_and_unbound_legacy_history() {
+    let f = Fixture::new();
+    fs::create_dir(f.ws.join(".git")).unwrap();
+    let nested = f.ws.join("sub");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("file"), "after").unwrap();
+    let record = f.record(
+        "t1",
+        "edit",
+        ChangeSourceKind::AgentFs,
+        vec![pending(&f.ws, "sub/file", Some(b"before"), Some(b"after"))],
+    );
+    let capture = crate::CapturedEvidence::new(record.files, None, Vec::new());
+    fs::create_dir(nested.join(".git")).unwrap();
+    assert!(f.store.rollback_captured(&capture).is_err());
+    let published = f
+        .store
+        .record_captured(record.metadata, capture, None)
+        .unwrap();
+    assert!(
+        f.mutate(
+            MutationDirection::Revert,
+            std::slice::from_ref(&published.id),
+            &[]
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(nested.join("file")).unwrap(), b"after");
+    fs::remove_dir(nested.join(".git")).unwrap();
+    let mut legacy = serde_json::to_value(&published).unwrap();
+    legacy.as_object_mut().unwrap().remove("checkouts");
+    let legacy = serde_json::from_value(legacy).unwrap();
+    assert!(
+        f.store
+            .validate_workspace_mutation(MutationDirection::Revert, &[legacy])
+            .is_err()
+    );
+    f.mutate(MutationDirection::Revert, &[published.id], &[])
+        .unwrap();
+    assert_eq!(fs::read(nested.join("file")).unwrap(), b"before");
+}
+
+#[test]
+fn removed_checkout_with_no_net_change_does_not_block_another_undo() {
+    let f = Fixture::new();
+    let linked = f.ws.join("wt");
+    fs::create_dir(&linked).unwrap();
+    fs::write(linked.join(".git"), "gitdir: ../git/worktrees/wt").unwrap();
+    fs::write(f.ws.join("live"), "edit").unwrap();
+    let edit = f.record(
+        "t1",
+        "create",
+        ChangeSourceKind::AgentFs,
+        vec![
+            pending(&linked, "temp", None, Some(b"data")),
+            pending(&f.ws, "live", None, Some(b"edit")),
+        ],
+    );
+    let revert = f.record(
+        "t1",
+        "remove",
+        ChangeSourceKind::AgentFs,
+        vec![pending(&linked, "temp", Some(b"data"), None)],
+    );
+    fs::rename(&linked, f.ws.join("removed")).unwrap();
+    f.mutate(MutationDirection::Revert, &[edit.id, revert.id], &[])
+        .unwrap();
+    assert!(!f.ws.join("live").exists());
+    assert!(!linked.exists());
+}
+
+#[test]
 fn warm_totals_distinguish_coverage_and_reject_missing_or_corrupt_evidence() {
     let fixture = Fixture::new();
     let mut record = fixture.record(
@@ -814,32 +925,6 @@ fn revert_refuses_to_follow_replacement_symlink() {
         .expect_err("symlink");
     assert!(matches!(err, ChangeHistoryError::DriftConflict { .. }));
     assert_eq!(fs::read(&shared).expect("read shared"), b"new\n");
-}
-
-#[test]
-fn workspace_change_is_thread_scoped_and_survives_revert() {
-    let f = Fixture::new();
-    let mut scratch = pending(&f.ws, "scratch", None, Some(b"tmp"));
-    scratch.scope = ChangeScope::Ephemeral;
-    let mut external = pending(&f.ws, "../external", None, Some(b"outside"));
-    external.scope = ChangeScope::External;
-    f.record("t1", "temp", ChangeSourceKind::AgentFs, vec![scratch]);
-    f.record("t1", "other", ChangeSourceKind::AgentFs, vec![external]);
-    f.record(
-        "t2",
-        "write",
-        ChangeSourceKind::AgentFs,
-        vec![pending(&f.ws, "file", None, Some(b"new"))],
-    );
-    f.record(
-        "t2",
-        "undo",
-        ChangeSourceKind::MchangesRevert,
-        vec![pending(&f.ws, "file", Some(b"new"), None)],
-    );
-    let reopened = ChangeHistoryStore::open_existing(f.store.root()).unwrap();
-    assert!(!reopened.has_workspace_change("t1").unwrap());
-    assert!(reopened.has_workspace_change("t2").unwrap());
 }
 
 #[test]

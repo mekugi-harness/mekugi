@@ -117,22 +117,27 @@ func (b *Bridge) imageMessages(key sessionKey) (AgentConfig, string, []string) {
 }
 
 // Async messages survive a subsequent error in the same cell.
-func receiptMessages(raw []byte) string {
+func receiptEffects(raw []byte) (string, string) {
 	var items []struct {
+		To       string `json:"to"`
 		Type     string `json:"type"`
 		Delivery string `json:"delivery"`
 		Text     string `json:"text"`
 	}
 	if json.Unmarshal(raw, &items) != nil {
-		return ""
+		return "", ""
 	}
 	var messages []string
+	var cwd string
 	for _, item := range items {
+		if item.Type == "projectSwitch" {
+			cwd = item.To
+		}
 		if item.Type == "agentMessage" && item.Delivery == "async" && item.Text != "" {
 			messages = append(messages, item.Text)
 		}
 	}
-	return strings.Join(messages, "\n\n")
+	return strings.Join(messages, "\n\n"), cwd
 }
 
 // Match extractMcpEnvelope and detectMcpMeta in the ACP projection. Resolve

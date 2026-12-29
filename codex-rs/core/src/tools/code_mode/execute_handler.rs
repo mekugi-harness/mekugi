@@ -216,6 +216,7 @@ impl CodeModeExecuteHandler {
                 .await;
         }
         super::emit_media_items(&exec, &call_id, &response).await;
+        step_context.request_cd(&call_id, &response);
         let (output, figure_usage) = handle_runtime_response_with_usage(
             &step_context.settings.model_info,
             response,

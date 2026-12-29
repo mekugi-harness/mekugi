@@ -114,6 +114,7 @@ impl codex_code_mode::CodeModeSession for WaitTestSession {
                 codex_code_mode::RuntimeResponse::Result {
                     code_mode_host_duration: None,
                     figure_usage: Default::default(),
+                    requested_cwd: None,
                     result_buffered_for: std::time::Duration::ZERO,
                     error_text: Some(format!("exec cell {cell_id} not found")),
                     cell_id,

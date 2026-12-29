@@ -561,6 +561,7 @@ fn runtime_response(
         runtime::CellEvent::Completed {
             content_items,
             error_text,
+            requested_cwd,
             result_buffered_for,
         } => {
             let (content_items, figure_usage) = rendered_items(
@@ -573,6 +574,7 @@ fn runtime_response(
                 cell_id: cell_id.clone(),
                 content_items,
                 error_text,
+                requested_cwd,
                 result_buffered_for,
                 code_mode_host_duration: None,
                 figure_usage,
@@ -633,7 +635,7 @@ fn missing_cell_response(
 ) -> Result<RuntimeResponse, String> {
     let error_text = format!("exec cell {cell_id} not found");
     let mut output = OutputCollector::new(mode);
-    let event = take_completed_event(&mut output, Some(error_text));
+    let event = take_completed_event(&mut output, None, Some(error_text));
     runtime_response(
         &cell_id,
         event,

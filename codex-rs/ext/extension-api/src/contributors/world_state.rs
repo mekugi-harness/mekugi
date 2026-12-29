@@ -106,6 +106,33 @@ pub struct WorldStateSectionContribution {
 }
 
 impl WorldStateSectionContribution {
+    /// Render a smaller incremental update only against a known visible base
+    /// from the same section and role. Snapshot storage always keeps full text.
+    pub fn instruction_diff(
+        previous_text: &str,
+        current_text: &str,
+        notice: &str,
+        replacement: &str,
+    ) -> Option<String> {
+        const MIN_DIFF_SAVING_BYTES: usize = 128;
+        if current_text.len() < MIN_DIFF_SAVING_BYTES {
+            return None;
+        }
+        let diff = similar::TextDiff::configure()
+            .algorithm(similar::Algorithm::Patience)
+            .diff_lines(previous_text, current_text);
+        let changes = diff.unified_diff().context_radius(1).to_string();
+        let changes = changes.trim_end_matches('\n');
+        if changes.is_empty() {
+            return None;
+        }
+        let diff_body = format!("{notice}\n\n```diff\n{changes}\n```");
+        if diff_body.len().saturating_add(MIN_DIFF_SAVING_BYTES) <= replacement.len() {
+            Some(diff_body)
+        } else {
+            None
+        }
+    }
     /// Return a replacement snapshot and/or fragment. A missing snapshot retains the
     /// previous section state; a missing fragment emits no model-visible update. A null
     /// snapshot removes the section from persisted state.

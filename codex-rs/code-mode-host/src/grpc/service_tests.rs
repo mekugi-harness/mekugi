@@ -333,7 +333,10 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
                         })),
                     }],
                     outcome: Some(proto::execution_outcome::Outcome::Completed(
-                        proto::ExecutionCompleted { error_text: None },
+                        proto::ExecutionCompleted {
+                            requested_cwd: None,
+                            error_text: None
+                        },
                     )),
                 }
             )),
@@ -756,6 +759,7 @@ async fn server_output_budgets_follow_exec_wait_and_terminate_over_grpc() {
         };
         let expected_text = if execution_id == "failed" {
             let Some(proto::execution_outcome::Outcome::Completed(proto::ExecutionCompleted {
+                requested_cwd: None,
                 error_text: Some(diagnostic),
             })) = &last.outcome
             else {

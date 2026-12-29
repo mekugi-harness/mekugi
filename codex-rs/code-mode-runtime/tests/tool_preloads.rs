@@ -108,6 +108,7 @@ fn result(cell_id: CellId, outcome: Result<&str, &str>) -> RuntimeResponse {
         cell_id,
         content_items,
         error_text,
+        requested_cwd: None,
         result_buffered_for: Duration::ZERO,
         code_mode_host_duration: None,
     }
@@ -177,6 +178,7 @@ async fn preloads_follow_the_session_and_the_current_cells_tool_binding() {
                     text: expected.to_string(),
                 }],
                 error_text: None,
+                requested_cwd: None,
                 result_buffered_for: std::time::Duration::ZERO,
                 code_mode_host_duration: None,
             }

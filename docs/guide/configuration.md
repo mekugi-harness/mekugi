@@ -244,7 +244,11 @@ Captures exclude prompts, patches, and credentials.
 - **Instructions:** wrapped sessions disable `/goal`.
   In a trusted local workspace with a project or global `skills-mgr` selection,
   the manager's catalog replaces Codex's stock skill catalog. Catalog conditions
-  can run external commands, so trust only workspaces you control.
+  can run external commands only in the trusted directory. Changing
+  directories keeps managed inventory without extending that trust.
+  A trusted `CwdChanged` hook receives `previous_cwd` and `cwd` and can
+  supply destination context before the next model request. A shell
+  override or no-op doesn't trigger it. It doesn't rerun `SessionStart`.
   You can disable the `skills-mgr` catalog injection hook for Mekugi and remove
   the old `skills.include_instructions = false` workaround. Set it to `false`
   only if you want to hide the automatic catalog.

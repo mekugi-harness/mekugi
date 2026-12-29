@@ -10,7 +10,6 @@ use codex_extension_api::WorldStateSectionContribution;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::TrustedManagedSkillsWorkspace;
 use crate::catalog::SkillCatalog;
 use crate::catalog_delta::CatalogDelta;
 use crate::catalog_delta::CatalogUsage;
@@ -526,12 +525,8 @@ pub(crate) async fn render_world_state_sections(
         .and_then(|environment| {
             crate::ManagedSkills::for_turn(context.input.turn_store, environment)
         });
-    let trusted = context
-        .input
-        .turn_store
-        .get::<TrustedManagedSkillsWorkspace>();
-    let managed = match manager.as_ref().zip(trusted.as_deref()) {
-        Some((manager, trusted)) => match manager.catalog(trusted).await {
+    let managed = match &manager {
+        Some(manager) => match manager.catalog().await {
             Ok(catalog) => catalog,
             Err(message) => {
                 (context.warning_emitter)(message);
@@ -606,11 +601,9 @@ pub(crate) async fn render_world_state_sections(
                 } else {
                     Some(catalog_body.to_owned())
                 };
-                return host_skills_world_state_section(
+                return crate::world_state::managed_skills_section(
                     body,
-                    /*include_instructions*/ true,
-                    &Default::default(),
-                    Box::new(|| {}),
+                    context.input.previous_world_state.and_then(|state| state.get(crate::world_state::HOST_SKILLS_WORLD_STATE_ID)),
                 );
             }
             context.build_world_state_section(catalog, &mut remaining)

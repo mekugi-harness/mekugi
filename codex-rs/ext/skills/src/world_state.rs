@@ -146,6 +146,15 @@ pub(crate) fn cloud_skills_world_state_section(
     )
 }
 
+fn skills_fragment(body: String) -> RenderedWorldStateFragment {
+    RenderedWorldStateFragment::new(
+        "developer",
+        (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
+        input_text(body),
+    )
+    .with_metadata(ContentItemMetadata::skills())
+}
+
 fn skills_world_state_section(
     id: &'static str,
     state: CatalogSnapshot,
@@ -189,14 +198,7 @@ fn skills_world_state_section(
 
         (
             Some(snapshot.clone()),
-            Some(
-                RenderedWorldStateFragment::new(
-                    "developer",
-                    (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
-                    input_text(body.to_string()),
-                )
-                .with_metadata(ContentItemMetadata::skills()),
-            ),
+            Some(skills_fragment(body.to_owned())),
         )
     });
     match retained_body {
@@ -206,6 +208,81 @@ fn skills_world_state_section(
         None => contribution,
     }
 }
+
+/// Keep the complete catalog in the snapshot. A delta is usable only while
+/// its original developer catalog remains in the model's visible prefix.
+pub(crate) fn managed_skills_section(
+    body: Option<String>,
+    previous: Option<&serde_json::Value>,
+) -> WorldStateSectionContribution {
+    let anchor = previous.and_then(managed_anchor);
+    let section = WorldStateSectionContribution::new(HOST_SKILLS_WORLD_STATE_ID, move |prior| {
+        if let PreviousWorldStateSection::Known(previous) = prior
+            && previous["managed"] == true
+            && previous.get("body").and_then(serde_json::Value::as_str) == body.as_deref()
+        {
+            return (Some(previous.clone()), None);
+        }
+        let mut snapshot = json!({"body": body, "includeInstructions": true, "managed": true});
+        let mut update = None;
+        if let PreviousWorldStateSection::Known(previous) = prior {
+            let old = previous.get("body").and_then(serde_json::Value::as_str);
+            if previous["managed"] == true
+                && let (Some(old), Some(current)) = (old, body.as_deref())
+                && let Some(diff) = WorldStateSectionContribution::instruction_diff(
+                    old,
+                    current,
+                    "\n## Host skills update\nApply to the previous host skills catalog:",
+                    current,
+                )
+            {
+                snapshot["base"] = json!(managed_anchor(previous));
+                update = Some(format!("{diff}\n"));
+            }
+        } else if body.is_none() && matches!(prior, PreviousWorldStateSection::Absent) {
+            return (Some(snapshot), None);
+        }
+        let fragment = skills_fragment(
+            update
+                .or_else(|| body.clone())
+                .unwrap_or_else(|| NO_HOST_SKILLS_BODY.to_owned()),
+        );
+        (Some(snapshot), Some(fragment))
+    });
+    let Some(anchor) = anchor else { return section };
+    section.with_retained_fragment_matcher(move |role, text| {
+        role == "developer"
+            && text
+                .split(SKILLS_INSTRUCTIONS_OPEN_TAG)
+                .skip(1)
+                .any(|part| {
+                    part.split_once(SKILLS_INSTRUCTIONS_CLOSE_TAG)
+                        .is_some_and(|(body, _)| {
+                            blake3::hash(body.as_bytes()).to_hex().as_str() == anchor
+                        })
+                })
+    })
+}
+
+fn managed_anchor(snapshot: &serde_json::Value) -> Option<String> {
+    if snapshot["managed"] != true {
+        return None;
+    }
+    snapshot
+        .get("base")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            snapshot
+                .get("body")
+                .and_then(serde_json::Value::as_str)
+                .map(|body| blake3::hash(body.as_bytes()).to_hex().to_string())
+        })
+}
+
+#[cfg(test)]
+#[path = "managed_world_state_tests.rs"]
+mod managed_world_state_tests;
 
 pub(crate) fn host_skills_world_state_section(
     body: Option<String>,

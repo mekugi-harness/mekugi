@@ -26,6 +26,8 @@ pub struct HookEventsToml {
     pub post_compact: Vec<MatcherGroup>,
     #[serde(rename = "SessionStart", default)]
     pub session_start: Vec<MatcherGroup>,
+    #[serde(rename = "CwdChanged", default)]
+    pub cwd_changed: Vec<MatcherGroup>,
     #[serde(rename = "SessionEnd", default)]
     pub session_end: Vec<MatcherGroup>,
     #[serde(rename = "UserPromptSubmit", default)]
@@ -51,6 +53,7 @@ impl HookEventsToml {
             pre_compact,
             post_compact,
             session_start,
+            cwd_changed,
             session_end,
             user_prompt_submit,
             subagent_start,
@@ -66,6 +69,7 @@ impl HookEventsToml {
             && pre_compact.is_empty()
             && post_compact.is_empty()
             && session_start.is_empty()
+            && cwd_changed.is_empty()
             && session_end.is_empty()
             && user_prompt_submit.is_empty()
             && subagent_start.is_empty()
@@ -84,6 +88,7 @@ impl HookEventsToml {
             pre_compact,
             post_compact,
             session_start,
+            cwd_changed,
             session_end,
             user_prompt_submit,
             subagent_start,
@@ -100,6 +105,7 @@ impl HookEventsToml {
             pre_compact,
             post_compact,
             session_start,
+            cwd_changed,
             session_end,
             user_prompt_submit,
             subagent_start,
@@ -113,12 +119,12 @@ impl HookEventsToml {
         .sum()
     }
 
-    pub fn into_matcher_groups(mut self) -> [(HookEventName, Vec<MatcherGroup>); 14] {
+    pub fn into_matcher_groups(mut self) -> [(HookEventName, Vec<MatcherGroup>); 15] {
         self.matcher_groups_mut()
             .map(|(event, groups)| (event, std::mem::take(groups)))
     }
 
-    pub fn matcher_groups_mut(&mut self) -> [(HookEventName, &mut Vec<MatcherGroup>); 14] {
+    pub fn matcher_groups_mut(&mut self) -> [(HookEventName, &mut Vec<MatcherGroup>); 15] {
         use HookEventName as Event;
 
         [
@@ -130,6 +136,7 @@ impl HookEventsToml {
             (Event::PreCompact, &mut self.pre_compact),
             (Event::PostCompact, &mut self.post_compact),
             (Event::SessionStart, &mut self.session_start),
+            (Event::CwdChanged, &mut self.cwd_changed),
             (Event::SessionEnd, &mut self.session_end),
             (Event::UserPromptSubmit, &mut self.user_prompt_submit),
             (Event::SubagentStart, &mut self.subagent_start),

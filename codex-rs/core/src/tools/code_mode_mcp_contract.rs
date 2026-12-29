@@ -6,10 +6,9 @@ use codex_tools::ToolSpec;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::handlers::view_image_spec::create_view_image_tool;
 
+pub use codex_tools::code_mode_mcp_contract::resolve_cd;
 pub use codex_tools::code_mode_mcp_contract::schedule_wakeup_tool_spec;
-pub use codex_tools::code_mode_mcp_contract::switch_project_tool_spec;
 pub use codex_tools::code_mode_mcp_contract::validate_schedule_wakeup_args;
-pub use codex_tools::code_mode_mcp_contract::validate_switch_project_args;
 pub use codex_tools::code_mode_mcp_contract::wait_tool_spec;
 
 /// Tools available inside the built-in MCP server's JavaScript cells.

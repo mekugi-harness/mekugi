@@ -3,6 +3,7 @@ package acpbridge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -1239,10 +1240,13 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 				reconciledFlags = flags
 			}
 			if !receipt.empty() || len(reconciledOpts) > 0 || len(reconciledFlags) > 0 {
+				var receiptCwd string
 				b.mu.Lock()
 				if curSess, ok := b.sessions[key]; ok {
 					if !receipt.empty() {
-						curSess.attachReceiptLocked(sideEffect.receiptToolCallID, receipt)
+						if item := curSess.attachReceiptLocked(sideEffect.receiptToolCallID, receipt); item != nil && !isLoading {
+							receiptCwd = curSess.takeCwdChangeLocked(item)
+						}
 						if len(receipt.Items) > 0 {
 							if enriched, ok := injectFieldIntoJSONObject(paramMap["update"], "mekugiItems", receipt.Items); ok {
 								enrichedUpdate = enriched
@@ -1264,6 +1268,9 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 					}
 				}
 				b.mu.Unlock()
+				if receiptCwd != "" {
+					b.recordSessionCwd(key, receiptCwd)
+				}
 			}
 		}
 
@@ -1691,7 +1698,7 @@ func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, c
 				hasWorkdir := false
 				hasSession := false
 				for _, h := range srv.Headers {
-					if strings.EqualFold(h.Name, "X-Mekugi-Workdir") {
+					if strings.EqualFold(h.Name, "X-Mekugi-Workdir") || strings.EqualFold(h.Name, "X-Mekugi-Workdir-Base64") {
 						hasWorkdir = true
 					}
 					if strings.EqualFold(h.Name, "X-Mekugi-Acp-Session") {
@@ -1702,7 +1709,12 @@ func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, c
 					headers := make([]HTTPHeader, len(srv.Headers), len(srv.Headers)+2)
 					copy(headers, srv.Headers)
 					if resolvedCwd != "" && !hasWorkdir {
-						headers = append(headers, HTTPHeader{Name: "X-Mekugi-Workdir", Value: resolvedCwd})
+						// Keep the original header when HTTP can carry the exact path.
+						header := HTTPHeader{Name: "X-Mekugi-Workdir", Value: resolvedCwd}
+						if strings.TrimSpace(resolvedCwd) != resolvedCwd || strings.IndexFunc(resolvedCwd, func(r rune) bool { return r < ' ' || r > '~' }) >= 0 {
+							header = HTTPHeader{Name: "X-Mekugi-Workdir-Base64", Value: base64.StdEncoding.EncodeToString([]byte(resolvedCwd))}
+						}
+						headers = append(headers, header)
 					}
 					if acpSessionID != "" && !hasSession {
 						headers = append(headers, HTTPHeader{Name: "X-Mekugi-Acp-Session", Value: acpSessionID})

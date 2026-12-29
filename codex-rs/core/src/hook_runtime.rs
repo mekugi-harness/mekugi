@@ -155,20 +155,16 @@ pub(crate) async fn run_pending_session_start_hooks(
                 source: session_start_source,
             },
         };
+        let environments = sess.services.turn_environments.snapshot_now();
         let request = codex_hooks::SessionStartRequest {
             session_id: sess.session_id().into(),
-            #[allow(deprecated)]
-            cwd: turn_context.cwd.clone(),
+            cwd: tool_hook_cwd(&environments, turn_context),
             transcript_path: sess.hook_transcript_path().await,
             model: turn_context.model_info().slug.clone(),
             permission_mode: hook_permission_mode(turn_context.approval_policy()),
             target,
         };
-        let hooks = with_environment_hooks(
-            sess,
-            turn_context,
-            &turn_context.initial_environments.refresh_readiness(),
-        );
+        let hooks = with_environment_hooks(sess, turn_context, &environments);
         let preview_runs = hooks.preview_pending_session_start(&request, &progress);
         if cancellation_token.is_cancelled()
             && preview_runs
@@ -195,6 +191,36 @@ pub(crate) async fn run_pending_session_start_hooks(
     }
 
     false
+}
+
+#[tracing::instrument(skip_all)]
+pub(crate) async fn run_cwd_changed_hooks(
+    sess: &Arc<Session>,
+    step: &StepContext,
+    change: crate::state::PendingCwdChange,
+) -> bool {
+    let turn = &step.turn;
+    let hooks = with_environment_hooks(sess, turn, &step.environments);
+    let request = codex_hooks::SessionStartRequest {
+        session_id: sess.session_id().into(),
+        cwd: change.current,
+        transcript_path: sess.hook_transcript_path().await,
+        model: step.settings.model_info.slug.clone(),
+        permission_mode: hook_permission_mode(turn.approval_policy()),
+        target: StartHookTarget::CwdChanged {
+            previous_cwd: change.previous,
+            turn_id: turn.sub_id.clone(),
+        },
+    };
+    run_context_injecting_hook(
+        sess,
+        turn,
+        hooks.preview_pending_session_start(&request, &change.progress),
+        hooks.run_pending_session_start(request, Some(turn.sub_id.clone()), &change.progress),
+    )
+    .await
+    .record_additional_contexts(sess, turn)
+    .await
 }
 
 /// Runs matching `PreToolUse` hooks before a tool executes.
@@ -438,8 +464,7 @@ pub(crate) async fn run_turn_stop_hooks(
     let request = codex_hooks::StopRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
+        cwd: tool_hook_cwd(&step_context.environments, turn_context),
         transcript_path,
         model: turn_context.model_info().slug.clone(),
         permission_mode: hook_permission_mode(turn_context.approval_policy()),
@@ -561,21 +586,17 @@ pub(crate) async fn run_pre_compact_hooks(
     turn_context: &Arc<TurnContext>,
     trigger: CompactionTrigger,
 ) -> PreCompactHookOutcome {
+    let environments = sess.services.turn_environments.snapshot_now();
     let request = codex_hooks::PreCompactRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
         subagent: thread_spawn_subagent_hook_context(sess, turn_context),
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
+        cwd: tool_hook_cwd(&environments, turn_context),
         transcript_path: sess.hook_transcript_path().await,
         model: turn_context.model_info().slug.clone(),
         trigger: compaction_trigger_label(trigger).to_string(),
     };
-    let hooks = with_environment_hooks(
-        sess,
-        turn_context,
-        &turn_context.initial_environments.refresh_readiness(),
-    );
+    let hooks = with_environment_hooks(sess, turn_context, &environments);
     let preview_runs = hooks.preview_pre_compact(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -603,21 +624,17 @@ pub(crate) async fn run_post_compact_hooks(
     turn_context: &Arc<TurnContext>,
     trigger: CompactionTrigger,
 ) -> PostCompactHookOutcome {
+    let environments = sess.services.turn_environments.snapshot_now();
     let request = codex_hooks::PostCompactRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
         subagent: thread_spawn_subagent_hook_context(sess, turn_context),
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
+        cwd: tool_hook_cwd(&environments, turn_context),
         transcript_path: sess.hook_transcript_path().await,
         model: turn_context.model_info().slug.clone(),
         trigger: compaction_trigger_label(trigger).to_string(),
     };
-    let hooks = with_environment_hooks(
-        sess,
-        turn_context,
-        &turn_context.initial_environments.refresh_readiness(),
-    );
+    let hooks = with_environment_hooks(sess, turn_context, &environments);
     let preview_runs = hooks.preview_post_compact(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 

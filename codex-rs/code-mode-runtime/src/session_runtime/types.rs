@@ -83,6 +83,7 @@ pub(crate) enum CellEvent {
         /// independently of the observing request's output budget.
         error_text: Option<String>,
         /// Time the completed result spent waiting for an observer.
+        requested_cwd: Option<String>,
         result_buffered_for: Duration,
     },
     Terminated {

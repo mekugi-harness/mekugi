@@ -149,6 +149,7 @@ async fn interrupt_yields_execute_and_wait_without_stopping_the_cell() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "done".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         })
@@ -185,6 +186,7 @@ async fn execute_waits_for_nested_tool_during_yield_grace() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "done".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -274,6 +276,7 @@ async fn execute_and_wait_clamp_yield_grace_without_stopping_the_cell() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "done".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         })
@@ -330,6 +333,7 @@ async fn wait_waits_for_nested_tool_during_yield_grace() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "done".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         })
@@ -446,6 +450,7 @@ async fn tool_start_acknowledgement_reports_error_before_invocation() {
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: Some("startup failed".to_string()),
         }
@@ -643,6 +648,35 @@ async fn execute(service: &InProcessCodeModeSession, request: ExecuteRequest) ->
 }
 
 #[tokio::test]
+async fn cd_only_survives_successful_cell_completion() {
+    let service = InProcessCodeModeSession::new();
+    for (source, expected) in [
+        ("cd('relative')", Some("relative")),
+        ("cd('first'); cd('second')", None),
+        ("cd('lost'); throw Error('fail')", None),
+        ("cd(3)", None),
+    ] {
+        let RuntimeResponse::Result {
+            requested_cwd,
+            error_text,
+            ..
+        } = execute(
+            &service,
+            ExecuteRequest {
+                yield_time_ms: None,
+                ..execute_request(source)
+            },
+        )
+        .await
+        else {
+            panic!("expected completion")
+        };
+        assert_eq!(requested_cwd.as_deref(), expected, "{source}");
+        assert_eq!(error_text.is_some(), expected.is_none(), "{source}");
+    }
+}
+
+#[tokio::test]
 async fn synchronous_exit_returns_successfully() {
     let service = InProcessCodeModeSession::new();
 
@@ -665,6 +699,7 @@ async fn synchronous_exit_returns_successfully() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "before".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -750,6 +785,7 @@ throw {
                 content_items: vec![FunctionCallOutputContentItem::InputText {
                     text: "before".to_string(),
                 }],
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: None,
             },
@@ -773,6 +809,7 @@ throw {
                 content_items: vec![FunctionCallOutputContentItem::InputText {
                     text: "before".to_string(),
                 }],
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: None,
             },
@@ -842,6 +879,7 @@ text("after exit");
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "after tool".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: actual.result_buffered_for().unwrap(),
             error_text: None,
         })
@@ -862,6 +900,7 @@ text("after exit");
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "after tool".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -909,6 +948,7 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -922,6 +962,7 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "visible".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -935,6 +976,7 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "undefined".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -1018,6 +1060,7 @@ text(load("key"));
                     text: "null".to_string(),
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -1197,6 +1240,7 @@ async fn execute_to_pending_returns_completed_for_synchronous_results() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "done".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         })
@@ -1412,6 +1456,7 @@ text("done");
                 content_items: vec![FunctionCallOutputContentItem::InputText {
                     text: "done".to_string(),
                 }],
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: None,
             }
@@ -1595,6 +1640,7 @@ async fn global_scope_contains_only_allowed_items() {
         "add_content",
         "as_settled",
         "audio",
+        "cd",
         "content",
         "decodeURI",
         "decodeURIComponent",
@@ -1949,6 +1995,7 @@ assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2279,6 +2326,7 @@ text("after exit");
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "before exit".into(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: Some(
                 r#"replaceText: oldText not found (expected 1 match): "missing""#.to_string(),
@@ -2310,6 +2358,7 @@ async fn v8_console_is_not_exposed_on_global_this() {
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "false".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2353,6 +2402,7 @@ text(value);
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "jeudi 2 janvier \u{e0} 03:04:05".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2395,6 +2445,7 @@ text(formatter.format(new Date("2025-01-02T03:04:05Z")));
             content_items: vec![FunctionCallOutputContentItem::InputText {
                 text: "jeudi 2 janvier \u{e0} 03:04:05".to_string(),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2444,6 +2495,7 @@ text(JSON.stringify(returnsUndefined));
                     text: "[true,true,true]".to_string(),
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2481,6 +2533,7 @@ content(block);"#
             ]
             .map(|text| FunctionCallOutputContentItem::InputText { text: text.into() })
             .into(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2540,6 +2593,7 @@ async fn output_helpers_surface_input_errors() {
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: Some(error_text),
             }
@@ -2585,6 +2639,7 @@ audio({
                     audio_url: "data:audio/wav;base64,YXVkaW8=".to_string(),
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2619,6 +2674,7 @@ async fn audio_helper_rejects_non_data_urls() {
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: Some(
                     "Tool call failed: invalid audio output. Pass a base64 data URI instead"
@@ -2660,6 +2716,7 @@ content(block);
                     image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==".to_string(),
                     detail: Some(crate::ImageDetail::Original),
                 }; 2],
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: None,
             }
@@ -2701,6 +2758,7 @@ image({type: "image", data: "DaTa:image/png;base64,YQ==", mimeType: ""}, "LOW");
                     detail: Some(crate::ImageDetail::Low),
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2764,6 +2822,7 @@ async fn content_helper_forwards_mixed_mcp_blocks_in_order() {
                     text: blob.to_string()
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2831,6 +2890,7 @@ try { content(iterable); } catch (error) { text(error); }
                 .into_iter()
                 .map(|text| FunctionCallOutputContentItem::InputText { text: text.into() })
                 .collect(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2872,6 +2932,7 @@ for (const block of [
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2913,6 +2974,7 @@ generatedImage({
                     text: "generated image save hint".to_string(),
                 },
             ],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2952,6 +3014,7 @@ image(
                 image_url: "data:image/png;base64,AAA".to_string(),
                 detail: Some(crate::ImageDetail::Original),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -2990,6 +3053,7 @@ image(
                     image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==".to_string(),
                     detail: Some(crate::ImageDetail::High),
                 }],
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: None,
             }
@@ -3026,6 +3090,7 @@ image({
                 image_url: "data:image/png;base64,AAA".to_string(),
                 detail: Some(crate::ImageDetail::Low),
             }],
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -3061,6 +3126,7 @@ async fn image_helpers_reject_remote_urls() {
                         code_mode_host_duration: None,
                         cell_id: cell_id("1"),
                         content_items: Vec::new(),
+                        requested_cwd: None,
                         result_buffered_for: Duration::ZERO,
                         error_text: Some(
                             "Tool call failed: remote image URLs are not supported in tool outputs. Pass a base64 data URI instead".to_string(),
@@ -3098,6 +3164,7 @@ async fn image_helpers_reject_invalid_image_outputs() {
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: Some(
                     "Tool call failed: invalid image output. Pass a base64 data URI instead"
@@ -3135,6 +3202,7 @@ image({
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: Some("image detail must be one of: auto, low, high, original".to_string()),
         }
@@ -3172,6 +3240,7 @@ image({
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
+                requested_cwd: None,
                 result_buffered_for: Duration::ZERO,
                 error_text: Some(
                     "image expects a non-empty image URL string, an object with image_url and optional detail, or a raw MCP image block".to_string(),
@@ -3203,6 +3272,7 @@ async fn wait_reports_missing_cell_separately_from_runtime_results() {
             code_mode_host_duration: None,
             cell_id: cell_id("missing"),
             content_items: Vec::new(),
+            requested_cwd: None,
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec cell missing not found".to_string()),
         })

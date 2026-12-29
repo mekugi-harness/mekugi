@@ -13,7 +13,6 @@ const REPLACEMENT_NOTICE: &str =
 const DIFF_NOTICE: &str = "Apply this diff to the previously provided AGENTS.md instructions:";
 const UNCHANGED_NOTICE: &str = "The previously provided AGENTS.md instructions are unchanged.";
 const REMOVAL_NOTICE: &str = "The previously provided AGENTS.md instructions no longer apply.";
-const MIN_DIFF_SAVING_BYTES: usize = 128;
 
 /// The AGENTS.md instructions currently visible to the model.
 #[derive(Clone, Debug, Default)]
@@ -42,6 +41,22 @@ impl WorldStateSection for AgentsMdState {
 
     fn matches_legacy_fragment(role: &str, text: &str) -> bool {
         role == "user" && UserInstructions::matches_text(text)
+    }
+
+    fn has_current_retained_fragment_matcher(&self) -> bool {
+        self.instructions.is_some()
+    }
+
+    fn matches_retained_fragment(role: &str, text: &str) -> bool {
+        // A retained update alone cannot serve as a complete base.
+        Self::matches_legacy_fragment(role, text)
+            && text
+                .split_once("<INSTRUCTIONS>\n")
+                .is_some_and(|(_, body)| {
+                    ![DIFF_NOTICE, UNCHANGED_NOTICE, REMOVAL_NOTICE]
+                        .iter()
+                        .any(|notice| body.starts_with(notice))
+                })
     }
 
     fn render_diff(
@@ -93,20 +108,13 @@ fn render_updated_instructions(previous_text: Option<&str>, current_text: &str) 
     let Some(previous_text) = previous_text else {
         return replacement;
     };
-    let diff = similar::TextDiff::configure()
-        .algorithm(similar::Algorithm::Patience)
-        .diff_lines(previous_text, current_text);
-    let changes = diff.unified_diff().context_radius(1).to_string();
-    let changes = changes.trim_end_matches('\n');
-    if changes.is_empty() {
-        return replacement;
-    }
-    let diff_body = format!("{DIFF_NOTICE}\n\n```diff\n{changes}\n```");
-    if diff_body.len().saturating_add(MIN_DIFF_SAVING_BYTES) <= replacement.len() {
-        diff_body
-    } else {
-        replacement
-    }
+    codex_extension_api::WorldStateSectionContribution::instruction_diff(
+        previous_text,
+        current_text,
+        DIFF_NOTICE,
+        &replacement,
+    )
+    .unwrap_or(replacement)
 }
 
 #[cfg(test)]

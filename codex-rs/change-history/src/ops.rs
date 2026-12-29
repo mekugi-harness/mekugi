@@ -26,6 +26,47 @@ use crate::model::CoverageStatus;
 use crate::store::ChangeHistoryStore;
 use entries::{conflict, storage};
 
+// Resolve the closest checkout, not just any recorded ancestor. A newly
+// nested checkout must not inherit permission to undo edits in its parent.
+#[derive(Default)]
+struct LiveCheckouts(BTreeMap<PathBuf, Option<crate::model::CheckoutIdentity>>);
+
+impl LiveCheckouts {
+    fn verify(
+        &mut self,
+        path: &Path,
+        expected: Option<&BTreeMap<PathBuf, crate::model::CheckoutIdentity>>,
+    ) -> Result<(), ChangeHistoryError> {
+        let Some(expected) = expected else {
+            return Err(conflict(
+                path,
+                "no original checkout information in legacy history",
+            ));
+        };
+        for dir in path.ancestors().skip(1) {
+            if !self.0.contains_key(dir) {
+                let current = match crate::model::CheckoutIdentity::read(dir) {
+                    Ok(identity) => Some(identity),
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                    Err(err) => return Err(conflict(dir, err.to_string())),
+                };
+                self.0.insert(dir.to_owned(), current);
+            }
+            let live = self.0[dir].as_ref();
+            if live != expected.get(dir) {
+                return Err(conflict(
+                    dir,
+                    "original checkout is missing or has been replaced",
+                ));
+            }
+            if live.is_some() {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Direction for mutating the workspace from retained change evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MutationDirection {
@@ -205,7 +246,9 @@ impl ChangeHistoryStore {
             });
         }
         let mut transitions = Vec::with_capacity(evidence.files.len());
+        let mut live = LiveCheckouts::default();
         for file in &evidence.files {
+            live.verify(&file.abs_path, evidence.checkouts.as_ref())?;
             if !file.coverage.is_complete()
                 || matches!(file.before, FileState::Unknown)
                 || matches!(file.after, FileState::Unknown)
@@ -300,6 +343,21 @@ impl ChangeHistoryStore {
         let transitions = compose_mutation_transitions(self, records, path_filters)?;
         if transitions.is_empty() {
             return Err(ChangeHistoryError::NoMatchingPaths);
+        }
+        // Only validate retained targets in this selection. Never substitute the
+        // caller's cwd or recreate a vanished worktree as a plain directory.
+        let selected: HashSet<_> = transitions
+            .iter()
+            .filter(|tr| tr.before != tr.after)
+            .map(|tr| tr.abs_path.as_path())
+            .collect();
+        let mut live = LiveCheckouts::default();
+        for record in records {
+            for file in &record.files {
+                if selected.contains(file.abs_path.as_path()) {
+                    live.verify(&file.abs_path, record.checkouts.as_ref())?;
+                }
+            }
         }
         self.plan_transitions(direction, transitions, records)
     }

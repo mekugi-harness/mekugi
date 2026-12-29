@@ -751,6 +751,7 @@ fn append_matcher_groups(
                         codex_protocol::protocol::HookEventName::PreToolUse
                             | codex_protocol::protocol::HookEventName::PostToolUse
                             | codex_protocol::protocol::HookEventName::SessionStart
+                            | codex_protocol::protocol::HookEventName::CwdChanged
                             | codex_protocol::protocol::HookEventName::UserPromptSubmit
                             | codex_protocol::protocol::HookEventName::SubagentStart
                     ) {
@@ -1686,6 +1687,7 @@ mod tests {
             HookEventName::PreToolUse,
             HookEventName::PostToolUse,
             HookEventName::SessionStart,
+            HookEventName::CwdChanged,
             HookEventName::UserPromptSubmit,
             HookEventName::SubagentStart,
         ] {

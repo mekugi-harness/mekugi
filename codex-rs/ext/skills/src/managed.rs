@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,6 +15,27 @@ pub struct TrustedManagedSkillsWorkspace(pub AbsolutePathBuf);
 
 pub(crate) struct ManagedHostCatalog;
 
+// Listing evaluates process-free predicates at the destination, but an
+// external command there has no inherited execution grant.
+struct InventoryOnly;
+
+impl skills_mgr::QueryAuthority for InventoryOnly {
+    fn check_read(&self, _path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn execute(
+        &self,
+        _cwd: &Path,
+        _executable: &Path,
+        _args: &[String],
+        _capture: bool,
+    ) -> std::io::Result<(i32, Vec<u8>)> {
+        // skills-mgr treats 1 as false; higher statuses abort the entire catalog.
+        Ok((1, Vec::new()))
+    }
+}
+
 const BASE_SKILL_GUIDANCE: &str = "\
 Skill descriptions in the available catalog own applicability. Use enabled
 skills for the operations their descriptions match or the user invokes them
@@ -28,6 +50,7 @@ alone do not block routine work.";
 /// The optional local inventory shared by accepted sources and host catalog rendering.
 pub struct ManagedSkills {
     project: PathBuf,
+    trusted: Option<Arc<TrustedManagedSkillsWorkspace>>,
     reader: OnceCell<Result<(Arc<SkillsManager>, bool), String>>,
     catalog: OnceCell<Result<String, String>>,
 }
@@ -64,6 +87,7 @@ impl ManagedSkills {
         }
         let skills = Arc::new(Self {
             project,
+            trusted: turn.get::<TrustedManagedSkillsWorkspace>(),
             reader: OnceCell::new(),
             catalog: OnceCell::new(),
         });
@@ -75,8 +99,17 @@ impl ManagedSkills {
         self.reader
             .get_or_init(|| async {
                 let project = self.project.clone();
+                let inventory_only = self
+                    .trusted
+                    .as_ref()
+                    .is_some_and(|trusted| project != trusted.0.as_path());
                 tokio::task::spawn_blocking(move || {
                     let manager = SkillsManager::for_project(project)?.with_strict_discovery();
+                    let manager = if inventory_only {
+                        manager.with_authority(Arc::new(InventoryOnly))
+                    } else {
+                        manager
+                    };
                     let enabled = manager.is_enabled()?;
                     Ok((Arc::new(manager), enabled))
                 })
@@ -123,12 +156,8 @@ impl ManagedSkills {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn catalog(
-        &self,
-        trusted: &TrustedManagedSkillsWorkspace,
-    ) -> Result<Option<&str>, String> {
-        // Unlike structured reads, XML listing may run workspace commands.
-        if self.project.as_path() != trusted.0.as_path() {
+    pub(crate) async fn catalog(&self) -> Result<Option<&str>, String> {
+        if self.trusted.is_none() {
             return Ok(None);
         }
         let (manager, enabled) = self.reader().await?;

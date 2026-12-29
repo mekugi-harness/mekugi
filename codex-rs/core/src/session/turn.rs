@@ -516,6 +516,9 @@ pub(crate) async fn run_turn(
                 .await?
             }
         };
+        if sess.deliver_cwd_changes(&step_context).await {
+            return Ok(None);
+        }
         let sampling_request_result: CodexResult<_> = async {
             super::time_reminder::refresh_sampling_clock(
                 sess.as_ref(),
@@ -2214,7 +2217,8 @@ async fn drain_in_flight(
     let turn_context = &step_context.turn;
     while let Some(res) = in_flight.next().await {
         match res {
-            Ok(envelope) => {
+            Ok(mut envelope) => {
+                sess.apply_cd(step_context, &mut envelope.item).await;
                 mark_thread_memory_mode_polluted_if_external_context(
                     sess.as_ref(),
                     turn_context.as_ref(),

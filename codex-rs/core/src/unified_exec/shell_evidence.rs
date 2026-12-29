@@ -1,6 +1,5 @@
 //! A shell run owns its two working-tree endpoints, not the working directory
 //! chosen by the command. Only evidence acquisition uses the private index.
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +13,6 @@ use codex_utils_path_uri::PathUri;
 
 use super::{ExecCommandRequest, UnifiedExecContext};
 use crate::change_evidence::{IndexStamp, Operation, index_stamp};
-use codex_protocol::protocol::TurnEnvironmentSelection;
 
 /// Command names only select which Git facts to check. Never drop a whole
 /// shell interval: even a successful checkout can also contain real edits.
@@ -86,51 +84,40 @@ struct Root {
     private: PathBuf,
 }
 
-#[derive(Default)]
-pub(crate) struct ShellEvidenceRoots(HashMap<String, Root>);
-
-impl ShellEvidenceRoots {
-    pub(crate) async fn discover(
-        selections: Vec<TurnEnvironmentSelection>,
-        session: SessionId,
-    ) -> Self {
-        tokio::task::spawn_blocking(move || {
-            let mut roots = HashMap::new();
-            for env in selections {
-                let Ok(cwd) = env.cwd.to_abs_path() else {
-                    continue;
-                };
-                match GitWorkspace::discover(cwd.as_path()) {
-                    Ok(Some(workspace)) => {
-                        use sha1::{Digest, Sha1};
-                        let key = Sha1::digest(workspace.as_os_str().as_encoded_bytes());
-                        let private = crate::exec_env::session_tmp_path(session)
-                            .join("shell-index")
-                            .join(format!("{key:x}"));
-                        roots.insert(env.environment_id, Root { workspace, private });
-                    }
-                    Ok(None) => {}
-                    Err(err) => tracing::warn!(%err, "could not identify Git evidence root"),
-                }
-            }
-            Self(roots)
-        })
-        .await
-        .unwrap_or_default()
+impl Root {
+    fn discover(cwd: &PathUri, session: SessionId) -> Option<Self> {
+        use sha1::{Digest, Sha1};
+        let cwd = cwd.to_abs_path().ok()?;
+        let workspace = GitWorkspace::discover(cwd.as_path()).unwrap_or_else(|err| {
+            tracing::warn!(%err, "could not identify Git evidence root");
+            None
+        })?;
+        let key = Sha1::digest(workspace.as_os_str().as_encoded_bytes());
+        let private = crate::exec_env::session_tmp_path(session)
+            .join("shell-index")
+            .join(format!("{key:x}"));
+        Some(Self { workspace, private })
     }
+}
 
+impl ShellChangeWatch {
     pub(super) async fn watch(
-        &self,
         request: &ExecCommandRequest,
         context: &UnifiedExecContext,
     ) -> ShellChangeWatch {
         let store_dir = context.session.change_history_dir().to_path_buf();
         let stamp_dir = store_dir.clone();
-        let before_stamp = tokio::task::spawn_blocking(move || index_stamp(&stamp_dir))
-            .await
-            .ok()
-            .flatten();
-        let interval = self.begin(request, context).await;
+        let cwd = request.prepared.cwd.clone();
+        let session = context.session.session_id();
+        let (before_stamp, root) = tokio::task::spawn_blocking(move || {
+            (index_stamp(&stamp_dir), Root::discover(&cwd, session))
+        })
+        .await
+        .unwrap_or_default();
+        let interval = match root {
+            Some(root) => Some(Self::begin(root, request, context).await),
+            None => None,
+        };
         ShellChangeWatch {
             store_dir,
             before_stamp,
@@ -139,13 +126,12 @@ impl ShellEvidenceRoots {
     }
 
     async fn begin(
-        &self,
+        root: Root,
         request: &ExecCommandRequest,
         context: &UnifiedExecContext,
-    ) -> Option<ShellInterval> {
+    ) -> ShellInterval {
         let environment = &request.prepared.turn_environment;
         let id = &environment.selection.environment_id;
-        let root = self.0.get(id)?.clone();
         let grants = context.step_context.turn.granted_permissions(id);
         let sandbox = environment.sandbox_context(grants);
         let mut operation = Operation::start(
@@ -165,13 +151,13 @@ impl ShellEvidenceRoots {
                 .await
                 .map_err(io::Error::other)
                 .and_then(|r| r);
-        Some(ShellInterval {
+        ShellInterval {
             root,
             sandbox,
             activity,
             before,
             operation,
-        })
+        }
     }
 }
 
@@ -255,16 +241,8 @@ impl ShellInterval {
             )
         })();
         let evidence = match files {
-            Ok(files) => CapturedEvidence {
-                files,
-                incomplete: None,
-                unchanged: Vec::new(),
-            },
-            Err(err) => CapturedEvidence {
-                files: Vec::new(),
-                incomplete: Some(err.to_string()),
-                unchanged: Vec::new(),
-            },
+            Ok(files) => CapturedEvidence::new(files, None, Vec::new()),
+            Err(err) => CapturedEvidence::new(Vec::new(), Some(err.to_string()), Vec::new()),
         };
         self.operation.publish(evidence)
     }
