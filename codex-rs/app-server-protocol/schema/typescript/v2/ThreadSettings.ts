@@ -16,7 +16,10 @@ export type ThreadSettings = {/**
 disabledPluginIds: Array<string>, cwd: AbsolutePathBuf, approvalPolicy: AskForApproval, approvalsReviewer: ApprovalsReviewer, sandboxPolicy: SandboxPolicy, activePermissionProfile: ActivePermissionProfile | null, /**
  * Interactive VCS write prompts for this live thread. Null when unavailable.
  */
-remoteWriteGuard: boolean | null, model: string, modelProvider: string, serviceTier: string | null, effort: ReasoningEffort | null, summary: ReasoningSummary | null, /**
+remoteWriteGuard: boolean | null, model: string, modelProvider: string, /**
+ * Active session context window override in tokens, if set.
+ */
+modelContextWindow: bigint | null, serviceTier: string | null, effort: ReasoningEffort | null, summary: ReasoningSummary | null, /**
  * @deprecated Reports the saved setting; `friendly` and `pragmatic` no longer select a style.
  */
 personality: Personality | null};

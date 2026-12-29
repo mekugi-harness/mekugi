@@ -7877,6 +7877,15 @@
         "model": {
           "type": "string"
         },
+        "modelContextWindow": {
+          "default": null,
+          "description": "Active session context window override in tokens, if set.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "modelProvider": {
           "type": "string"
         },
