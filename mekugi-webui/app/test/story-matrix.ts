@@ -2,7 +2,11 @@ import { composeStories } from "@storybook/svelte-vite";
 import { within } from "storybook/test";
 import { mount, tick, unmount } from "svelte";
 import { fromStore, writable } from "svelte/store";
+import DraftField from "../src/lib/DraftField.svelte";
+import Notifications from "../src/lib/Notifications.svelte";
+import ProcessCommand from "../src/lib/ProcessCommand.svelte";
 import Transcript from "../src/lib/Transcript.svelte";
+import ErrorBoundaryFixture from "./ErrorBoundaryFixture.svelte";
 import { StreamingAnswer } from "../stories/IntelligentUI.stories";
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -188,6 +192,256 @@ test("a local view stays live and focused while the rest of the answer streams",
     expect(canvas.getByRole("cell", { name: "Unit tests" })).toBeVisible();
   } finally {
     await unmount(transcript);
+    target.remove();
+  }
+});
+
+test("DraftField updates reactive props in place without recreating ProseMirror", async () => {
+  await page.viewport(1280, 800);
+  const state = writable({
+    value: "",
+    items: [] as never[],
+    disabled: false,
+    placeholder: "Message main…",
+    describedby: undefined as string | undefined,
+    keyshortcuts: undefined as string | undefined,
+    className: ["min-h-11", "py-3"] as string[],
+  });
+  const current = fromStore(state);
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  const field = mount(DraftField, {
+    target,
+    props: {
+      id: "draft-stable",
+      label: "Message main",
+      get value() {
+        return current.current.value;
+      },
+      set value(next: string) {
+        state.update((prev) => ({ ...prev, value: next }));
+      },
+      get items() {
+        return current.current.items;
+      },
+      set items(next: never[]) {
+        state.update((prev) => ({ ...prev, items: next }));
+      },
+      get class() {
+        return current.current.className;
+      },
+      get disabled() {
+        return current.current.disabled;
+      },
+      get placeholder() {
+        return current.current.placeholder;
+      },
+      get describedby() {
+        return current.current.describedby;
+      },
+      get keyshortcuts() {
+        return current.current.keyshortcuts;
+      },
+      onkeydown: () => {},
+    },
+  });
+  try {
+    await tick();
+    const editor = target.querySelector<HTMLElement>(".ProseMirror");
+    expect(editor).not.toBeNull();
+    expect(editor).toHaveAttribute("aria-placeholder", "Message main…");
+    editor!.focus();
+    expect(editor).toHaveFocus();
+
+    // Update placeholder, disabled, describedby, keyshortcuts, and pass a fresh class array.
+    state.update((prev) => ({
+      ...prev,
+      placeholder: "Steer the active turn…",
+      describedby: "composer-prediction",
+      keyshortcuts: "Tab ArrowRight",
+      className: ["min-h-11", "py-3", "text-base"],
+    }));
+    await tick();
+    expect(target.querySelector(".ProseMirror")).toBe(editor);
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveAttribute("aria-placeholder", "Steer the active turn…");
+    expect(editor).toHaveAttribute("data-placeholder", "Steer the active turn…");
+    expect(editor).toHaveAttribute("aria-describedby", "composer-prediction");
+    expect(editor).toHaveAttribute("aria-keyshortcuts", "Tab ArrowRight");
+
+    state.update((prev) => ({ ...prev, disabled: true }));
+    await tick();
+    expect(target.querySelector(".ProseMirror")).toBe(editor);
+    expect(editor).toHaveAttribute("aria-disabled", "true");
+    expect(editor).toHaveAttribute("contenteditable", "false");
+
+    state.update((prev) => ({ ...prev, disabled: false }));
+    await tick();
+    expect(target.querySelector(".ProseMirror")).toBe(editor);
+    expect(editor).toHaveAttribute("aria-disabled", "false");
+    expect(editor).toHaveAttribute("contenteditable", "true");
+  } finally {
+    await unmount(field);
+    target.remove();
+  }
+});
+
+test("ProcessCommand keeps Code mounted and highlighted across overflow disclosure toggles", async () => {
+  await page.viewport(1280, 800);
+  const target = document.createElement("div");
+  target.style.width = "160px";
+  document.body.appendChild(target);
+  const command =
+    "sbx-wt exec just test-native --lib-test codex-code-mode-runtime --lib-test codex-app-server";
+  const view = mount(ProcessCommand, {
+    target,
+    props: { command },
+  });
+  try {
+    await tick();
+    const codeEl = target.querySelector("code");
+    const hostSpan = codeEl?.querySelector("span");
+    expect(codeEl).not.toBeNull();
+    expect(hostSpan).not.toBeNull();
+
+    // Wait for observeOverflow to flip clipped -> true and mount the disclosure button.
+    const canvas = within(target);
+    const button = await canvas.findByRole("button", { name: command });
+    expect(target.querySelector("code")).toBe(codeEl);
+    expect(target.querySelector("code > span")).toBe(hostSpan);
+
+    // Shiki highlighting should render colored spans inside the original Code host.
+    await expect.poll(() => hostSpan!.querySelectorAll("span[style]").length).toBeGreaterThan(0);
+
+    // Focusing the disclosure button opens the tooltip popover.
+    button.focus();
+    const tooltip = await canvas.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(command);
+    button.blur();
+
+    // Widening removes overflow disclosure while keeping the exact same Code DOM mounted.
+    target.style.width = "1400px";
+    await expect.poll(() => canvas.queryByRole("button", { name: command })).toBeNull();
+    expect(target.querySelector("code")).toBe(codeEl);
+    expect(target.querySelector("code > span")).toBe(hostSpan);
+    expect(hostSpan!.querySelectorAll("span[style]").length).toBeGreaterThan(0);
+  } finally {
+    await unmount(view);
+    target.remove();
+  }
+});
+
+test("Notifications guards popover state transitions and InvalidStateError", async () => {
+  await page.viewport(1280, 800);
+  const state = writable({ paused: true });
+  const current = fromStore(state);
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  const view = mount(Notifications, {
+    target,
+    props: {
+      items: [],
+      get paused() {
+        return current.current.paused;
+      },
+      onclear: () => {},
+    },
+  });
+  try {
+    await tick();
+    const section = target.querySelector<HTMLElement>("section[popover]");
+    expect(section).not.toBeNull();
+    expect(section!.matches(":popover-open")).toBe(false);
+
+    state.set({ paused: false });
+    await tick();
+    expect(section!.matches(":popover-open")).toBe(true);
+
+    // Simulate a browser InvalidStateError from hidePopover; $effect must not crash the flush.
+    const originalHide = section!.hidePopover.bind(section);
+    section!.hidePopover = () => {
+      throw new DOMException("Invalid popover state", "InvalidStateError");
+    };
+    state.set({ paused: true });
+    await tick();
+    section!.hidePopover = originalHide;
+  } finally {
+    await unmount(view);
+    target.remove();
+  }
+});
+
+test("ErrorBoundary isolates an earlier $effect crash from ThreadDocks and Composer", async () => {
+  await page.viewport(1280, 800);
+  const state = writable({
+    boom: false,
+    resetKey: "thread-1",
+    placeholder: "Message main…",
+    command: "echo initial",
+  });
+  const current = fromStore(state);
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  const view = mount(ErrorBoundaryFixture, {
+    target,
+    props: {
+      get boom() {
+        return current.current.boom;
+      },
+      get resetKey() {
+        return current.current.resetKey;
+      },
+      get placeholder() {
+        return current.current.placeholder;
+      },
+      get command() {
+        return current.current.command;
+      },
+    },
+  });
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    const canvas = within(target);
+    await tick();
+    expect(canvas.getByTestId("transcript-ok")).toBeVisible();
+    const editor = target.querySelector<HTMLElement>(".ProseMirror");
+    expect(editor).not.toBeNull();
+
+    // Crash the first boundary's $effect in the same flush as updating sibling props.
+    state.set({
+      boom: true,
+      resetKey: "thread-1",
+      placeholder: "Steer the active turn…",
+      command: "cargo test --lib codex_core",
+    });
+    await tick();
+
+    // First region failed safely with an Alert + Retry button.
+    expect(canvas.getByRole("alert")).toHaveTextContent(
+      "Transcript hit an error: Simulated transcript effect crash",
+    );
+    expect(canvas.getByRole("button", { name: "Retry" })).toBeVisible();
+
+    // Sibling Composer $effect and ProcessCommand $effect still flushed and work.
+    expect(target.querySelector(".ProseMirror")).toBe(editor);
+    expect(editor).toHaveAttribute("aria-placeholder", "Steer the active turn…");
+    expect(editor).toHaveAttribute("contenteditable", "true");
+    await expect.poll(() => target.querySelectorAll("code span[style]").length).toBeGreaterThan(0);
+
+    // Switching threads (resetKey change) automatically recovers the failed boundary.
+    state.set({
+      boom: false,
+      resetKey: "thread-2",
+      placeholder: "Message main…",
+      command: "cargo test --lib codex_core",
+    });
+    await tick();
+    expect(canvas.getByTestId("transcript-ok")).toBeVisible();
+    expect(canvas.queryByRole("alert")).toBeNull();
+  } finally {
+    console.error = originalError;
+    await unmount(view);
     target.remove();
   }
 });

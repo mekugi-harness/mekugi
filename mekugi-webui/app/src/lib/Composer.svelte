@@ -814,7 +814,7 @@
                 id="composer-text"
                 label={shell ? "Shell command" : `Message ${addressee}`}
                 bind:this={field}
-                class={[composerText, "min-h-11 py-3 text-base"]}
+                class={`${composerText} min-h-11 py-3 text-base`}
                 {shell}
                 style="caret-color: var(--text)"
                 describedby={prediction ? "composer-prediction" : undefined}

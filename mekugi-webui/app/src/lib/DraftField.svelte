@@ -119,93 +119,100 @@
     const host = mount;
     if (shell || !host) return;
 
-    const initialText = untrack(() => value);
-    const initialItems = untrack(() => items);
-    const initialSkills = untrack(() => skills);
-    const state = createEditorState(initialText, initialItems, touch, initialSkills);
-    lastSerialized = serializeDoc(state.doc);
-    lastSyncedText = initialText;
+    // EditorView invokes editable() and attributes() synchronously during construction;
+    // keep the entire setup untracked so prop changes update in place instead of
+    // tearing down and recreating the ProseMirror view mid-session.
+    const editorView = untrack(() => {
+      const initialText = value;
+      const initialItems = items;
+      const initialSkills = skills;
+      const state = createEditorState(initialText, initialItems, touch, initialSkills);
+      lastSerialized = serializeDoc(state.doc);
+      lastSyncedText = initialText;
 
-    const editorView = new EditorView(host, {
-      state,
-      editable: () => !disabled,
-      attributes: (editorState) => editorAttributes(isDocEmpty(editorState.doc)),
-      handleDOMEvents: {
-        compositionstart: () => {
-          composing = true;
-          return false;
-        },
-        compositionend: () => {
-          composing = false;
-          return false;
-        },
-        keydown: (currentView, event) => {
-          if (event.isComposing || event.keyCode === 229) return false;
-          // Inside a code block or closing a fence, plain Enter stays in the editor.
-          const plainEnter =
-            !touch &&
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.altKey;
-          if (
-            plainEnter &&
-            (isInsideCodeBlock(currentView.state) || isCodeFenceLine(currentView.state))
-          ) {
+      const nextView = new EditorView(host, {
+        state,
+        editable: () => !disabled,
+        attributes: (editorState) => editorAttributes(isDocEmpty(editorState.doc)),
+        handleDOMEvents: {
+          compositionstart: () => {
+            composing = true;
             return false;
-          }
-          onkeydown(event);
-          return event.defaultPrevented;
+          },
+          compositionend: () => {
+            composing = false;
+            return false;
+          },
+          keydown: (currentView, event) => {
+            if (event.isComposing || event.keyCode === 229) return false;
+            // Inside a code block or closing a fence, plain Enter stays in the editor.
+            const plainEnter =
+              !touch &&
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey;
+            if (
+              plainEnter &&
+              (isInsideCodeBlock(currentView.state) || isCodeFenceLine(currentView.state))
+            ) {
+              return false;
+            }
+            onkeydown(event);
+            return event.defaultPrevented;
+          },
         },
-      },
-      handlePaste: handleSmartPaste,
-      dispatchTransaction: (tr) => {
-        const nextState = editorView.state.apply(tr);
-        editorView.updateState(nextState);
-        if (tr.docChanged) {
-          const serialized = serializeDoc(nextState.doc);
-          if (items.length || serialized.attachments.size) {
-            // History restores the actual files. Clipboard markers only
-            // carry labels, so preserve the local binding across cuts and
-            // when a copy remains after deleting its original.
-            const cut = tr.getMeta("uiEvent") === "cut";
-            const next = [...serialized.attachments.values()];
-            for (const item of items) {
-              const token = attachmentPlaceholder(item);
-              if (token && serialized.attachments.has(token)) continue;
-              if (
-                !token ||
-                cut ||
-                !lastSerialized?.attachments.has(token) ||
-                serialized.text.includes(token)
-              ) {
-                next.push(item);
+        handlePaste: handleSmartPaste,
+        dispatchTransaction: (tr) => {
+          const nextState = nextView.state.apply(tr);
+          nextView.updateState(nextState);
+          if (tr.docChanged) {
+            const serialized = serializeDoc(nextState.doc);
+            if (items.length || serialized.attachments.size) {
+              // History restores the actual files. Clipboard markers only
+              // carry labels, so preserve the local binding across cuts and
+              // when a copy remains after deleting its original.
+              const cut = tr.getMeta("uiEvent") === "cut";
+              const next = [...serialized.attachments.values()];
+              for (const item of items) {
+                const token = attachmentPlaceholder(item);
+                if (token && serialized.attachments.has(token)) continue;
+                if (
+                  !token ||
+                  cut ||
+                  !lastSerialized?.attachments.has(token) ||
+                  serialized.text.includes(token)
+                ) {
+                  next.push(item);
+                }
+              }
+              if (next.length !== items.length || next.some((item, i) => item.id !== items[i].id)) {
+                items = next;
               }
             }
-            if (next.length !== items.length || next.some((item, i) => item.id !== items[i].id)) {
-              items = next;
-            }
+            lastSerialized = serialized;
+            lastSyncedText = serialized.text;
+            value = serialized.text;
           }
-          lastSerialized = serialized;
-          lastSyncedText = serialized.text;
-          value = serialized.text;
-        }
-        const map = lastSerialized ?? serializeDoc(nextState.doc);
-        const start = map.posToOffset(nextState.selection.from);
-        const end = map.posToOffset(nextState.selection.to);
-        onselection?.(start, end);
-      },
+          const map = lastSerialized ?? serializeDoc(nextState.doc);
+          const start = map.posToOffset(nextState.selection.from);
+          const end = map.posToOffset(nextState.selection.to);
+          onselection?.(start, end);
+        },
+      });
+
+      view = nextView;
+
+      if (takeFocus) {
+        const { start, end } = takeFocus;
+        takeFocus = undefined;
+        nextView.focus();
+        setSelectionRange(start, end);
+      }
+
+      return nextView;
     });
-
-    view = editorView;
-
-    if (takeFocus) {
-      const { start, end } = takeFocus;
-      takeFocus = undefined;
-      editorView.focus();
-      setSelectionRange(start, end);
-    }
 
     return () => {
       editorView.destroy();
@@ -230,66 +237,70 @@
 
     if (!currentView || shell) return;
 
-    const textChanged = nextText !== lastSyncedText;
-    const tokensChanged =
-      !textChanged &&
-      !docMatchesAtomicTokens(currentView.state.doc, nextText, nextItems, nextSkills);
-    if (textChanged || tokensChanged) {
-      const wasFocused = currentView.hasFocus();
-      const prevMap = tokensChanged
-        ? (lastSerialized ?? serializeDoc(currentView.state.doc))
-        : undefined;
-      const prevStart = prevMap ? prevMap.posToOffset(currentView.state.selection.from) : undefined;
-      const prevEnd = prevMap ? prevMap.posToOffset(currentView.state.selection.to) : undefined;
-      if (!nextText) {
-        const fresh = createEditorState("", nextItems, touch, nextSkills);
-        currentView.updateState(fresh);
-        lastSerialized = serializeDoc(fresh.doc);
-      } else {
-        const nextDoc = parseMarkdownToDoc(nextText, nextItems, nextSkills);
-        const tr = currentView.state.tr.replaceWith(
-          0,
-          currentView.state.doc.content.size,
-          nextDoc.content,
-        );
-        // Keep external replacements (e.g. attaching a file) separate from
-        // typing before them and an immediate Backspace after them.
-        const replaced = currentView.state.apply(closeHistory(tr));
-        const nextState = replaced.apply(closeHistory(replaced.tr));
-        currentView.updateState(nextState);
-        lastSerialized = serializeDoc(nextState.doc);
-      }
-      lastSyncedText = nextText;
-      if (wasFocused) {
-        if (prevStart !== undefined && prevEnd !== undefined && lastSerialized) {
-          const from = Math.min(
-            currentView.state.doc.content.size,
-            Math.max(0, lastSerialized.offsetToPos(prevStart)),
-          );
-          const to = Math.min(
-            currentView.state.doc.content.size,
-            Math.max(0, lastSerialized.offsetToPos(prevEnd)),
-          );
-          const tr = currentView.state.tr.setSelection(
-            TextSelection.between(
-              currentView.state.doc.resolve(from),
-              currentView.state.doc.resolve(to),
-            ),
-          );
-          currentView.updateState(currentView.state.apply(tr));
+    untrack(() => {
+      const textChanged = nextText !== lastSyncedText;
+      const tokensChanged =
+        !textChanged &&
+        !docMatchesAtomicTokens(currentView.state.doc, nextText, nextItems, nextSkills);
+      if (textChanged || tokensChanged) {
+        const wasFocused = currentView.hasFocus();
+        const prevMap = tokensChanged
+          ? (lastSerialized ?? serializeDoc(currentView.state.doc))
+          : undefined;
+        const prevStart = prevMap
+          ? prevMap.posToOffset(currentView.state.selection.from)
+          : undefined;
+        const prevEnd = prevMap ? prevMap.posToOffset(currentView.state.selection.to) : undefined;
+        if (!nextText) {
+          const fresh = createEditorState("", nextItems, touch, nextSkills);
+          currentView.updateState(fresh);
+          lastSerialized = serializeDoc(fresh.doc);
         } else {
-          const endPos = currentView.state.doc.content.size;
-          const tr = currentView.state.tr.setSelection(
-            TextSelection.near(currentView.state.doc.resolve(endPos), -1),
+          const nextDoc = parseMarkdownToDoc(nextText, nextItems, nextSkills);
+          const tr = currentView.state.tr.replaceWith(
+            0,
+            currentView.state.doc.content.size,
+            nextDoc.content,
           );
-          currentView.updateState(currentView.state.apply(tr));
+          // Keep external replacements (e.g. attaching a file) separate from
+          // typing before them and an immediate Backspace after them.
+          const replaced = currentView.state.apply(closeHistory(tr));
+          const nextState = replaced.apply(closeHistory(replaced.tr));
+          currentView.updateState(nextState);
+          lastSerialized = serializeDoc(nextState.doc);
+        }
+        lastSyncedText = nextText;
+        if (wasFocused) {
+          if (prevStart !== undefined && prevEnd !== undefined && lastSerialized) {
+            const from = Math.min(
+              currentView.state.doc.content.size,
+              Math.max(0, lastSerialized.offsetToPos(prevStart)),
+            );
+            const to = Math.min(
+              currentView.state.doc.content.size,
+              Math.max(0, lastSerialized.offsetToPos(prevEnd)),
+            );
+            const tr = currentView.state.tr.setSelection(
+              TextSelection.between(
+                currentView.state.doc.resolve(from),
+                currentView.state.doc.resolve(to),
+              ),
+            );
+            currentView.updateState(currentView.state.apply(tr));
+          } else {
+            const endPos = currentView.state.doc.content.size;
+            const tr = currentView.state.tr.setSelection(
+              TextSelection.near(currentView.state.doc.resolve(endPos), -1),
+            );
+            currentView.updateState(currentView.state.apply(tr));
+          }
         }
       }
-    }
 
-    currentView.setProps({
-      editable: () => !disabled,
-      attributes: (editorState) => editorAttributes(isDocEmpty(editorState.doc)),
+      currentView.setProps({
+        editable: () => !disabled,
+        attributes: (editorState) => editorAttributes(isDocEmpty(editorState.doc)),
+      });
     });
   });
 

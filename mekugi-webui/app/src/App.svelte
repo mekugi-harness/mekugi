@@ -374,20 +374,23 @@
       {/if}
     </div>
   </div>
-  <Notifications
-    {items}
-    undos={undo.items}
-    paused={hidden || !!settings || switcher || modal}
-    undoPaused={hidden}
-    error={undo.error ?? browser.error}
-    onclear={() => {
-      if (undo.error) undo.clearError();
-      else browser.error = undefined;
-    }}
-    onundo={(id) => undo.cancel(id)}
-    onundopause={(id) => undo.pause(id)}
-    onundoresume={(id) => undo.resume(id)}
-  />
+  <svelte:boundary onerror={(error) => console.error("[mekugi-webui] Notifications error:", error)}>
+    <Notifications
+      {items}
+      undos={undo.items}
+      paused={hidden || !!settings || switcher || modal}
+      undoPaused={hidden}
+      error={undo.error ?? browser.error}
+      onclear={() => {
+        if (undo.error) undo.clearError();
+        else browser.error = undefined;
+      }}
+      onundo={(id) => undo.cancel(id)}
+      onundopause={(id) => undo.pause(id)}
+      onundoresume={(id) => undo.resume(id)}
+    />
+    {#snippet failed()}{/snippet}
+  </svelte:boundary>
 </Tooltip.Provider>
 
 {#if switcher && QuickSwitcherModal}

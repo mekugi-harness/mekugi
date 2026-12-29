@@ -910,7 +910,7 @@
             onselection={(start) => (caret = start)}
             {shell}
             label={shell ? "Shell command" : "First message"}
-            class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
+            class={`${composerText} min-h-[3.65rem] pt-3.5 pb-1.5 text-base`}
             bind:value={() => (sendingMessage ? "" : text), (value) => (text = value)}
             bind:items
             skills={activeAcpAgent ? [] : skills}

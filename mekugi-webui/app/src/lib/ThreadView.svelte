@@ -46,6 +46,7 @@
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
+  import ErrorBoundary from "./ui/ErrorBoundary.svelte";
   import { codeBlock } from "./ui/styles";
   import SessionTitle from "./SessionTitle.svelte";
   import { selectAcp, show, view } from "./view.svelte";
@@ -1108,188 +1109,212 @@
         <div class="@container/thread-panes flex min-h-0 flex-1">
           <div class="flex min-h-0 min-w-0 flex-1 flex-col @min-[40rem]/thread-panes:flex-row">
             <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-thread-reader>
-              <Transcript
-                entries={transcriptEntries}
-                {followUp}
-                transcript={activeStream}
-                owner={view.agent ?? "/root"}
-                workspace={session?.workspace}
-                jumps={activeStream.jumps}
-                onhiddenhooks={(count) => (hiddenHooks = count)}
-                onchanges={hasChanges ? openChanges : undefined}
-                hasSavedChange={hasChanges ? hasSavedChange : undefined}
-                onselect={openDetails}
-                {selectionActions}
-              />
+              <ErrorBoundary label="Transcript" resetKey={machine.id + ":" + displayed}>
+                <Transcript
+                  entries={transcriptEntries}
+                  {followUp}
+                  transcript={activeStream}
+                  owner={view.agent ?? "/root"}
+                  workspace={session?.workspace}
+                  jumps={activeStream.jumps}
+                  onhiddenhooks={(count) => (hiddenHooks = count)}
+                  onchanges={hasChanges ? openChanges : undefined}
+                  hasSavedChange={hasChanges ? hasSavedChange : undefined}
+                  onselect={openDetails}
+                  {selectionActions}
+                />
+              </ErrorBoundary>
             </div>
             {#if !acpStream && preferences.liveDiff && stream.connection === "open"}
               {#key stream}
-                <LiveSource
-                  previews={stream.live}
-                  owner={view.agent ?? "/root"}
-                  onsaved={(path) => {
-                    stream.selectChangeCaller("");
-                    openChanges([path]);
-                  }}
-                />
+                <ErrorBoundary label="Live diff">
+                  <LiveSource
+                    previews={stream.live}
+                    owner={view.agent ?? "/root"}
+                    onsaved={(path) => {
+                      stream.selectChangeCaller("");
+                      openChanges([path]);
+                    }}
+                  />
+                </ErrorBoundary>
               {/key}
             {/if}
           </div>
         </div>
         {#key machine.id + ":" + displayed}
-          <ThreadDocks
-            stream={activeStream}
-            onedit={(source, id) => composer?.editMessage(source, id)}
-          />
+          <ErrorBoundary label="Thread docks" class="thread-column">
+            <ThreadDocks
+              stream={activeStream}
+              onedit={(source, id) => composer?.editMessage(source, id)}
+            />
+          </ErrorBoundary>
         {/key}
         {#if !acpStream && hasPrompts}
-          <div
-            class="thread-column grid max-h-[50dvh] scroll-pb-14 gap-2 overflow-y-auto overscroll-y-contain pt-2"
+          <ErrorBoundary
+            label="Prompts"
+            resetKey={machine.id + ":" + displayed}
+            class="thread-column"
           >
-            {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
-              <Prompt
-                item={approval}
-                count={semantic.prompts.approvals.length}
-                unavailable={stream.connection !== "open"}
-              />
-            {/each}
-            {#if currentQuestion}
-              {#key currentQuestion.call.blocking ? currentQuestion.call.id : currentQuestion.key}
+            <div
+              class="thread-column grid max-h-[50dvh] scroll-pb-14 gap-2 overflow-y-auto overscroll-y-contain pt-2"
+            >
+              {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
                 <Prompt
-                  item={currentQuestion.call}
-                  questionIndex={currentQuestion.index}
-                  position={questionPosition}
-                  total={questionChannel.length}
-                  onquestion={(index) => {
-                    const target = questionChannel.find(
-                      (item) => item.call === currentQuestion.call && item.index === index,
-                    );
-                    if (target) selectedQuestion = target.key;
-                  }}
-                  onprevious={() => {
-                    const prev = questionChannel[questionPosition - 1];
-                    if (prev) selectedQuestion = prev.key;
-                  }}
-                  onnext={() => {
-                    const next = questionChannel[questionPosition + 1];
-                    if (next) selectedQuestion = next.key;
-                  }}
-                  unavailable={stream.connection !== "open" ||
-                    (currentQuestion.call.requestId === undefined && semantic.awaitingHookReview)}
+                  item={approval}
+                  count={semantic.prompts.approvals.length}
+                  unavailable={stream.connection !== "open"}
                 />
-              {/key}
-            {/if}
-          </div>
+              {/each}
+              {#if currentQuestion}
+                {#key currentQuestion.call.blocking ? currentQuestion.call.id : currentQuestion.key}
+                  <Prompt
+                    item={currentQuestion.call}
+                    questionIndex={currentQuestion.index}
+                    position={questionPosition}
+                    total={questionChannel.length}
+                    onquestion={(index) => {
+                      const target = questionChannel.find(
+                        (item) => item.call === currentQuestion.call && item.index === index,
+                      );
+                      if (target) selectedQuestion = target.key;
+                    }}
+                    onprevious={() => {
+                      const prev = questionChannel[questionPosition - 1];
+                      if (prev) selectedQuestion = prev.key;
+                    }}
+                    onnext={() => {
+                      const next = questionChannel[questionPosition + 1];
+                      if (next) selectedQuestion = next.key;
+                    }}
+                    unavailable={stream.connection !== "open" ||
+                      (currentQuestion.call.requestId === undefined && semantic.awaitingHookReview)}
+                  />
+                {/key}
+              {/if}
+            </div>
+          </ErrorBoundary>
         {/if}
         {#if acpStream && (acpPermissions.length > 0 || currentQuestion)}
-          <div
-            class="thread-column grid max-h-[50dvh] scroll-pb-14 gap-2 overflow-y-auto overscroll-y-contain pt-2"
+          <ErrorBoundary
+            label="Prompts"
+            resetKey={machine.id + ":" + displayed}
+            class="thread-column"
           >
-            {#each acpPermissions as perm (perm.requestId)}
-              <div
-                role="region"
-                aria-label="Permission request"
-                class="flex flex-col gap-2.5 rounded-control bg-raised px-3.5 py-3"
-              >
-                <div class="flex min-w-0 items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="text-small font-medium text-ink">
-                      {perm.params.toolCall?.title ?? "Permission requested"}
+            <div
+              class="thread-column grid max-h-[50dvh] scroll-pb-14 gap-2 overflow-y-auto overscroll-y-contain pt-2"
+            >
+              {#each acpPermissions as perm (perm.requestId)}
+                <div
+                  role="region"
+                  aria-label="Permission request"
+                  class="flex flex-col gap-2.5 rounded-control bg-raised px-3.5 py-3"
+                >
+                  <div class="flex min-w-0 items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="text-small font-medium text-ink">
+                        {perm.params.toolCall?.title ?? "Permission requested"}
+                      </div>
+                      {#if perm.params.toolCall?.kind}
+                        <div class="text-label text-muted">{perm.params.toolCall.kind}</div>
+                      {/if}
                     </div>
-                    {#if perm.params.toolCall?.kind}
-                      <div class="text-label text-muted">{perm.params.toolCall.kind}</div>
-                    {/if}
-                  </div>
-                  <span
-                    class="rounded-full bg-accent/15 px-2 py-0.5 text-label font-medium text-accent"
-                  >
-                    Approval needed
-                  </span>
-                </div>
-                {#if perm.params.toolCall?.rawInput}
-                  {@const raw = perm.params.toolCall.rawInput as Record<string, unknown>}
-                  {@const details = typeof raw === "string" ? raw : raw.details}
-                  {@const json = typeof details !== "string"}
-                  {@const text = json ? JSON.stringify(raw, null, 2) : details}
-                  {#if text}
-                    <pre
-                      class="{codeBlock} max-h-48 px-3 py-2 whitespace-pre-wrap wrap-anywhere"><Code
-                        code={text}
-                        lang={json ? "json" : undefined}
-                      /></pre>
-                  {/if}
-                {/if}
-                <div class="flex flex-wrap items-center gap-1.5">
-                  {#each perm.params.options as opt (opt.optionId)}
-                    <Button
-                      size="sm"
-                      variant={opt.kind?.startsWith("allow") ? "primary" : "quiet"}
-                      disabled={respondingPerm === perm.requestId}
-                      onclick={() => void respondAcpPermission(perm.requestId, opt.optionId)}
+                    <span
+                      class="rounded-full bg-accent/15 px-2 py-0.5 text-label font-medium text-accent"
                     >
-                      {opt.name}
-                    </Button>
-                  {/each}
+                      Approval needed
+                    </span>
+                  </div>
+                  {#if perm.params.toolCall?.rawInput}
+                    {@const raw = perm.params.toolCall.rawInput as Record<string, unknown>}
+                    {@const details = typeof raw === "string" ? raw : raw.details}
+                    {@const json = typeof details !== "string"}
+                    {@const text = json ? JSON.stringify(raw, null, 2) : details}
+                    {#if text}
+                      <pre
+                        class="{codeBlock} max-h-48 px-3 py-2 whitespace-pre-wrap wrap-anywhere"><Code
+                          code={text}
+                          lang={json ? "json" : undefined}
+                        /></pre>
+                    {/if}
+                  {/if}
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    {#each perm.params.options as opt (opt.optionId)}
+                      <Button
+                        size="sm"
+                        variant={opt.kind?.startsWith("allow") ? "primary" : "quiet"}
+                        disabled={respondingPerm === perm.requestId}
+                        onclick={() => void respondAcpPermission(perm.requestId, opt.optionId)}
+                      >
+                        {opt.name}
+                      </Button>
+                    {/each}
+                  </div>
                 </div>
-              </div>
-            {/each}
-            {#if currentQuestion}
-              {#key currentQuestion.key}
-                <Prompt
-                  item={currentQuestion.call}
-                  questionIndex={currentQuestion.index}
-                  position={questionPosition}
-                  total={questionChannel.length}
-                  onquestion={(index) => {
-                    const target = questionChannel.find(
-                      (item) => item.call === currentQuestion.call && item.index === index,
-                    );
-                    if (target) selectedQuestion = target.key;
-                  }}
-                  onprevious={() => {
-                    const prev = questionChannel[questionPosition - 1];
-                    if (prev) selectedQuestion = prev.key;
-                  }}
-                  onnext={() => {
-                    const next = questionChannel[questionPosition + 1];
-                    if (next) selectedQuestion = next.key;
-                  }}
-                  onanswer={(call, answers, signal) =>
-                    acpStream.answerQuestions(call, answers, signal)}
-                  unavailable={acpStream.connection !== "open"}
-                />
-              {/key}
-            {/if}
-          </div>
+              {/each}
+              {#if currentQuestion}
+                {#key currentQuestion.key}
+                  <Prompt
+                    item={currentQuestion.call}
+                    questionIndex={currentQuestion.index}
+                    position={questionPosition}
+                    total={questionChannel.length}
+                    onquestion={(index) => {
+                      const target = questionChannel.find(
+                        (item) => item.call === currentQuestion.call && item.index === index,
+                      );
+                      if (target) selectedQuestion = target.key;
+                    }}
+                    onprevious={() => {
+                      const prev = questionChannel[questionPosition - 1];
+                      if (prev) selectedQuestion = prev.key;
+                    }}
+                    onnext={() => {
+                      const next = questionChannel[questionPosition + 1];
+                      if (next) selectedQuestion = next.key;
+                    }}
+                    onanswer={(call, answers, signal) =>
+                      acpStream.answerQuestions(call, answers, signal)}
+                    unavailable={acpStream.connection !== "open"}
+                  />
+                {/key}
+              {/if}
+            </div>
+          </ErrorBoundary>
         {/if}
         <div data-thread-reader>
-          <Composer
-            bind:this={composer}
-            {machine}
-            thread={displayed}
-            {acpStream}
-            now={wall}
-            input={acpStream ? undefined : stream.input}
-            agent={view.agent ?? "/root"}
-            role={root?.role}
-            initial={acpStream ? undefined : firstInput}
-            oninitial={() => {
-              if (showingSide && oneOff)
-                oneOffs = new Map(oneOffs).set(id, { ...oneOff, initial: undefined });
-              else oninitial();
-            }}
-            oneOffOpen={acpStream ? false : !!oneOff}
-            inOneOff={acpStream ? false : showingSide}
-            ononeoff={openOneOff}
-            onarchive={scheduleArchive}
-            oncontext={acpStream ? undefined : () => (contextOpen = true)}
-            asking={acpStream
-              ? acpPermissions.length > 0 || questionChannel.length > 0
-              : hasPrompts}
-            unavailable={activeStream.connection !== "open"
-              ? machine.error || machine.state.text
-              : undefined}
-          />
+          <ErrorBoundary
+            label="Composer"
+            resetKey={machine.id + ":" + displayed}
+            class="thread-column"
+          >
+            <Composer
+              bind:this={composer}
+              {machine}
+              thread={displayed}
+              {acpStream}
+              now={wall}
+              input={acpStream ? undefined : stream.input}
+              agent={view.agent ?? "/root"}
+              role={root?.role}
+              initial={acpStream ? undefined : firstInput}
+              oninitial={() => {
+                if (showingSide && oneOff)
+                  oneOffs = new Map(oneOffs).set(id, { ...oneOff, initial: undefined });
+                else oninitial();
+              }}
+              oneOffOpen={acpStream ? false : !!oneOff}
+              inOneOff={acpStream ? false : showingSide}
+              ononeoff={openOneOff}
+              onarchive={scheduleArchive}
+              oncontext={acpStream ? undefined : () => (contextOpen = true)}
+              asking={acpStream
+                ? acpPermissions.length > 0 || questionChannel.length > 0
+                : hasPrompts}
+              unavailable={activeStream.connection !== "open"
+                ? machine.error || machine.state.text
+                : undefined}
+            />
+          </ErrorBoundary>
         </div>
       </div>
 
@@ -1393,7 +1418,9 @@
             aria-labelledby={tabId + "-inspector-" + panel}
             class="min-h-0 flex-1"
           >
-            {@render panelContent()}
+            <ErrorBoundary label="Inspector" resetKey={panel}>
+              {@render panelContent()}
+            </ErrorBoundary>
           </div>
         {/snippet}
         {#if narrow}
@@ -1430,6 +1457,8 @@
 
 {#if contextOpen && ContextBreakdownModal}
   <Dialog wide title="Context usage" onclose={() => (contextOpen = false)}>
-    <ContextBreakdownModal {machine} thread={displayed} onclose={() => (contextOpen = false)} />
+    <ErrorBoundary label="Context usage" resetKey={displayed}>
+      <ContextBreakdownModal {machine} thread={displayed} onclose={() => (contextOpen = false)} />
+    </ErrorBoundary>
   </Dialog>
 {/if}

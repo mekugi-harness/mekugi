@@ -32,14 +32,25 @@
   const showing = () => !!tip?.matches(":popover-open");
   function show() {
     clearTimeout(timer);
-    if (!anchor || !tip || showing()) return;
+    if (!anchor || !tip || !tip.isConnected || !tip.showPopover || showing()) return;
     place = beside(anchor, Math.min(width, innerWidth - 16));
-    tip.showPopover();
+    try {
+      tip.showPopover();
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+    }
   }
   // The pointer may cross the gap onto the command shown without hiding it.
   function hide(delay = 120) {
     clearTimeout(timer);
-    timer = setTimeout(() => showing() && tip?.hidePopover(), delay);
+    timer = setTimeout(() => {
+      if (!tip?.isConnected || !tip.hidePopover || !showing()) return;
+      try {
+        tip.hidePopover();
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+      }
+    }, delay);
   }
   // Leaving with the pointer hides only what hovering showed.
   const leave = () => anchor?.matches(":focus") || hide();
@@ -55,6 +66,13 @@
     hide(0);
   }
   $effect(() => {
+    if (!disclosure) {
+      clearTimeout(timer);
+      open = false;
+    }
+  });
+  $effect(() => () => clearTimeout(timer));
+  $effect(() => {
     if (!open || !anchor || !tip) return;
     const button = anchor;
     const stop = autoUpdate(button, tip, () => {
@@ -68,41 +86,45 @@
   });
 </script>
 
-{#snippet preview()}
-  <code class="block overflow-hidden text-ellipsis whitespace-pre" {@attach measure}
+<div class="relative block w-full min-w-0 text-small">
+  {#if disclosure}
+    <button
+      bind:this={anchor}
+      type="button"
+      class="absolute inset-0 rounded-chip"
+      aria-label={multiline ? `${line} …` : line}
+      aria-describedby={id}
+      onmouseenter={show}
+      onmouseleave={leave}
+      onfocus={show}
+      onblur={() => tip?.matches(":hover") || hide()}
+      onclick={show}
+    ></button>
+    <div
+      bind:this={tip}
+      {id}
+      popover="manual"
+      role="tooltip"
+      class="fixed inset-auto m-0 max-h-[min(var(--room),320px)] w-max max-w-[min(560px,calc(100vw-16px))] overflow-auto px-3 py-2 {floating}"
+      style={place}
+      onmouseenter={show}
+      onmouseleave={leave}
+      ontoggle={(event) => (open = (event as ToggleEvent).newState === "open")}
+    >
+      <pre class="text-small leading-[18px] whitespace-pre-wrap wrap-anywhere"><Code
+          code={command}
+          lang="bash"
+        /></pre>
+    </div>
+  {/if}
+  <code
+    class={[
+      "relative block overflow-hidden text-ellipsis whitespace-pre",
+      disclosure && "pointer-events-none",
+    ]}
+    aria-hidden={disclosure || undefined}
+    {@attach measure}
     ><Code code={line} lang="bash" />{#if multiline}<span class="text-muted">{" …"}</span
       >{/if}</code
   >
-{/snippet}
-
-{#if disclosure}
-  <button
-    bind:this={anchor}
-    type="button"
-    class="block w-full min-w-0 rounded-chip text-left text-small"
-    aria-describedby={id}
-    onmouseenter={show}
-    onmouseleave={leave}
-    onfocus={show}
-    onblur={() => tip?.matches(":hover") || hide()}
-    onclick={show}>{@render preview()}</button
-  >
-  <div
-    bind:this={tip}
-    {id}
-    popover="manual"
-    role="tooltip"
-    class="fixed inset-auto m-0 max-h-[min(var(--room),320px)] w-max max-w-[min(560px,calc(100vw-16px))] overflow-auto px-3 py-2 {floating}"
-    style={place}
-    onmouseenter={show}
-    onmouseleave={leave}
-    ontoggle={(event) => (open = (event as ToggleEvent).newState === "open")}
-  >
-    <pre class="text-small leading-[18px] whitespace-pre-wrap wrap-anywhere"><Code
-        code={command}
-        lang="bash"
-      /></pre>
-  </div>
-{:else}
-  <div class="block w-full min-w-0 text-small">{@render preview()}</div>
-{/if}
+</div>

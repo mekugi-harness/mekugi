@@ -31,9 +31,15 @@
   const hidden = $derived(paused && !undos.length && !error);
   let stack = $state<HTMLElement>();
   $effect(() => {
-    if (!stack || !stack.showPopover) return;
-    if (hidden) stack.hidePopover();
-    else stack.showPopover();
+    if (!stack || !stack.isConnected || !stack.showPopover) return;
+    const open = stack.matches(":popover-open");
+    if (hidden === !open) return;
+    try {
+      if (hidden) stack.hidePopover();
+      else stack.showPopover();
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === "InvalidStateError")) throw cause;
+    }
   });
 </script>
 
