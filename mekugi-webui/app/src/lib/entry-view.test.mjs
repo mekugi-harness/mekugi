@@ -1984,6 +1984,15 @@ test("command step details restore Go-era read lines, search styling, and fallba
   );
   assert.equal(resolveCommandPath("a.go", "pkg/sub", "/workspace"), "/workspace/pkg/sub/a.go");
   assert.equal(resolveCommandPath("/abs/x.go", "/workspace/pkg", "/workspace"), "/abs/x.go");
+  assert.equal(
+    resolveCommandPath("~/.agents/memories/../CORE.md", "/workspace/pkg", "/workspace"),
+    "~/.agents/CORE.md",
+  );
+  assert.equal(resolveCommandPath("~", "/workspace/pkg", "/workspace"), "~");
+  assert.equal(
+    resolveCommandPath("~/../other.txt", "/workspace/pkg", "/workspace"),
+    "~/../other.txt",
+  );
   assert.equal(resolveCommandPath("a.go", "/workspace/pkg ", "/workspace"), "/workspace/pkg /a.go");
 });
 

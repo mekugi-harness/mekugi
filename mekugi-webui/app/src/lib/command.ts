@@ -42,6 +42,11 @@ export function parseCommandLineRange(raw: string): LineRange | undefined {
 export function resolveCommandPath(target: string, workdir?: string, workspace?: string): string {
   if (!target) return "";
   if (target.startsWith("/")) return normalizePosix(target);
+  if (target === "~" || target.startsWith("~/")) {
+    const rest = target === "~" ? "" : normalizePosix(target.slice(2));
+    if (!rest || rest === ".") return "~";
+    return rest === ".." || rest.startsWith("../") ? target : `~/${rest}`;
+  }
   const rawWorkdir = workdir ?? "";
   const rawWorkspace = workspace ?? "";
   let base = "";

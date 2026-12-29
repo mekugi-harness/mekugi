@@ -671,9 +671,12 @@ git diff rust-v0.173.0 HEAD
   loaded threads only for their own socket; the default socket retains the
   existing recovery file.
   `POST /api/resources/file` accepts a bounded batch of candidate paths and
-  returns readable regular files without reading their contents. File
-  reads, path checks and `POST /api/resources/attachment-image` accept
-  paths in the selected thread's workspace or its `SESSION_TMP`. Without
+  returns readable regular files without reading their contents. File reads
+  and path checks resolve relative paths against the selected thread's
+  workspace, expand leading `~/`, and open readable regular files on the host
+  with non-blocking opens (bounded to 8 MiB UTF-8 text on read).
+  `POST /api/resources/attachment-image` and `LocalFile` turn inputs remain
+  confined to the selected thread's workspace or its `SESSION_TMP`; without
   a thread ID, attachment reads still require an admitted workspace.
   Completed messages can retain decoded raster images and signature-checked
   MP4 and WebM containers by thread. Ephemeral threads keep media in memory.

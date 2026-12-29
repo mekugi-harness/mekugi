@@ -100,32 +100,46 @@ fn attachment_request(thread: &str, workspace: &str, path: &str, probe: bool) ->
     }
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn resolves_workspace_file_links_without_following_links_outside_the_workspace() {
-    let temp = tempfile::tempdir().expect("create temp directory");
-    let root = temp.path().join("workspace");
-    let outside = temp.path().join("outside.txt");
-    let linked = root.join("file.txt");
-    std::fs::create_dir(&root).expect("create workspace");
-    std::fs::write(&linked, "inside").expect("create workspace file");
-    std::fs::write(&outside, "outside").expect("create separate file");
-    std::os::unix::fs::symlink(&outside, root.join("escape.txt")).expect("link separate file");
+#[test]
+fn resolve_file_resource_path_expands_home_and_resolves_relative_paths() {
+    use codex_utils_absolute_path::AbsolutePathBufGuard;
 
-    let canonical = linked.canonicalize().expect("resolve test file");
-    assert_eq!(
-        resolve_detail_file(&root, Path::new("file.txt")).await,
-        Some(canonical.clone())
-    );
-    assert_eq!(resolve_detail_file(&root, &linked).await, Some(canonical));
-    assert_eq!(
-        resolve_detail_file(&root, Path::new("../outside.txt")).await,
-        None
-    );
-    assert_eq!(
-        resolve_detail_file(&root, Path::new("escape.txt")).await,
-        None
-    );
+    let temp = tempfile::tempdir().expect("create temp directory");
+    let home = temp.path().join("home");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&home).expect("create home");
+    std::fs::create_dir_all(&workspace).expect("create workspace");
+
+    AbsolutePathBufGuard::with_home_directory(&home, || {
+        assert_eq!(
+            resolve_file_resource_path(&workspace, Path::new("~")),
+            Some(home.clone())
+        );
+        assert_eq!(
+            resolve_file_resource_path(&workspace, Path::new("~/.agents/CORE.md")),
+            Some(home.join(".agents/CORE.md"))
+        );
+        assert_eq!(
+            resolve_file_resource_path(&workspace, Path::new("~//nested/file.txt")),
+            Some(home.join("nested/file.txt"))
+        );
+        assert_eq!(
+            resolve_file_resource_path(&workspace, Path::new("~other/file.txt")),
+            Some(workspace.join("~other/file.txt"))
+        );
+        assert_eq!(
+            resolve_file_resource_path(Path::new("relative"), Path::new("~/.agents/CORE.md")),
+            Some(home.join(".agents/CORE.md"))
+        );
+        assert_eq!(
+            resolve_file_resource_path(Path::new("relative"), Path::new("src/main.rs")),
+            None
+        );
+        assert_eq!(
+            resolve_file_resource_path(&workspace, Path::new("../sibling.rs")),
+            Some(workspace.join("../sibling.rs"))
+        );
+    });
 }
 
 #[cfg(unix)]
@@ -254,47 +268,175 @@ async fn workspace_image_read_confines_paths_and_returns_uniform_errors() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn file_probe_returns_only_readable_workspace_files() -> Result<()> {
+async fn file_resource_reads_and_probes_regular_files_across_paths() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestoreFilePermissions(Option<PathBuf>);
+    impl Drop for RestoreFilePermissions {
+        fn drop(&mut self) {
+            if let Some(path) = &self.0 {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644));
+            }
+        }
+    }
+
     let server = wiremock::MockServer::start().await;
     let test = test_codex().build_with_auto_env(&server).await?;
     let workspace = test.cwd_path();
+    let thread_id = test.session_configured.thread_id.to_string();
     let (processor, _outgoing_rx) =
         test_processor_with_store(&test, test.thread_store.clone()).await?;
 
     std::fs::write(workspace.join("fixtures"), "extensionless file")?;
     std::fs::create_dir(workspace.join("logs.v2"))?;
-    let outside = tempfile::NamedTempFile::new()?;
-    std::os::unix::fs::symlink(outside.path(), workspace.join("escape"))?;
+    let outside_dir = tempfile::tempdir()?;
+    let outside_file = outside_dir.path().join("outside.txt");
+    std::fs::write(&outside_file, "outside file")?;
+    std::os::unix::fs::symlink(&outside_file, workspace.join("escape"))?;
+    std::os::unix::fs::symlink(
+        outside_dir.path().join("missing-target.txt"),
+        workspace.join("dangling"),
+    )?;
+    let pipe = outside_dir.path().join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()?
+            .success()
+    );
+    let binary_file = outside_dir.path().join("binary.bin");
+    std::fs::write(&binary_file, b"hello\0world")?;
+
+    let sibling_file =
+        tempfile::NamedTempFile::new_in(workspace.parent().expect("workspace parent"))?;
+    std::fs::write(sibling_file.path(), "sibling file")?;
+    let relative_sibling = format!(
+        "../{}",
+        sibling_file
+            .path()
+            .file_name()
+            .expect("sibling file name")
+            .to_string_lossy()
+    );
+
+    let call = |body| {
+        handle_file(
+            &processor,
+            ResourceParams {
+                thread: thread_id.clone(),
+                startup: String::new(),
+                subscription: String::new(),
+                body: Some(body),
+            },
+        )
+    };
 
     for (request, expected) in [
         (
-            serde_json::json!({ "paths": ["logs.v2", "fixtures", "missing.txt", "escape"] }),
-            serde_json::json!({ "paths": ["fixtures"] }),
+            serde_json::json!({
+                "paths": [
+                    "logs.v2",
+                    "fixtures",
+                    "missing.txt",
+                    "dangling",
+                    "escape",
+                    relative_sibling,
+                    outside_file,
+                    pipe,
+                ]
+            }),
+            serde_json::json!({
+                "paths": [
+                    "fixtures",
+                    "escape",
+                    relative_sibling,
+                    outside_file,
+                ]
+            }),
         ),
         (
             serde_json::json!({ "path": "fixtures" }),
             serde_json::json!({ "text": "extensionless file" }),
         ),
+        (
+            serde_json::json!({ "path": "escape" }),
+            serde_json::json!({ "text": "outside file" }),
+        ),
+        (
+            serde_json::json!({ "path": relative_sibling }),
+            serde_json::json!({ "text": "sibling file" }),
+        ),
+        (
+            serde_json::json!({ "path": outside_file }),
+            serde_json::json!({ "text": "outside file" }),
+        ),
     ] {
-        let (status, body) = response_parts(
-            handle_file(
-                &processor,
-                ResourceParams {
-                    thread: test.session_configured.thread_id.to_string(),
-                    startup: String::new(),
-                    subscription: String::new(),
-                    body: Some(request),
-                },
-            )
-            .await,
-        )
-        .await;
+        let (status, body) = response_parts(call(request).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&body)?,
             expected
         );
     }
+
+    for (path, expected_status, expected_message) in [
+        (
+            serde_json::json!("missing.txt"),
+            StatusCode::NOT_FOUND,
+            "The requested file does not exist.",
+        ),
+        (
+            serde_json::json!("dangling"),
+            StatusCode::NOT_FOUND,
+            "The requested file does not exist.",
+        ),
+        (
+            serde_json::json!("logs.v2"),
+            StatusCode::NOT_FOUND,
+            "The requested path is not a regular file.",
+        ),
+        (
+            serde_json::json!(pipe),
+            StatusCode::NOT_FOUND,
+            "The requested path is not a regular file.",
+        ),
+        (
+            serde_json::json!(binary_file),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "The requested file is not UTF-8 text.",
+        ),
+    ] {
+        let (status, body) = response_parts(call(serde_json::json!({ "path": path })).await).await;
+        assert_eq!(status, expected_status);
+        let payload: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(payload["message"], expected_message);
+    }
+
+    // SAFETY: `geteuid` has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        let unreadable = outside_dir.path().join("unreadable.txt");
+        std::fs::write(&unreadable, "secret")?;
+        let _restore = RestoreFilePermissions(Some(unreadable.clone()));
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000))?;
+
+        let (check_status, check_body) =
+            response_parts(call(serde_json::json!({ "paths": [unreadable] })).await).await;
+        assert_eq!(check_status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&check_body)?,
+            serde_json::json!({ "paths": [] })
+        );
+
+        let (read_status, read_body) =
+            response_parts(call(serde_json::json!({ "path": unreadable })).await).await;
+        assert_eq!(read_status, StatusCode::FORBIDDEN);
+        let payload: serde_json::Value = serde_json::from_slice(&read_body)?;
+        assert_eq!(
+            payload["message"],
+            "Permission denied reading the requested file."
+        );
+    }
+
     Ok(())
 }
 
@@ -857,7 +999,7 @@ async fn session_screenshots_survive_scratch_cleanup_and_stay_private() -> Resul
     for (body, expected) in [
         (
             serde_json::json!({"paths":[text,symlink,outside]}),
-            serde_json::json!({"paths":[text]}),
+            serde_json::json!({"paths":[text,symlink,outside]}),
         ),
         (
             serde_json::json!({"path":text}),

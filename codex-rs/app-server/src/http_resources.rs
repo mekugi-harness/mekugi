@@ -30,6 +30,7 @@ use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::UserInput;
 use codex_protocol::SessionId;
 use codex_protocol::shell_environment::session_tmp_path;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_image::RetainedImages;
 use serde::Deserialize;
 use serde::Serialize;
@@ -315,15 +316,15 @@ async fn handle_file(
         );
     };
     let workspace = Path::new(response.thread.cwd.as_str());
-    let session = SessionId::from_string(&response.thread.session_id).ok();
     let path = match body {
         FileBody::Read { path } => path,
         FileBody::Check { paths } => {
             let mut files = Vec::new();
             for path in paths {
-                if open_thread_file(workspace, session, &path)
-                    .await
-                    .is_some_and(|(_, metadata)| metadata.is_file())
+                if let Some(resolved) = resolve_file_resource_path(workspace, &path)
+                    && open_resource_file(&resolved)
+                        .await
+                        .is_ok_and(|(_, metadata)| metadata.is_file())
                 {
                     files.push(path);
                 }
@@ -331,15 +332,37 @@ async fn handle_file(
             return json_response(&serde_json::json!({ "paths": files }));
         }
     };
-    let Some((file, metadata)) = open_thread_file(workspace, session, &path).await else {
+    let Some(resolved) = resolve_file_resource_path(workspace, &path) else {
         return error_response(
-            StatusCode::NOT_FOUND,
-            "The requested file is not available in this workspace.",
+            StatusCode::BAD_REQUEST,
+            "The thread workspace is unavailable for relative paths.",
         );
     };
-    if !metadata.is_file() {
-        return error_response(StatusCode::NOT_FOUND, "The requested file is unavailable.");
+    let (file, metadata) = match open_resource_file(&resolved).await {
+        Ok(opened) => opened,
+        Err(err) => {
+            let (status, message) = match err.kind() {
+                std::io::ErrorKind::NotFound => {
+                    (StatusCode::NOT_FOUND, "The requested file does not exist.")
+                }
+                std::io::ErrorKind::PermissionDenied => (
+                    StatusCode::FORBIDDEN,
+                    "Permission denied reading the requested file.",
+                ),
+                _ => (
+                    StatusCode::NOT_FOUND,
+                    "The requested file could not be opened.",
+                ),
+            };
+            return error_response(status, message);
+        }
     };
+    if !metadata.is_file() {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            "The requested path is not a regular file.",
+        );
+    }
     let mut bytes = Vec::new();
     if file
         .take((DETAIL_FILE_LIMIT + 1) as u64)
@@ -392,12 +415,31 @@ async fn resolve_workspace_path(workspace: &Path, candidate: &Path) -> Option<(P
     target.starts_with(&root).then_some((root, target))
 }
 
-#[cfg(test)]
-#[tracing::instrument(skip_all)]
-async fn resolve_detail_file(workspace: &Path, path: &Path) -> Option<PathBuf> {
-    resolve_workspace_path(workspace, path)
-        .await
-        .map(|(_, target)| target)
+fn expand_home_prefix(candidate: &Path) -> Option<PathBuf> {
+    let path_str = candidate.to_str()?;
+    let rest = path_str.strip_prefix('~')?;
+    let home = AbsolutePathBuf::from_absolute_path_checked(Path::new("~")).ok()?;
+    if rest.is_empty() {
+        Some(home.into_path_buf())
+    } else if let Some(rest) = rest.strip_prefix('/') {
+        Some(home.as_path().join(rest.trim_start_matches('/')))
+    } else if cfg!(windows)
+        && let Some(rest) = rest.strip_prefix('\\')
+    {
+        Some(home.as_path().join(rest.trim_start_matches('\\')))
+    } else {
+        None
+    }
+}
+
+fn resolve_file_resource_path(workspace: &Path, candidate: &Path) -> Option<PathBuf> {
+    if let Some(expanded) = expand_home_prefix(candidate) {
+        return Some(expanded);
+    }
+    if candidate.is_absolute() {
+        return Some(candidate.to_path_buf());
+    }
+    workspace.is_absolute().then(|| workspace.join(candidate))
 }
 
 #[tracing::instrument(skip_all)]
