@@ -88,12 +88,6 @@ assets, WebUI visual baselines, or README gallery screenshots are stale on a
 normal commit (and have no unstaged edits), the hook auto-updates them from the
 staged tree in a single Storybook build, stages the updated baseline files into
 the commit, and prints the updated paths and review PNG directory.
-In a worktree bound with `sbx-wt up --large`, use
-`sbx-wt git add <paths>` and
-`sbx-wt git commit -S ...` to run the hook in Docker Cloud Sandbox while
-keeping signing local. The [hook outputs](../../.sbx-wt.json) cover the
-terminal stories, visual baselines and gallery. If the hook stages other
-new paths, review them locally before retrying.
 Set `MEKUGI_PRECOMMIT_AUTO_UPDATE=0` to block instead;
 pathspec commits
 (`git commit -- <paths>`) always block rather than mutating the temporary index.
@@ -373,15 +367,6 @@ in `~/.local/bin`. Keep the server beside
 schemas, the bundled model catalog, licenses and the source revision. Shells and
 `rg` remain host tools.
 Release CI packages native Linux amd64/arm64 and macOS arm64 builds.
-
-On a host matching the sandbox OS and architecture, `sbx-wt install`
-runs the build half of `just install` remotely. It returns the three
-executables and model catalog to `bin/native/`, then uses the same local
-file replacement and `server restart --if-idle` as `just install`.
-The [recipe](../../.sbx-wt.json) requires sbx-wt 2. It reuses a bound
-sandbox or starts a large temporary one automatically. This is a user
-installation command, not an agent check. It does not cross-compile
-Linux binaries for macOS.
 
 Run `bin/native/mekugi-app-server` for stdio JSON-RPC, or pass
 `--listen unix:///absolute/path/server.sock` for a Unix-socket attachment.
