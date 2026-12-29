@@ -127,7 +127,6 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		"mrun (-n N|--max-tokens N)",
 		"cell_id: string",
 		"`ui` tagged template",
-		"mekugi:figure/",
 		"tools.request_user_input_async(",
 		"tools.send_message_to_user_async(",
 		"title({title})",

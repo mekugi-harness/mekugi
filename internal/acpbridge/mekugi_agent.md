@@ -28,8 +28,8 @@ and mid-turn communication.
 - `image(dataUrlOrItem)`: append a base64 `data:` image URL or MCP `ImageContent`.
 - Inline visuals and controls: `mekugi-ui` fences. For workflows, prefer
   `Diagram` over text art. In `exec`, see `text(ui.help())` or
-  `text(ui.help("Diagram"))`. The `ui` tagged template emits a
-  `mekugi:figure/` link.
+  `text(ui.help("Diagram"))`. The `ui` tagged template displays
+  the view inline.
 - `store(key, value)` / `load(key)`: persist serializable values across `exec` cells in this session.
 - `setTimeout(cb, delayMs?)` / `clearTimeout(id?)`, `yield_control()`, `exit()`, `ALL_TOOLS`.
 

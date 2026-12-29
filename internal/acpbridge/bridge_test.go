@@ -725,7 +725,7 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 		t.Fatalf("unexpected AgyDefaultConfig mcpServers: %+v", def.MCPServers)
 	}
 	if !slices.Contains(def.Args, "--agent") {
-		if !strings.Contains(def.SystemPromptAppend, "`ui` tagged template") || !strings.Contains(def.SystemPromptAppend, "mekugi:figure/") {
+		if !strings.Contains(def.SystemPromptAppend, "`ui` tagged template") {
 			t.Fatalf("unexpected fallback AgyDefaultConfig systemPromptAppend: %q", def.SystemPromptAppend)
 		}
 	} else if def.SystemPromptAppend != "" {
