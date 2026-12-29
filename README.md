@@ -1,9 +1,11 @@
 # mekugi
 
-**Mekugi is a terminal and browser workspace for Codex.** Sessions live on a
-local background server, so you can watch live diffs, undo individual edits,
-and reconnect from another device without stopping active work. The browser
-client also runs Agent Client Protocol (ACP) agents such as Antigravity
+**Mekugi is a terminal and browser workspace for Codex.** Start a task in
+your terminal, close it, and [pick up from your phone](docs/guide/remote.md)
+while your agents keep working.
+
+You can review live diffs and undo individual edits in either UI. The
+browser also runs Agent Client Protocol (ACP) agents such as Antigravity
 (`agy`) and Gemini Web alongside native Codex threads.
 
 **There is no OS sandbox.** Agents run directly on your host; auto-review
