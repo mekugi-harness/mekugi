@@ -1,8 +1,8 @@
 ---
 source: core/tests/suite/scenarios.rs
-expression: "context_snapshot::format_request_history_snapshot(\"Astra checks a Settings release using direct collaboration and Code Mode tools.\",\n&mock.requests(),\n&ContextSnapshotOptions::default().include_request_settings(),)"
+expression: "context_snapshot::format_request_history_snapshot(\"Astra checks a Settings release using collaboration and Code Mode tools.\",\n&mock.requests(),\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
-Scenario: Astra checks a Settings release using direct collaboration and Code Mode tools.
+Scenario: Astra checks a Settings release using collaboration and Code Mode tools.
 
 ## Window 1
 Settings:
@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=972dbe8ff9235228):
-        - namespace/functions; hash=ed31ab60f93086a0
+00:additional_tools/developer (1; hash=de0120495148c7e9):
+        - namespace/functions; hash=c59b84c81852b943
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -31,14 +31,14 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
-    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
-
-    # Output
-
-    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
-    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
-    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[2]:
     [01] <permissions instructions>
@@ -71,8 +71,11 @@ Settings:
 06:message/user:
     Check the Settings release. Read release/diagnostics.log, inspect release/settings.png, confirm the loca...ell me whether another agent is working on this task. [hash=aa221f7aaa101eb2]
 -- request 2 (turn) --
-07:function_call/collaboration.list_agents:{}
-08:function_call_output:{"agents":[{"agent_name":"/root","agent_status":"running"}]}
+07:custom_tool_call/exec:text(await tools.collaboration__list_agents({}));
+08:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+     | {"agents":[{"agent_name":"/root","agent_status":"running"}]}
 -- request 3 (turn) --
 09:custom_tool_call/exec:const [log, ping] = await Promise.all([
       tools.exec_command({ cmd: "cat release/diagnostics.log", login: false, max_output_tokens: 4000 }),

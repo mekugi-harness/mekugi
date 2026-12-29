@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=32f73f81f6c0aeae):
-        - namespace/functions; hash=65c8f8e76558f528
+00:additional_tools/developer (1; hash=5388e2c42c94606e):
+        - namespace/functions; hash=3d07c751f00f5fc0
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -31,14 +31,14 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
-    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
-
-    # Output
-
-    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
-    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
-    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <permissions instructions>
@@ -79,12 +79,11 @@ Settings:
 06:message/user:
     Which workflow skills are available?
 -- request 2 (request) --
-07:custom_tool_call/exec:text(JSON.stringify(await tools.skills__list({authority:{kind:"executor"}})));
-08:custom_tool_call_output:[call c1]
-    Script completed
+07:custom_tool_call/exec:text('Checking workflow availability');
+08:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
-     | {"next_cursor":null,"skills":[{"authority":{"id":"workspace-skills","kind":"executor"},"description":"Us.../<SKILLS_ROOT>/skills/active-helper"}],"warnings":[]} [hash=b72a3cc66e4d3c51]
+     | Checking workflow availability
 09:message/developer:
     <skills_instructions>
     ## Skills

@@ -15,11 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=0f4599160bb72411):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=a9580e1e668930ee
+  tools (5; hash=9f2d6c1ff83b79c8):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=fc0a5460a70c8b6c
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
-    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
+    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
 00:message/developer[3]:
@@ -47,6 +47,7 @@ Settings:
     [03] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__notes: Use these tools to exercise the rmcp test server.
         </tools>
 01:message/developer[3]:
     [01] <context_window>
@@ -106,6 +107,7 @@ Settings: relative to window 1
     [03] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__notes: Use these tools to exercise the rmcp test server.
         </tools>
 01:message/developer[3]:
     [01] <context_window>

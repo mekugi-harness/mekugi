@@ -13,6 +13,7 @@ Scenario: A required PostToolUse check fails; onFailure:block withholds the comp
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__rmcp: Use these tools to exercise the rmcp test server.
         </tools>
 02:message/developer[3]:
     [01] <context_window>

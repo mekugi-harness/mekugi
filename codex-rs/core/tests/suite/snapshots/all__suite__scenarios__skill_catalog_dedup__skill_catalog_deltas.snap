@@ -16,29 +16,29 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
-    You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # When to ask for permission
+    # Workspace and `AGENTS.md`
 
-    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
+    - `AGENTS.md` applies to its containing directory tree. Deeper files override shallower ones; direct sys...eveloper, and user instructions override `AGENTS.md`. [hash=b28a831b5ee08b74]
+    - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
-    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
-
-    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
-    ## Decision Boundary
-
-    Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
-
-    When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
-
-    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
+    # Session interaction
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <skills_instructions>
@@ -60,7 +60,7 @@ Settings:
         </skills_instructions>
     [02] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is `never`.
         </permissions instructions>
     [03] <tools>
         Deferred tool namespaces:
@@ -75,26 +75,8 @@ Settings:
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent.
-    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-    `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -102,34 +84,34 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-07:message/user:
+06:message/user:
     Inspect the available skills.
 -- request 2 (turn) --
-08:message/developer:
+07:message/developer:
     <skills_instructions>
     ## Host skills update
     ### Added or updated skills:
     - release-notes: Draft release notes grouped by feature and bug fix. (file: r0/release-notes/SKILL.md)
     </skills_instructions>
-09:message/user:
+08:message/user:
     Check the release-notes skill.
 -- request 3 (turn) --
-10:message/developer:
+09:message/developer:
     <skills_instructions>
     ## Host skills update
     ### Added or updated skills:
     - incident-summary: Summarize incidents and follow-up actions. (file: r0/incident-summary/SKILL.md)
     </skills_instructions>
-11:message/user:
+10:message/user:
     Check the incident-summary skill.
 -- request 4 (turn) --
-12:message/user:
+11:message/user:
     List the available skills after removing browser-testing.
 -- request 5 (turn) --
-13:message/user:
+12:message/user:
     Continue with the same skills.
 -- request 6 (turn) --
-14:message/user:
+13:message/user:
     <environment_context>
       <cwd><CWD 2></cwd>
       <shell><HOST_SHELL></shell>
@@ -137,36 +119,36 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD 2></root></workspace_roots><permission_profile type="disabled"...e="unrestricted" /></permission_profile></filesystem> [hash=46e2a5c52f0891de]
     </environment_context>
-15:message/user:
+14:message/user:
     Resume with the same skills.
-16:configuration_update:reasoning={"effort":"low"}
+15:configuration_update:reasoning={"effort":"low"}
 
 ## Window 2 (after request 6: input diverged at item 02)
 Settings: same as window 1
 -- request 7 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
-    You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # When to ask for permission
+    # Workspace and `AGENTS.md`
 
-    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
+    - `AGENTS.md` applies to its containing directory tree. Deeper files override shallower ones; direct sys...eveloper, and user instructions override `AGENTS.md`. [hash=b28a831b5ee08b74]
+    - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
-    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
-
-    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
-    ## Decision Boundary
-
-    Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
-
-    When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
-
-    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
+    # Session interaction
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <skills_instructions>
@@ -188,7 +170,7 @@ Settings: same as window 1
         </skills_instructions>
     [02] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is `never`.
         </permissions instructions>
     [03] <tools>
         Deferred tool namespaces:
@@ -204,26 +186,8 @@ Settings: same as window 1
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent.
-    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-    `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD 2></cwd>
       <shell><HOST_SHELL></shell>
@@ -231,7 +195,7 @@ Settings: same as window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD 2></root></workspace_roots><permission_profile type="disabled"...e="unrestricted" /></permission_profile></filesystem> [hash=46e2a5c52f0891de]
     </environment_context>
-07:message/user:
+06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):
 
@@ -253,10 +217,10 @@ Settings: same as window 1
     Prior user message:
     Resume with the same skills.
     </prior_user_turns>
-08:message/user:
+07:message/user:
     Continue after compaction.
 -- request 8 (turn) --
-09:message/user:
+08:message/user:
     <environment_context>
       <cwd><CWD 3></cwd>
       <shell><HOST_SHELL></shell>
@@ -264,39 +228,39 @@ Settings: same as window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD 3></root></workspace_roots><permission_profile type="disabled"...e="unrestricted" /></permission_profile></filesystem> [hash=84b040355e543755]
     </environment_context>
-10:message/user:
+09:message/user:
     Continue with a smaller skills list budget.
-11:configuration_update:reasoning={"effort":"low"}
+10:configuration_update:reasoning={"effort":"low"}
 -- request 9 (turn) --
-12:message/user:
+11:message/user:
     Check the translation skill.
 
 ## Window 3 (after request 9: input diverged at item 02)
 Settings: same as window 1
 -- request 10 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
-    You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # When to ask for permission
+    # Workspace and `AGENTS.md`
 
-    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
+    - `AGENTS.md` applies to its containing directory tree. Deeper files override shallower ones; direct sys...eveloper, and user instructions override `AGENTS.md`. [hash=b28a831b5ee08b74]
+    - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
-    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
-
-    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
-    ## Decision Boundary
-
-    Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
-
-    When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
-
-    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
+    # Session interaction
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <skills_instructions>
@@ -318,7 +282,7 @@ Settings: same as window 1
         </skills_instructions>
     [02] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is `never`.
         </permissions instructions>
     [03] <tools>
         Deferred tool namespaces:
@@ -334,26 +298,8 @@ Settings: same as window 1
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent.
-    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-    `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD 3></cwd>
       <shell><HOST_SHELL></shell>
@@ -361,7 +307,7 @@ Settings: same as window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD 3></root></workspace_roots><permission_profile type="disabled"...e="unrestricted" /></permission_profile></filesystem> [hash=84b040355e543755]
     </environment_context>
-07:message/user:
+06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):
 
@@ -379,50 +325,50 @@ Settings: same as window 1
     Prior user message:
     Check the translation skill.
     </prior_user_turns>
-08:message/user:
+07:message/user:
     Continue after compacting the smaller skills list.
 -- request 11 (turn) --
-09:message/user:
+08:message/user:
     Continue after editing translation.
 -- request 12 (turn) --
-10:message/user:
+09:message/user:
     Continue after removing translation.
 -- request 13 (turn) --
-11:message/user:
+10:message/user:
     Check the updated code-review skill.
 -- request 14 (turn) --
-12:message/user:
+11:message/user:
     Continue after removing more skills.
 -- request 15 (turn) --
-13:message/user:
+12:message/user:
     Check the documentation skill.
 
 ## Window 4 (after request 15: input diverged at item 02)
 Settings: same as window 1
 -- request 16 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
-    You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # When to ask for permission
+    # Workspace and `AGENTS.md`
 
-    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
+    - `AGENTS.md` applies to its containing directory tree. Deeper files override shallower ones; direct sys...eveloper, and user instructions override `AGENTS.md`. [hash=b28a831b5ee08b74]
+    - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
-    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
-
-    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
-    ## Decision Boundary
-
-    Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
-
-    When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
-
-    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
+    # Session interaction
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <skills_instructions>
@@ -442,7 +388,7 @@ Settings: same as window 1
         </skills_instructions>
     [02] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is `never`.
         </permissions instructions>
     [03] <tools>
         Deferred tool namespaces:
@@ -458,26 +404,8 @@ Settings: same as window 1
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent.
-    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-    `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD 3></cwd>
       <shell><HOST_SHELL></shell>
@@ -485,7 +413,7 @@ Settings: same as window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD 3></root></workspace_roots><permission_profile type="disabled"...e="unrestricted" /></permission_profile></filesystem> [hash=84b040355e543755]
     </environment_context>
-07:message/user:
+06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):
 
@@ -503,5 +431,5 @@ Settings: same as window 1
     Prior user message:
     Check the documentation skill.
     </prior_user_turns>
-08:message/user:
+07:message/user:
     Continue with the rebuilt skills catalog.

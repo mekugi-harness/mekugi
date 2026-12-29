@@ -1,8 +1,8 @@
 ---
 source: core/tests/suite/scenarios_catalog_approval_instructions_tests.rs
-expression: "context_snapshot::format_request_history_snapshot(\"Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
+expression: "context_snapshot::format_request_history_snapshot(\"Catalog automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
-Scenario: Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.
+Scenario: Catalog automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.
 
 ## Window 1
 Settings:
@@ -15,13 +15,12 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=213a44068501e36c):
-        - namespace/functions; hash=e46b347ed9e4b706
+00:additional_tools/developer (1; hash=f48eb31771a0dd9c):
+        - namespace/functions; hash=a71a868773b6df90
           - custom/exec
           - function/wait
-          - function/request_user_input_async
-          - function/send_message_to_user_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     Help with the workspace.
 02:message/developer[2]:
@@ -33,10 +32,10 @@ Settings:
 
         ## Preferred request mode
 
-        <OMITTED 29 LINES; ~379 TOKENS; hash=d11e3f29e8628ec8>
-        # Model A permission requests
+        <OMITTED 25 LINES; ~356 TOKENS; hash=91deefb8468e2f6b>
 
-        The built-in `request_permissions` tool is available in this session. Invoke it when you need to request... only the specific permissions required for the task. [hash=a29255aad0722385]
+        Each segment is evaluated independently for sandbox restrictions and approval requirements.
+
 
         # Model A automatic review
 
@@ -71,13 +70,12 @@ Settings:
 Settings: relative to window 1
   model: "catalog-approval-headings-b"
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=213a44068501e36c):
-        - namespace/functions; hash=e46b347ed9e4b706
+00:additional_tools/developer (1; hash=f48eb31771a0dd9c):
+        - namespace/functions; hash=a71a868773b6df90
           - custom/exec
           - function/wait
-          - function/request_user_input_async
-          - function/send_message_to_user_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     Help with the workspace.
 02:message/developer[2]:
@@ -89,10 +87,10 @@ Settings: relative to window 1
 
         ## Preferred request mode
 
-        <OMITTED 29 LINES; ~379 TOKENS; hash=d11e3f29e8628ec8>
-        # Model A permission requests
+        <OMITTED 25 LINES; ~356 TOKENS; hash=91deefb8468e2f6b>
 
-        The built-in `request_permissions` tool is available in this session. Invoke it when you need to request... only the specific permissions required for the task. [hash=a29255aad0722385]
+        Each segment is evaluated independently for sandbox restrictions and approval requirements.
+
 
         # Model A automatic review
 
@@ -137,10 +135,10 @@ Settings: relative to window 1
 
     ## Preferred request mode
 
-    <OMITTED 29 LINES; ~379 TOKENS; hash=d11e3f29e8628ec8>
-    # Model B permission requests
+    <OMITTED 25 LINES; ~356 TOKENS; hash=91deefb8468e2f6b>
 
-    The built-in `request_permissions` tool is available in this session. Invoke it when you need to request... only the specific permissions required for the task. [hash=a29255aad0722385]
+    Each segment is evaluated independently for sandbox restrictions and approval requirements.
+
 
     # Model B automatic review
 

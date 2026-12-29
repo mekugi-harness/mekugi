@@ -124,16 +124,8 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
                         "exec_tools_update_hint": "",
                         "exec_tools_removed_definitions_header": "",
                     })),
-                    "mcp_resources": {"read_mcp_resource": {
-                        "description": "Read a selected resource revision.",
-                        "parameters": json!({
-                            "type": "object",
-                            "properties": {"server": {"type": "string"}, "uri": {"type": "string"}, "revision": {"type": "integer"}},
-                            "required": ["server", "uri"],
-                            "additionalProperties": false,
-                        }).to_string(),
-                    }},
-                })).expect("updated tool messages"),
+                }))
+                .expect("updated tool messages"),
             );
         });
     }
@@ -263,10 +255,8 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
         },
     )
     .await?;
-    test.submit_text_turn(
-        "Combined redefinition: resource revision, common instructions, and shared types.",
-    )
-    .await?;
+    test.submit_text_turn("Combined redefinition: common instructions and shared types.")
+        .await?;
     core_test_support::submit_thread_settings(
         &test.codex,
         ThreadSettingsOverrides {
@@ -333,14 +323,14 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
             if index == 4 {
                 assert!(updates.is_empty() && notices.is_empty() && declarations[index].is_empty());
             }
-            if matches!(index, 1 | 7 | 10) {
+            if matches!(index, 1 | 7) {
                 assert_eq!(updates.len(), 1);
             }
             if index == 7 {
                 assert!(updates[0].contains("mcp__echo_service__echo(args:"));
             }
             if index == 10 {
-                assert!(updates[0].contains("revision?: number"));
+                assert!(updates.is_empty());
             }
             if matches!(index, 5 | 6 | 8) {
                 assert_eq!(notices.len(), 1);
@@ -395,7 +385,6 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
         "Await every tool call and inspect its result",
         "Find deferred tools by name in ALL_TOOLS.",
         "isError?: boolean; _meta?: unknown",
-        "revision?: number",
         "### `mcp__echo_service__echo`",
         "### `mcp__echo_service__cwd`",
         updated_instructions,

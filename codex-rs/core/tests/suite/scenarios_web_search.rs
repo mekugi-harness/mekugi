@@ -91,7 +91,8 @@ async fn literature_search_and_open() -> Result<()> {
         .expect("advertised exec tool")
         .to_owned();
     assert!(exec_description.contains("web__run"));
-    assert!(exec_description.contains("literature_search_query"));
+    assert!(requests[1].body_contains_text("[turn0academia0] FlashAttention-2 by Tri Dao"));
+    assert!(requests[2].body_contains_text("reports a 2x speedup"));
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
         "A model opted into literature search finds a paper, opens the returned reference, and reads the result before answering.",
         &requests,

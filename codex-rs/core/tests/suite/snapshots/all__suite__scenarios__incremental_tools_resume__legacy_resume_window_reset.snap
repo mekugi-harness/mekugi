@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4436a07c66539189):
-        - namespace/functions; hash=b5c46db1aa08f31b
+00:additional_tools/developer (1; hash=91f4652cbe26fa9d):
+        - namespace/functions; hash=7d28cc21480bc131
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -53,12 +53,12 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 03)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=4436a07c66539189):
-        - namespace/functions; hash=b5c46db1aa08f31b
+00:additional_tools/developer (1; hash=91f4652cbe26fa9d):
+        - namespace/functions; hash=7d28cc21480bc131
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -101,10 +101,26 @@ Settings: same as window 1
     Resume with the new window unchanged.
 -- request 5 (turn) --
 11:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=7efe6c28e16c9abd):
-        - namespace/functions; hash=80a2b00432fda4f3
-          - custom/exec
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### `view_image`
+    View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.
+
+    exec tool declaration:
+    ```ts
+    declare const tools: { view_image(args: {
+      // Local filesystem path to an image file.
+      path: string;
+    }): Promise<{
+      // Data URL for the loaded image.
+      image_url: string;
+    }>; };
+    ```
+12:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Tool: tools.exec_command
+    - Tool: tools.wait_command
 13:message/user:
     <ENVIRONMENT_CONTEXT>
 14:message/user:

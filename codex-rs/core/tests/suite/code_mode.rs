@@ -1050,33 +1050,13 @@ text(JSON.stringify(results));"#;
         .find(|tool| tool["name"] == "exec")
         .and_then(|tool| tool["description"].as_str())
         .expect("exec description");
-    for (name, preserves_description) in [("default_schema", false), ("expanded_schema", true)] {
-        let declaration = exec_description
-            .split_once(&format!("### `mcp__{name}__search`"))
-            .expect("MCP tool declaration")
-            .1
-            .split("\n### `")
-            .next()
-            .expect("tool section");
-        assert_eq!(
-            declaration.contains("budget_description_marker"),
-            preserves_description,
-            "{name}"
-        );
-        assert!(
-            declaration.contains("query: string;"),
-            "{name}: argument type should remain available"
-        );
+    for tool in [
+        "default_schema__search",
+        "expanded_schema__search",
+        "default_schema__shared",
+    ] {
+        assert!(exec_description.contains(&format!("tools.mcp__{tool}")));
     }
-    let shared_declaration = exec_description
-        .split_once("### `mcp__default_schema__shared`")
-        .expect("shared MCP tool declaration")
-        .1
-        .split("\n### `")
-        .next()
-        .expect("tool section");
-    assert!(shared_declaration.contains("code_mode_description_marker"));
-    assert!(shared_declaration.contains("term: string;"));
     let (output, success) = custom_tool_output_body_and_success(&requests[1], "lookup");
     assert_ne!(success, Some(false), "ALL_TOOLS lookup failed: {output}");
     let output =

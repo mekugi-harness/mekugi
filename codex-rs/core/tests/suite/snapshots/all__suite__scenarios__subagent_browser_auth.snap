@@ -14,10 +14,11 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (4; hash=0790d4b4bc60d2ae):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=39fb851bc2225cd1
+  tools (5; hash=64022e0d8236befd):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=ea9ec8cf24dc917f
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
+    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=b24567c220fd75ba
 -- request 1 (turn) --
 00:message/developer:
@@ -29,6 +30,7 @@ Settings:
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__elicitation
         </tools>
 03:message/developer[3]:
     [01] <context_window>

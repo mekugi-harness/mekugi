@@ -6,7 +6,7 @@ Approval prompts
 Allow the docs MCP server to run tool "save"? Environment: env-a.
 Allow the docs MCP server to run tool "save"? Environment: env-b.
 
-Scenario: Two computers expose config-backed docs and plugin-backed notes; tools, resources, approvals, and reviews use their owning computer. Identical resource URIs stay unchanged and require an environment to select one.
+Scenario: Two computers expose config-backed docs and plugin-backed notes; tools, approvals, and reviews use their owning computer.
 
 ## Window 1
 Settings:
@@ -19,11 +19,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=a99ffd87ea4f3fb7):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=412ca1a4d398da61
+  tools (5; hash=3f420667ab24c4ab):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=bb716c0b7ea28ca2
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
-    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
+    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -34,6 +34,10 @@ Settings:
     [03] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__14afef09931d__docs: Runs in environment env-b.
+        - mcp__14afef09931d__notes: Runs in environment env-b.
+        - mcp__74afdff5f493__docs: Runs in environment env-a.
+        - mcp__74afdff5f493__notes: Runs in environment env-a.
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -48,7 +52,7 @@ Settings:
 04:message/user:
     <ENVIRONMENT_CONTEXT>
 05:message/user:
-    Save twice on the first computer and once on the second, then save a note on each. List resources and templates, then read the second computer's shared note.
+    Save twice on the first computer and once on the second, then save a note on each.
 -- request 2 (turn) --
 06:function_call/mcp__74afdff5f493__docs.save:{"title":"first"}
 07:function_call_output:Wall time: <DURATION> seconds
@@ -69,8 +73,8 @@ Settings: relative to window 1
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=09d5f65079caeb3c):
-        - namespace/functions; hash=e20fa74dbf5f9460
+00:additional_tools/developer (1; hash=78450d3af49e48d1):
+        - namespace/functions; hash=5d3fcf99165f6afb
           - custom/exec
           - function/wait
 01:message/developer:
@@ -95,7 +99,7 @@ Settings: relative to window 1
 
 
     [03] Retained source order: 0
-        user: Save twice on the first computer and once on the second, then save a note on each. List resources ...mplates, then read the second computer's shared note. [hash=156038ec17cf9360]
+        user: Save twice on the first computer and once on the second, then save a note on each.
 
 
     [04] >>> RETAINED USER INSTRUCTIONS END
@@ -103,7 +107,7 @@ Settings: relative to window 1
 
     [05] >>> TRANSCRIPT START
 
-    [06] [1] user: Save twice on the first computer and once on the second, then save a note on each. List resour...mplates, then read the second computer's shared note. [hash=40560e42562dfb05]
+    [06] [1] user: Save twice on the first computer and once on the second, then save a note on each.
 
     [07]
         [2] tool save call: {"title":"first"}
@@ -166,6 +170,10 @@ Settings: same as window 1
     [03] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__14afef09931d__docs: Runs in environment env-b.
+        - mcp__14afef09931d__notes: Runs in environment env-b.
+        - mcp__74afdff5f493__docs: Runs in environment env-a.
+        - mcp__74afdff5f493__notes: Runs in environment env-a.
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -180,7 +188,7 @@ Settings: same as window 1
 04:message/user:
     <ENVIRONMENT_CONTEXT>
 05:message/user:
-    Save twice on the first computer and once on the second, then save a note on each. List resources and templates, then read the second computer's shared note.
+    Save twice on the first computer and once on the second, then save a note on each.
 06:function_call/mcp__74afdff5f493__docs.save:{"title":"first"}
 07:function_call_output:Wall time: <DURATION> seconds
     Output:
@@ -201,14 +209,3 @@ Settings: same as window 1
 14:function_call/mcp__14afef09931d__notes.save:{"title":"plugin-second"}
 15:function_call_output:Wall time: <DURATION> seconds
     Output: | Saved plugin-second.
--- request 8 (turn) --
-16:function_call/list_mcp_resources:{}
-17:function_call/list_mcp_resource_templates:{}
-18:function_call/read_mcp_resource:{"environment_id":"env-b","server":"docs","uri":"memo://shared"}
-19:function_call/read_mcp_resource:{"server":"docs","uri":"memo://shared"}
-20:function_call_output:[call c1]
-    {"resources":[{"server":"docs","environment_id":"env-a","uri":"memo://shared","name":"Shared note"},{"se..."env-b","uri":"memo://shared","name":"Shared note"}]} [hash=1b03545531763ba2]
-21:function_call_output:[call c2]
-    {"resourceTemplates":[{"server":"docs","environment_id":"env-a","uriTemplate":"memo://{name}","name":"No...env-b","uriTemplate":"memo://{name}","name":"Note"}]} [hash=dce8dde671b2d156]
-22:function_call_output:{"server":"docs","environment_id":"env-b","uri":"memo://shared","resultType":"complete","contents":[{"uri":"memo://shared","text":"Note from env-b"}]}
-23:function_call_output:environment_id is required for MCP server 'docs' when multiple environments are selected

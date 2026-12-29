@@ -193,7 +193,7 @@ async fn host_budget_context_refreshes_after_remote_compaction() -> Result<()> {
     for request in &requests {
         assert!(!request.has_content_kinds(&["rollout_budget.remaining_tokens"]));
         let input = serde_json::to_string(&request.input())?;
-        assert!(input.contains("You are `/root`"));
+        assert!(input.contains("Agent name: /root"));
     }
     // Compare the actual wire input without normalization: both unchanged and
     // threshold-crossing reminders must only append within a context window.

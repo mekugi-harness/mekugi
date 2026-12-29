@@ -16,7 +16,7 @@ async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> 
     let server = wiremock::MockServer::start().await;
     for (originator, capability) in [
         ("provider-default", None),
-        ("codex_work_cca", Some("test_sync_tool")),
+        ("codex_work_cca", None),
         ("chatgpt_cca", Some("send_message_to_user_async")),
     ] {
         let mut model = model_info_from_slug("gpt-5.5");
@@ -77,11 +77,11 @@ async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> 
     let requests = mock.requests();
     assert_eq!(requests.len(), 5);
     for (request, (expected_instructions, expected)) in requests.iter().zip([
-        ("Remote provider-default instructions.", (false, false)),
-        ("Remote codex_work_cca instructions.", (true, false)),
-        ("Remote chatgpt_cca instructions.", (false, true)),
-        ("Remote provider-default instructions.", (false, false)),
-        ("Remote codex_work_cca instructions.", (true, false)),
+        ("Remote provider-default instructions.", false),
+        ("Remote codex_work_cca instructions.", false),
+        ("Remote chatgpt_cca instructions.", true),
+        ("Remote provider-default instructions.", false),
+        ("Remote codex_work_cca instructions.", false),
     ]) {
         assert!(
             request
@@ -99,10 +99,7 @@ async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> 
             .expect("JS execution tool");
         let description = exec["description"].as_str().expect("exec description");
         assert_eq!(
-            (
-                description.contains("### `test_sync_tool`"),
-                description.contains("### `send_message_to_user_async`")
-            ),
+            description.contains("### `send_message_to_user_async`"),
             expected,
         );
     }

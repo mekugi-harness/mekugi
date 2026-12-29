@@ -75,7 +75,8 @@ fn process_label(pid: &str) -> String {
 }
 
 fn assert_definition(response: &ResponseMock, namespace_description: &str, tool_description: &str) {
-    let body = response.single_request().body_json();
+    let request = response.single_request();
+    let body = request.body_json();
     if let Some(namespace) = body
         .get("tools")
         .and_then(Value::as_array)
@@ -96,6 +97,13 @@ fn assert_definition(response: &ResponseMock, namespace_description: &str, tool_
             Some(tool_description)
         );
     } else {
+        assert!(
+            request
+                .message_input_texts("developer")
+                .iter()
+                .any(|text| text.contains(namespace_description)),
+            "missing deferred namespace {namespace_description:?}"
+        );
         let exec_description = body
             .get("tools")
             .and_then(Value::as_array)
@@ -107,10 +115,6 @@ fn assert_definition(response: &ResponseMock, namespace_description: &str, tool_
             .and_then(|tool| tool.get("description"))
             .and_then(Value::as_str)
             .expect("request should contain exec tool");
-        assert!(
-            exec_description.contains(namespace_description),
-            "exec description should contain namespace description {namespace_description:?}"
-        );
         assert!(
             exec_description.contains(tool_description),
             "exec description should contain tool description {tool_description:?}"

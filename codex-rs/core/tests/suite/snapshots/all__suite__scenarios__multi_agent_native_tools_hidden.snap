@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=bd2251189c999399):
-        - namespace/functions; hash=73b661e8be6c1abd
+00:additional_tools/developer (1; hash=747ae6f91dc0cce8):
+        - namespace/functions; hash=29d06239da1a2a18
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -31,14 +31,14 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
-    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
-
-    # Output
-
-    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
-    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
-    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer:
     <permissions instructions>

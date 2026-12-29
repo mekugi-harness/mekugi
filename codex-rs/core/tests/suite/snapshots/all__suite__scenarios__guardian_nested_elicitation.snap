@@ -13,6 +13,7 @@ Scenario: A Node REPL invocation waits for two independent Guardian reviews. The
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__node_repl
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -183,6 +184,7 @@ Scenario: A Node REPL invocation waits for two independent Guardian reviews. The
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__node_repl
         </tools>
 02:message/developer[3]:
     [01] <context_window>

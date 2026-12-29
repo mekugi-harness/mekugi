@@ -215,9 +215,9 @@ async fn prepared_child_instructions_preserve_native_inheritance(
     assert_eq!(
         prepared.base_instructions,
         BaseInstructions {
-            text: custom_base
-                .map(str::to_owned)
-                .unwrap_or_else(|| codex_prompts::render_model_instructions(parent_model)),
+            text: custom_base.map(str::to_owned).unwrap_or_else(|| {
+                codex_models_manager::model_info::STRIPPED_BASE_INSTRUCTIONS.to_owned()
+            }),
             provenance: Some(match custom_base {
                 Some(_) => BaseInstructionsProvenance::Custom,
                 None => BaseInstructionsProvenance::Model {

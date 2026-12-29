@@ -14,12 +14,11 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (6; hash=3415372260debec2):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=d8e3d371c2e525de
+  tools (5; hash=22ef71e77907ea7f):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=8f8b29c1fdd46a26
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
-    - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
-    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
+    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=8586237e354ee5ed
 -- request 1 (request) --
 00:message/developer:
@@ -29,6 +28,7 @@ Settings:
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__cached_rmcp: Use the tools from cached-helper.
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -60,8 +60,8 @@ Settings:
 
 ## Window 2 (after request 3)
 Settings: relative to window 1
-  tools (6; hash=d13e9d4666e6781c):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=0a463ef86b412232
+  tools (5; hash=a5b245949c33cf0f):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=ae5a206fe7d687ee
 -- request 4 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -70,6 +70,7 @@ Settings: relative to window 1
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__cached_rmcp: Use the tools from cached-helper.
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -109,3 +110,9 @@ Settings: relative to window 1
     Process exited with code 0
     Original token count: 0
     Output:
+
+16:message/developer:
+    <tools>
+    Added deferred tool namespaces:
+    - mcp__cached_rmcp: Use the tools from live-helper.
+    </tools>

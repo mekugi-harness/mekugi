@@ -71,13 +71,6 @@ async fn descriptions_share_space_without_hiding_late_namespaces() -> Result<()>
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_tool_search_call(
-                    "find-travel",
-                    &json!({"query": "zulu_travel", "limit": 1}),
-                ),
-                responses::ev_completed("search"),
-            ]),
-            responses::sse(vec![
                 responses::ev_assistant_message(
                     "found",
                     "Zulu Travel provides a record search tool.",
@@ -97,7 +90,7 @@ async fn descriptions_share_space_without_hiding_late_namespaces() -> Result<()>
         .await?;
 
     let requests = mock.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     let tools_sections = requests
         .iter()
         .map(|request| {
@@ -128,27 +121,11 @@ async fn descriptions_share_space_without_hiding_late_namespaces() -> Result<()>
                 && description.starts_with(prefix)
         })
     }));
-    assert_eq!(tools_sections, vec![vec![fragment.clone()]; 3]);
-    assert_eq!(
-        requests[1].tool_search_output("find-travel")["tools"],
-        json!([{
-            "type": "namespace",
-            "name": "zulu_travel",
-            "description": description,
-            "tools": [{
-                "type": "function",
-                "name": "search_records",
-                "description": "Search records in this service.",
-                "strict": false,
-                "defer_loading": true,
-                "parameters": input_schema,
-            }],
-        }]),
-    );
+    assert_eq!(tools_sections, vec![vec![fragment.clone()]; 2]);
     insta::assert_snapshot!(
         "names_before_descriptions",
         context_snapshot::format_request_history_snapshot(
-            "A crowded tool catalog retains every namespace, discovers a late namespace, and stays unchanged on follow-up.",
+            "A crowded tool catalog retains every namespace, including the final one, and stays unchanged on follow-up.",
             &requests,
             &ContextSnapshotOptions::default().rewrite_known_segments(),
         )

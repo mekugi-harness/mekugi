@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 1192
 expression: "context_snapshot::format_context_snapshot(\"Astra uses Code Mode to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=232fc20eb3493d07):
-        - namespace/functions; hash=3c869bf634904f93
+00:additional_tools/developer (1; hash=5388e2c42c94606e):
+        - namespace/functions; hash=3d07c751f00f5fc0
           - custom/exec
           - function/wait
           - function/new_context

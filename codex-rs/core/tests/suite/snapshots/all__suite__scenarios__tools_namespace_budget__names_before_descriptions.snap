@@ -1,8 +1,8 @@
 ---
 source: core/tests/suite/scenarios_tools_namespace_budget.rs
-expression: "context_snapshot::format_request_history_snapshot(\"A crowded tool catalog retains every namespace, discovers a late namespace, and stays unchanged on follow-up.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+expression: "context_snapshot::format_request_history_snapshot(\"A crowded tool catalog retains every namespace, including the final one, and stays unchanged on follow-up.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
-Scenario: A crowded tool catalog retains every namespace, discovers a late namespace, and stays unchanged on follow-up.
+Scenario: A crowded tool catalog retains every namespace, including the final one, and stays unchanged on follow-up.
 
 ## Window 1
 -- request 1 (turn) --
@@ -46,10 +46,7 @@ Scenario: A crowded tool catalog retains every namespace, discovers a late names
 04:message/user:
     Find the record search tool for Zulu Travel.
 -- request 2 (turn) --
-05:tool_search_call
-06:tool_search_output
--- request 3 (turn) --
-07:message/assistant:
+05:message/assistant:
     Zulu Travel provides a record search tool.
-08:message/user:
+06:message/user:
     Are the same services still available?

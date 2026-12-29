@@ -15,11 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=6a01be02f2b7d901):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=f9b37fbdea3a43ce
+  tools (5; hash=fcd9116f1f27539b):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=ebab8f587f9c5475
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
-    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
+    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
 00:message/developer:
@@ -31,7 +31,7 @@ Settings:
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
+    <OMITTED 114 LINES; ~4166 TOKENS; hash=45b44479d8ca7a3f>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -86,8 +86,8 @@ Settings: relative to window 1
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=bb0b0107e612deb1):
-        - namespace/functions; hash=17ee654eeb783aef
+00:additional_tools/developer (1; hash=bfcb4146990879dc):
+        - namespace/functions; hash=b4a9ca74cef879fc
           - custom/exec
           - function/wait
 01:message/developer:
@@ -213,7 +213,7 @@ Settings: same as window 1
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
+    <OMITTED 114 LINES; ~4166 TOKENS; hash=45b44479d8ca7a3f>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]

@@ -46,7 +46,6 @@ async fn catalog_approval_headings_follow_selected_model() -> Result<()> {
             model.use_responses_lite = true;
             model.model_messages = Some(ModelMessages {
                 approvals: Some(ApprovalMessages {
-                    request_permissions: Some(format!("# {label} permission requests")),
                     auto_review_suffix: Some(format!("# {label} automatic review")),
                     ..Default::default()
                 }),
@@ -67,15 +66,10 @@ async fn catalog_approval_headings_follow_selected_model() -> Result<()> {
                 .permissions
                 .set_permission_profile(PermissionProfile::read_only())
                 .expect("read-only permissions should be allowed");
-            for feature in [
-                Feature::ExecPermissionApprovals,
-                Feature::RequestPermissionsTool,
-            ] {
-                config
-                    .features
-                    .enable(feature)
-                    .expect("enable permission requests");
-            }
+            config
+                .features
+                .enable(Feature::ExecPermissionApprovals)
+                .expect("enable exec approvals");
             config.model_catalog = Some(ModelsResponse { models });
         })
         .build_with_auto_env(&server)
@@ -114,14 +108,8 @@ async fn catalog_approval_headings_follow_selected_model() -> Result<()> {
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let first_headings = vec![
-        "# Model A permission requests",
-        "# Model A automatic review",
-    ];
-    let second_headings = vec![
-        "# Model B permission requests",
-        "# Model B automatic review",
-    ];
+    let first_headings = vec!["# Model A automatic review"];
+    let second_headings = vec!["# Model B automatic review"];
     assert_eq!(
         headings,
         vec![
@@ -136,7 +124,7 @@ async fn catalog_approval_headings_follow_selected_model() -> Result<()> {
         assert_eq!(&next[..previous.len()], previous);
     }
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
-        "Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.",
+        "Catalog automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.",
         &requests,
         &ContextSnapshotOptions::default().include_request_settings(),
     ));

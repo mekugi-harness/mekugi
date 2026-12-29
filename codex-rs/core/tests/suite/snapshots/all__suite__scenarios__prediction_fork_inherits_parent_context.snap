@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=af091fba1774e256):
-        - namespace/functions; hash=7c79c838d345195a
+00:additional_tools/developer (1; hash=5388e2c42c94606e):
+        - namespace/functions; hash=3d07c751f00f5fc0
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
@@ -31,7 +31,7 @@ Settings:
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
+    <OMITTED 114 LINES; ~4166 TOKENS; hash=45b44479d8ca7a3f>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -93,12 +93,12 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 13)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=af091fba1774e256):
-        - namespace/functions; hash=7c79c838d345195a
+00:additional_tools/developer (1; hash=5388e2c42c94606e):
+        - namespace/functions; hash=3d07c751f00f5fc0
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
@@ -108,7 +108,7 @@ Settings: same as window 1
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
+    <OMITTED 114 LINES; ~4166 TOKENS; hash=45b44479d8ca7a3f>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]

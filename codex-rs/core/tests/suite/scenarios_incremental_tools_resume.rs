@@ -2,7 +2,6 @@
 
 use anyhow::Result;
 use codex_core::ForkSnapshot;
-use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
 use codex_login::CodexAuth;
@@ -321,7 +320,11 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         .await?;
 
     returned.codex.flush_rollout().await?;
-    let mut fork_config = returned.config.clone();
+    let (mut fork_options, _) = returned
+        .thread_manager
+        .fork_options_from_parent(returned.session_configured.thread_id)
+        .await?;
+    let fork_config = &mut fork_options.config;
     fork_config
         .features
         .enable(Feature::ViewImage)
@@ -330,7 +333,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         .thread_manager
         .fork_legacy_thread(
             ForkSnapshot::Interrupted,
-            StartThreadOptions::new(fork_config),
+            fork_options,
             returned
                 .codex
                 .rollout_path()

@@ -47,8 +47,8 @@ Scenario: Guardian retries the same request after a denial and preserves evidenc
 
 ## Window 2 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=bb0b0107e612deb1):
-        - namespace/functions; hash=17ee654eeb783aef
+00:additional_tools/developer (1; hash=bfcb4146990879dc):
+        - namespace/functions; hash=b4a9ca74cef879fc
           - custom/exec
           - function/wait
 01:message/developer:
@@ -126,8 +126,8 @@ Scenario: Guardian retries the same request after a denial and preserves evidenc
 
 ## Window 3 (after request 5: input repeated)
 -- request 6 (turn) --
-00:additional_tools/developer (1; hash=bb0b0107e612deb1):
-        - namespace/functions; hash=17ee654eeb783aef
+00:additional_tools/developer (1; hash=bfcb4146990879dc):
+        - namespace/functions; hash=b4a9ca74cef879fc
           - custom/exec
           - function/wait
 01:message/developer:

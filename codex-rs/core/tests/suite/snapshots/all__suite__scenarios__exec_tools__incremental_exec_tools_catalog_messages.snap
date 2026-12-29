@@ -6,12 +6,12 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=8035d94909901b7d):
-        - namespace/functions; hash=81fa8456dd0c3b0f
+00:additional_tools/developer (1; hash=88f143f6e8dec511):
+        - namespace/functions; hash=49ed93908c0b2fb9
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -66,12 +66,12 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 2 (after request 4: settings changed (model))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=8035d94909901b7d):
-        - namespace/functions; hash=81fa8456dd0c3b0f
+00:additional_tools/developer (1; hash=88f143f6e8dec511):
+        - namespace/functions; hash=49ed93908c0b2fb9
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -133,16 +133,27 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     Namespace instructions removal: keep echo.
 -- request 7 (turn) --
 17:message/developer:
-    - Tool: tools.mcp__echo_service__echo
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+    - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
 18:message/developer:
+    - Tool: tools.mcp__echo_service__echo
+19:message/developer:
     <tools>
     Added deferred tool namespaces:
     - mcp__echo_service
     </tools>
-19:message/user:
+20:message/user:
     Eager to deferred: echo.
 -- request 8 (turn) --
-20:message/developer:
+21:message/developer:
     ## Namespace: functions
     ## mcp__echo_service
     Echo service instructions. Durations are milliseconds.
@@ -154,33 +165,41 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-21:message/developer:
+
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+22:message/developer:
     <tools>
     Removed deferred tool namespaces:
     - mcp__echo_service
     </tools>
-22:message/user:
+23:message/user:
     Deferred to eager: echo.
 -- request 9 (turn) --
-23:message/developer:
+24:message/developer:
     - Namespace instructions: mcp__echo_service
-    - Tool: tools.list_mcp_resource_templates
-    - Tool: tools.list_mcp_resources
     - Tool: tools.mcp__echo_service__echo
-    - Tool: tools.read_mcp_resource
-24:message/user:
+25:message/user:
     Remove all echo service entries.
 -- request 10 (turn) --
-25:message/developer:
+26:message/developer:
     ## Namespace: functions
-    ### `list_mcp_resource_templates`
-    Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to shar...fer resource templates over web search when possible. [hash=b456c83e8ca15933]
+    ## mcp__echo_service
+    Echo service instructions. Durations are milliseconds.
+
+    ### `mcp__echo_service__cwd`
+    Return the current working directory of this test server process.
 
     exec tool declaration:
     ```ts
-    declare const tools: { list_mcp_resource_templates(args: {
-      // Opaque cursor from a previous list_mcp_resource_templates call; omit for the first page.
-    <OMITTED 42 LINES; ~367 TOKENS; hash=14ff5ae3885fdd24>
+    declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
+    ```
 
     ### `mcp__echo_service__echo`
     Echo back the provided message and include environment data.
@@ -189,17 +208,17 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-26:message/user:
+27:message/user:
     Re-enable echo service entries: echo and cwd.
 
 ## Window 3 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=8035d94909901b7d):
-        - namespace/functions; hash=81fa8456dd0c3b0f
+00:additional_tools/developer (1; hash=88f143f6e8dec511):
+        - namespace/functions; hash=49ed93908c0b2fb9
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -259,15 +278,26 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 16:message/user:
     Namespace instructions removal: keep echo.
 17:message/developer:
-    - Tool: tools.mcp__echo_service__echo
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+    - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
 18:message/developer:
+    - Tool: tools.mcp__echo_service__echo
+19:message/developer:
     <tools>
     Added deferred tool namespaces:
     - mcp__echo_service
     </tools>
-19:message/user:
+20:message/user:
     Eager to deferred: echo.
-20:message/developer:
+21:message/developer:
     ## Namespace: functions
     ## mcp__echo_service
     Echo service instructions. Durations are milliseconds.
@@ -279,31 +309,39 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-21:message/developer:
+
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+22:message/developer:
     <tools>
     Removed deferred tool namespaces:
     - mcp__echo_service
     </tools>
-22:message/user:
+23:message/user:
     Deferred to eager: echo.
-23:message/developer:
+24:message/developer:
     - Namespace instructions: mcp__echo_service
-    - Tool: tools.list_mcp_resource_templates
-    - Tool: tools.list_mcp_resources
     - Tool: tools.mcp__echo_service__echo
-    - Tool: tools.read_mcp_resource
-24:message/user:
+25:message/user:
     Remove all echo service entries.
-25:message/developer:
+26:message/developer:
     ## Namespace: functions
-    ### `list_mcp_resource_templates`
-    Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to shar...fer resource templates over web search when possible. [hash=b456c83e8ca15933]
+    ## mcp__echo_service
+    Echo service instructions. Durations are milliseconds.
+
+    ### `mcp__echo_service__cwd`
+    Return the current working directory of this test server process.
 
     exec tool declaration:
     ```ts
-    declare const tools: { list_mcp_resource_templates(args: {
-      // Opaque cursor from a previous list_mcp_resource_templates call; omit for the first page.
-    <OMITTED 42 LINES; ~367 TOKENS; hash=14ff5ae3885fdd24>
+    declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
+    ```
 
     ### `mcp__echo_service__echo`
     Echo back the provided message and include environment data.
@@ -312,32 +350,23 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-26:message/user:
+27:message/user:
     Re-enable echo service entries: echo and cwd.
-27:message/developer:
-    ## Namespace: functions
-    ### `read_mcp_resource`
-    Read a selected resource revision.
-
-    exec tool declaration:
-    ```ts
-    declare const tools: { read_mcp_resource(args: { revision?: number; server: string; uri: string; }): Promise<unknown>; };
-    ```
 28:message/developer:
     <model_instructions>
     The current model is catalog-updated.
     </model_instructions>
 29:message/user:
-    Combined redefinition: resource revision, common instructions, and shared types.
+    Combined redefinition: common instructions and shared types.
 
 ## Window 4 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=8035d94909901b7d):
-        - namespace/functions; hash=81fa8456dd0c3b0f
+00:additional_tools/developer (1; hash=88f143f6e8dec511):
+        - namespace/functions; hash=49ed93908c0b2fb9
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -397,15 +426,26 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 16:message/user:
     Namespace instructions removal: keep echo.
 17:message/developer:
-    - Tool: tools.mcp__echo_service__echo
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+    - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
 18:message/developer:
+    - Tool: tools.mcp__echo_service__echo
+19:message/developer:
     <tools>
     Added deferred tool namespaces:
     - mcp__echo_service
     </tools>
-19:message/user:
+20:message/user:
     Eager to deferred: echo.
-20:message/developer:
+21:message/developer:
     ## Namespace: functions
     ## mcp__echo_service
     Echo service instructions. Durations are milliseconds.
@@ -417,31 +457,39 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-21:message/developer:
+
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+22:message/developer:
     <tools>
     Removed deferred tool namespaces:
     - mcp__echo_service
     </tools>
-22:message/user:
+23:message/user:
     Deferred to eager: echo.
-23:message/developer:
+24:message/developer:
     - Namespace instructions: mcp__echo_service
-    - Tool: tools.list_mcp_resource_templates
-    - Tool: tools.list_mcp_resources
     - Tool: tools.mcp__echo_service__echo
-    - Tool: tools.read_mcp_resource
-24:message/user:
+25:message/user:
     Remove all echo service entries.
-25:message/developer:
+26:message/developer:
     ## Namespace: functions
-    ### `list_mcp_resource_templates`
-    Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to shar...fer resource templates over web search when possible. [hash=b456c83e8ca15933]
+    ## mcp__echo_service
+    Echo service instructions. Durations are milliseconds.
+
+    ### `mcp__echo_service__cwd`
+    Return the current working directory of this test server process.
 
     exec tool declaration:
     ```ts
-    declare const tools: { list_mcp_resource_templates(args: {
-      // Opaque cursor from a previous list_mcp_resource_templates call; omit for the first page.
-    <OMITTED 42 LINES; ~367 TOKENS; hash=14ff5ae3885fdd24>
+    declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
+    ```
 
     ### `mcp__echo_service__echo`
     Echo back the provided message and include environment data.
@@ -450,23 +498,14 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-26:message/user:
+27:message/user:
     Re-enable echo service entries: echo and cwd.
-27:message/developer:
-    ## Namespace: functions
-    ### `read_mcp_resource`
-    Read a selected resource revision.
-
-    exec tool declaration:
-    ```ts
-    declare const tools: { read_mcp_resource(args: { revision?: number; server: string; uri: string; }): Promise<unknown>; };
-    ```
 28:message/developer:
     <model_instructions>
     The current model is catalog-updated.
     </model_instructions>
 29:message/user:
-    Combined redefinition: resource revision, common instructions, and shared types.
+    Combined redefinition: common instructions and shared types.
 30:message/developer:
     <model_instructions>
     The current model is catalog-compacted.
@@ -476,12 +515,12 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 5 (after request 12: input diverged at item 00)
 -- request 13 (turn) --
-00:additional_tools/developer (1; hash=2893360fede091a0):
-        - namespace/functions; hash=f86ee916b49ee5ac
+00:additional_tools/developer (1; hash=e7fa8f8c539798f1):
+        - namespace/functions; hash=220b61e8849f5cfd
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -516,7 +555,7 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     Re-enable echo service entries: echo and cwd.
 
     Prior user message:
-    Combined redefinition: resource revision, common instructions, and shared types.
+    Combined redefinition: common instructions and shared types.
 
     Prior user message:
     Only common instructions and shared types change: wait for compaction.

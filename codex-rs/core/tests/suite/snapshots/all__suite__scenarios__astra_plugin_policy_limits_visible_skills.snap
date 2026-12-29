@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=bd2251189c999399):
-        - namespace/functions; hash=73b661e8be6c1abd
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -31,14 +31,14 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
-    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
-
-    # Output
-
-    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
-    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
-    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <skills_instructions>
@@ -46,17 +46,11 @@ Settings:
         A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
-        - `r1` = `<SKILLS_ROOT>`
-        - `r2` = `<PLUGINS_CACHE>/openai-curated-remote`
+        - `r1` = `<PLUGINS_CACHE>/openai-curated-remote`
         ### Available skills
-        <OMITTED 38 LINES; ~2744 TOKENS; hash=a5828db45886f9a1>
-        - typesafe-ai: TypeSafe integration craft for System One models (sometimes called Decision Models) such ...sense fits in an app. (file: r1/typesafe-ai/SKILL.md) [hash=092380132a466cd9]
-        - ui-ux-pro-max: UI/UX design intelligence for web, mobile, and desktop. This skill should be used when ...pes, and 23 stacks. (file: r1/ui-ux-pro-max/SKILL.md) [hash=fa20399471bc0480]
-        - vercel-react-best-practices: React and Next.js performance optimization guidelines from Vercel Enginee...ents. (file: r1/vercel-react-best-practices/SKILL.md) [hash=2acf951e388267ea]
-        - vercel-react-native-skills: React Native and Expo best practices for building performant mobile apps. ... APIs. (file: r1/vercel-react-native-skills/SKILL.md) [hash=c1c122dd671dc041]
-        - workflow-optimize: Analyze past agent session transcripts in any project to cut tool roundtrips, token...project skills. (file: r1/workflow-optimize/SKILL.md) [hash=9e6fad73f7c76683]
-        - writing-readme: Load when creating, rewriting, restructuring, or reviewing a README.md for its actual ... version updates). (file: r1/writing-readme/SKILL.md) [hash=df34f87cd92d0822]
-        - zoom-out: Use when the user asks to zoom out or repeatedly corrects the agent on the same approach. Pa...le a replacement design. (file: r1/zoom-out/SKILL.md) [hash=2a9a5c8f9536f94f]
+        - calendar:agenda: Plan a team agenda (file: r1/calendar/local/skills/agenda/SKILL.md)
+        - final-check: Review a final brief (file: r0/final-check/SKILL.md)
+        - outline: Draft a project outline (file: r0/outline/SKILL.md)
         </skills_instructions>
     [02] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.

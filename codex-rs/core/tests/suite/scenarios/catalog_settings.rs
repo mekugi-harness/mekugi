@@ -197,6 +197,7 @@ async fn catalog_refresh_updates_existing_chat_before_next_send(scenario: &str) 
         assert_eq!(test.codex.thread_settings_snapshot().await, expected);
     }
     let settings = if scenario == "queued-stale-settings" {
+        expected.service_tier_choices = Some([("gpt-5.5".into(), "default".into())].into());
         ThreadSettingsOverrides {
             effort: Some(Some(ReasoningEffort::High)),
             service_tier: Some(Some("ultrafast".into())),
