@@ -22,6 +22,7 @@ export default {
     }
     return config;
   },
+  staticDirs: [{ from: "../node_modules/dejavu-fonts-ttf/LICENSE", to: "/DejaVu-LICENSE.txt" }],
   framework: "@storybook/svelte-vite",
   stories: ["../stories/**/*.stories.ts"],
   addons: ["@storybook/addon-vitest", "@storybook/addon-mcp"],

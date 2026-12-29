@@ -76,6 +76,16 @@ async function computeSourceHashes() {
     Bun.file(catalogPath).json(),
     Bun.file(imagePreviewPath).json(),
   ]);
+  // TUI-only stories have no visual record. Include the renderer and
+  // capture settings as well as the selected terminal fixture.
+  const terminalInputs = await Promise.all(
+    [
+      "stories/TerminalFrame.svelte",
+      ".storybook/fonts.conf",
+      "scripts/story-visuals.mjs",
+      "bun.lock",
+    ].map(async (file) => sha256(await Bun.file(join(app, file)).bytes())),
+  );
   const hashes = {};
   for (const shot of shots) {
     if (shot.kind === "webui-story") {
@@ -93,11 +103,11 @@ async function computeSourceHashes() {
       const group = catalog.find((entry) => entry.id === shot.area);
       const frame = group?.frames?.find((entry) => entry.id === shot.fixture);
       if (!frame) throw Error("Missing terminal catalog frame " + shot.area + "/" + shot.fixture);
-      hashes[shot.name] = sha256(JSON.stringify({ area: shot.area, frame }));
+      hashes[shot.name] = sha256(JSON.stringify({ area: shot.area, frame, terminalInputs }));
     } else if (shot.kind === "terminal-image") {
       const frame = imagePreview?.frames?.find((entry) => entry.id === shot.frameId);
       if (!frame) throw Error("Missing terminal image frame " + shot.frameId);
-      hashes[shot.name] = sha256(JSON.stringify({ frame }));
+      hashes[shot.name] = sha256(JSON.stringify({ frame, terminalInputs }));
     }
   }
   return hashes;

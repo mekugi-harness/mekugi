@@ -50,6 +50,7 @@
     "@vitest/browser-playwright": "5.1.2",
     "@xterm/xterm": "6.0.0",
     "bits-ui": "2.22.0",
+    "dejavu-fonts-ttf": "2.37.3",
     "oxlint": "1.96.0",
     "playwright": "1.66.1",
     "storybook": "11.0.6",

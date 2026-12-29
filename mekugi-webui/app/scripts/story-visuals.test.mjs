@@ -43,6 +43,7 @@ test("only changes in a story's transitive imports require new screenshots", () 
   expect(captures(icon)).toEqual(ids);
   expect(captures(theme)).toEqual(ids);
   expect(captures(file("scripts/story-visuals.mjs"))).toEqual(ids);
+  expect(captures(file(".storybook/fonts.conf"))).toEqual(ids);
   expect(captures(panel, { "app.css": "new" })).toEqual(ids);
 });
 

@@ -2,32 +2,32 @@
   "shots": {
     "tui-agents": {
       "file": "tui-agents.webp",
-      "source": "e434f7f2eac25c91eeb7d3b0c7dd4a9bcf8da0b765fb70d0474457bca2857d28",
-      "webp": "e5af946bee2be793c5b34dfe48f33cd6dd6cbdf9595ee725d8f8894c88943fe6"
+      "source": "0b5b200f5936c0c923212f2d1a41ee76e3131a0afd0626ed026d8e5e69b40dd7",
+      "webp": "d019298c8c31e27251e6f395b7472a1dc49415629381eb165693bbf48cc3c0bd"
     },
     "tui-hidpi-images": {
       "file": "tui-hidpi-images.webp",
-      "source": "330ef4839c901c5234e3754afad8c6dad358057bcf57eb6afedb5d3f6523c80d",
-      "webp": "7532d8d23ec0e890fecc6b9ab866ab506d4efda78e8b196709e3706db07bed9a"
+      "source": "277a0632f88c088fa2f84fae694ae0f38462aceb78d5f350fdf08a133c8402c0",
+      "webp": "33aa7cf1798a301ac3b2c4bd71817bc3da728a3bb366f5cda8a1671651de5a8d"
     },
     "webui-machines": {
       "file": "webui-machines.webp",
-      "source": "88123f885195cfdba780e4c3f3afa0839349cde54a7a173ee6a71580f158726f",
+      "source": "b78fcf126d80ff07a8d58a2748a656ee142e7cf8ca3ebce5b666fae86a1dcf2b",
       "webp": "906bcd0dbf8e632e9e44efefe0406b99cf267370d39d5698c2d0cfb8636628d3"
     },
     "webui-profiles": {
       "file": "webui-profiles.webp",
-      "source": "0aeb1eb4018d36e7ad7256c1040653bdfd5b5be5b3704bb801a27a826215f9db",
+      "source": "7a21fc6f609981f26dbaa093c444768e7fb4cfaa611cdbc157ec0fd562cbac77",
       "webp": "87407d7276b29c44ec97ea901c79bdea7ea2ad01659ccca37d905928c4ca55c0"
     },
     "webui-figures": {
       "file": "webui-figures.webp",
-      "source": "26e407f17e20370fcb5d3905545f5540ba209937b8807f834bb006be03e12873",
+      "source": "7a1abae336abbccb85c3d79603f9682c3f6233d2a68e0ebf0051422aeb24a96b",
       "webp": "63fbea2dc08f660e57630154155c24fe9d559103ad8c15a18e383097709d596b"
     },
     "webui-changes": {
       "file": "webui-changes.webp",
-      "source": "5b5c7a2f6ab7b9ad6f39059390772e1b2f223ce333984bd708394d7a30869146",
+      "source": "90eb46d3e971bac1407d81b61b771edf41009a50e9ef191c8741f6fda864a46a",
       "webp": "725be2fb77a61d80a1b7437ffcd3d9de61a0cec0574e034c1e99e928c7b6a742"
     }
   }

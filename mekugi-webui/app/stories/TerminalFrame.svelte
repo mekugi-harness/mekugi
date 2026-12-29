@@ -47,13 +47,16 @@
     let terminal: Terminal | undefined;
     renderedText = undefined;
     screenBox = undefined;
-    void document.fonts.load(size + 'px "JetBrains Mono Variable"').then(() => {
+    // The Latin webfont omits box drawing and prompt symbols. Load both
+    // faces before xterm measures its cells, including in interactive stories.
+    const fontFamily = '"JetBrains Mono Variable", "Terminal Symbols", monospace';
+    void document.fonts.load(size + "px " + fontFamily, "M─❯").then(() => {
       if (disposed) return;
       terminal = new Terminal({
         cols: columns,
         rows: rows.length,
         fontSize: size,
-        fontFamily: '"JetBrains Mono Variable", monospace',
+        fontFamily,
         cursorBlink: false,
         disableStdin: true,
         scrollback: 0,
@@ -126,6 +129,11 @@
 </div>
 
 <style>
+  @font-face {
+    font-family: "Terminal Symbols";
+    src: url("dejavu-fonts-ttf/ttf/DejaVuSansMono.ttf") format("truetype");
+  }
+
   .overflow-auto {
     background: #111318;
   }

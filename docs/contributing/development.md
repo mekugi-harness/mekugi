@@ -111,6 +111,11 @@ This forces fresh renders and compares their exact PNG hashes to the record
 without updating it. Use the recorded Chromium version. List story IDs after
 the directory to limit captures, or omit them to render every story.
 
+For exact comparisons, use Linux with the locked WebUI dependencies.
+The capture browser uses `.storybook/fonts.conf` for grayscale text and
+DejaVu fallbacks. Storybook loads the same terminal symbols on macOS,
+but native font smoothing differs. Compare layout there, not PNG bytes.
+
 ```sh
 just webui-story-visuals check /tmp/recheck \
   workspace-settings--add-machine composer-dictation--finishing

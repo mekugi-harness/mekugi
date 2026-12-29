@@ -143,7 +143,14 @@ export async function launchStoryBrowser() {
   const { chromium } = await import("playwright");
   // Reusing partially painted tiles makes antialiased edges depend on the
   // order in which fonts and other asynchronous content arrived.
-  return chromium.launch({ channel: "chromium", args: ["--disable-partial-raster"] });
+  return chromium.launch({
+    channel: "chromium",
+    args: ["--disable-partial-raster"],
+    env:
+      process.platform === "linux"
+        ? { ...process.env, FONTCONFIG_FILE: join(app, ".storybook/fonts.conf") }
+        : undefined,
+  });
 }
 
 export async function openStoryPage(context, serverOrigin, path, now) {
