@@ -978,13 +978,36 @@ function exitCodeBlockDown(): Command {
   };
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function exitInlineMarkEdge(direction: "left" | "right"): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     const { $from, empty } = state.selection;
     if (!empty || $from.parent.type.spec.code) return false;
     const activeMarks = state.storedMarks ?? $from.marks();
     if (activeMarks.length === 0) return false;
-    const adjacent = direction === "right" ? $from.nodeAfter : $from.nodeBefore;
+    // At a shared boundary ProseMirror inherits the marks on the left.
+    // Land inside the code first; the next Left exits without moving.
+    const before = direction === "left" ? $from.nodeBefore : null;
+    if (before?.text && draftSchema.marks.code.isInSet(before.marks)) {
+      const text = before.text;
+      if (graphemes.segment(text).containing(0)?.segment === text) {
+        const start = $from.pos - text.length;
+        dispatch?.(
+          state.tr
+            .setSelection(TextSelection.create(state.doc, start))
+            .setStoredMarks(before.marks)
+            .scrollIntoView(),
+        );
+        // Stored marks control typing, but the browser also needs the code side.
+        if (dispatch && view) {
+          const { node, offset } = view.domAtPos(start, 1);
+          view.dom.ownerDocument.getSelection()?.collapse(node, offset);
+        }
+        return true;
+      }
+    }
+    const adjacent = direction === "right" ? $from.nodeAfter : before;
     const adjacentMarks = adjacent?.marks ?? [];
     const remaining = activeMarks.filter((mark) => mark.isInSet(adjacentMarks));
     if (remaining.length === activeMarks.length) return false;

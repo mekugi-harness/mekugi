@@ -323,6 +323,28 @@ export const LiveMarkdownEditing: Story = {
     await expect(field.querySelectorAll("ul > li")[1]).toHaveTextContent("Secon");
     await userEvent.keyboard("d");
     await expect(field.querySelectorAll("ul > li")[1]).toHaveTextContent("Second");
+
+    const code = field.querySelector("code")!;
+    document.getSelection()!.collapse(code.firstChild!, 1);
+    document.dispatchEvent(new Event("selectionchange"));
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(code.contains(document.getSelection()!.anchorNode)).toBe(true);
+    await userEvent.keyboard("x");
+    await expect(field.querySelector("code")).toHaveTextContent("xcode");
+
+    document.getSelection()!.selectAllChildren(field);
+    document.dispatchEvent(new Event("selectionchange"));
+    await userEvent.keyboard("`def`");
+    const first = field.querySelector("code")!;
+    document.getSelection()!.collapse(first.firstChild!, 1);
+    document.dispatchEvent(new Event("selectionchange"));
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(first.contains(document.getSelection()!.anchorNode)).toBe(true);
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(first.contains(document.getSelection()!.anchorNode)).toBe(false);
+    await userEvent.keyboard("y");
+    await expect(field.textContent).toBe("ydef");
+    await expect(field.querySelector("code")).toHaveTextContent("def");
   },
 };
 
