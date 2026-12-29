@@ -1830,6 +1830,26 @@ impl MessageProcessor {
                     && params.thread_id.is_none()
                 {
                     Err(invalid_request("hook listing requires a threadId"))
+                } else if let Some(tid) = params.thread_id.as_deref()
+                    && let (Ok(parsed), Some(db)) = (
+                        codex_protocol::ThreadId::from_string(tid),
+                        self.thread_processor.state_db(),
+                    )
+                    && db
+                        .get_thread_external_backend(parsed)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|ext| {
+                            ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+                        })
+                {
+                    Ok(Some(ClientResponsePayload::HooksList(
+                        codex_app_server_protocol::HooksListResponse {
+                            data: Vec::new(),
+                            bypass_hook_trust: true,
+                        },
+                    )))
                 } else {
                     self.catalog_processor.hooks_list(params).await
                 }
@@ -1960,6 +1980,26 @@ impl MessageProcessor {
                     Err(invalid_request(
                         "permission profile listing requires a threadId",
                     ))
+                } else if let Some(tid) = params.thread_id.as_deref()
+                    && let (Ok(parsed), Some(db)) = (
+                        codex_protocol::ThreadId::from_string(tid),
+                        self.thread_processor.state_db(),
+                    )
+                    && db
+                        .get_thread_external_backend(parsed)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|ext| {
+                            ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+                        })
+                {
+                    Ok(Some(ClientResponsePayload::PermissionProfileList(
+                        codex_app_server_protocol::PermissionProfileListResponse {
+                            data: Vec::new(),
+                            next_cursor: None,
+                        },
+                    )))
                 } else {
                     self.catalog_processor.permission_profile_list(params).await
                 }
