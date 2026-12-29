@@ -453,6 +453,32 @@ fn mapped_children_cannot_capture_the_outer_scope_of_inlined_data() {
 }
 
 #[test]
+fn untitled_metrics_keep_their_display_and_live_bindings() {
+    let start = r#"
+        const [seats, setSeats] = useState(4);
+        <Card>
+          <Slider label="Seats" min={1} max={20} value={seats} onChange={setSeats}/>
+          <Metrics layout="strip">"#;
+    let end = r#"<Metric label="Monthly total" value={15 + seats * 8}/></Metrics></Card>"#;
+    let source = format!("{start}{end}");
+    let expected = view(&source.replace("<Metrics ", "<Metrics title='Metrics' "));
+    let mut stream = StreamingCompiler::default();
+    assert_eq!(view(&source), expected);
+    let early = update(&mut stream, start);
+    assert_eq!(early["nodes"][0]["children"][0]["kind"], "Slider");
+    assert_eq!(update(&mut stream, end), expected);
+
+    let mut answer = format!("```mekugi-ui\n{source}\n```");
+    crate::compile_answer(&mut answer);
+    assert!(answer.starts_with("```mekugi-view\n"));
+    assert!(!answer.contains("```jsx"));
+
+    let fixed = view("<Metrics items={[{label:'Seats',value:4}]}/>");
+    assert_eq!(fixed["nodes"][0]["props"]["title"], "Metrics");
+    assert!(compile_ui("<Metrics title='' items={[{label:'Seats',value:4}]}/>").is_err());
+}
+
+#[test]
 fn timeline_derives_its_axis_and_holds_partial_spans_out_of_recovery() {
     let prefix = "<Heading>Rollout</Heading>";
     let start = "<Timeline title='Release' unit='min'><Lane label='Deploy'><Span start={1}";

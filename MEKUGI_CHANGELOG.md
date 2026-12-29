@@ -293,6 +293,8 @@ git diff rust-v0.173.0 HEAD
   and compiled block is limited to 64 KiB. JSX includes mapped child
   templates, composable cards and native data components. Timelines,
   diagrams, checks and measurements share the v1 display contracts.
+  JSX `Metrics` defaults an omitted title to “Metrics” so existing v1
+  consumers still receive a titled display.
   Code Mode retains up to 16 figures and 512 KiB per observation with
   budgeted type-only receipts.
   Saved v1 figures and reports do not require recompilation.

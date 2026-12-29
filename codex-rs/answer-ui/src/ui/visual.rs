@@ -227,7 +227,11 @@ impl View {
 impl Part {
     fn finish(mut self) -> Result<Element<'static>, String> {
         let kind = family(&self.kind).ok_or(super::SYNTAX)?;
-        if !self.props.contains_key("title") {
+        if self.kind == "Metrics" {
+            self.props
+                .entry("title")
+                .or_insert_with(|| "Metrics".into());
+        } else if !self.props.contains_key("title") {
             return Err(format!("{} requires title", self.kind));
         }
         match kind {

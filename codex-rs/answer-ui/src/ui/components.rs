@@ -80,7 +80,7 @@ fn fields(kind: &str) -> Result<Props, String> {
                 "links",
             ],
         ),
-        "Metrics" => (&["title"], &["items", "unit", "layout", "better", "delta"]),
+        "Metrics" => (&[], &["items", "unit", "layout", "better", "delta"]),
         "Ratings" => (&["title", "criteria"], &["items", "unit", "max"]),
         "Rating" => (&["label", "scores"], &[]),
         "Details" => (&["label"], &[]),
