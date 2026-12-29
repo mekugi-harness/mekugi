@@ -45,7 +45,7 @@ func testShellGuardAuthentication(t *testing.T, client string) {
 	}
 	browser.registerMachine("Guard", token)
 
-	const secret = "fixture-only-value"
+	const secret = "1fixture-only-value"
 	fakeSudo := filepath.Join(t.TempDir(), "sudo")
 	if err := os.WriteFile(fakeSudo, []byte("#!/bin/bash\n[[ $1 == -A && $(\"$SUDO_ASKPASS\") == "+secret+" ]] && printf AUTHENTICATED"), 0700); err != nil {
 		t.Fatal(err)

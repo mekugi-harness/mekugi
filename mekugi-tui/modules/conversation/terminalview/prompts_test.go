@@ -39,7 +39,13 @@ func TestQuestionKeyViewAndDraftIsolation(t *testing.T) {
 	if questions.Current().Note || key("\x1b[C", true) != terminalview.PromptNext {
 		t.Fatal("note dismissal did not restore question navigation")
 	}
+	if key("1", true) != terminalview.PromptHandled {
+		t.Fatal("ordinary option lost its numeric shortcut")
+	}
 	questions.Move(1)
+	if key("1", true) != terminalview.PromptPass {
+		t.Fatal("numeric shortcut consumed the first character of a secret")
+	}
 	questions.Current().Answer = []string{"secret bytes"}
 	questions.Current().Outcome = "answered"
 	view := questions.View("main")

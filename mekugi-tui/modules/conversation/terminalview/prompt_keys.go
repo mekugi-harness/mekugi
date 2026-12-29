@@ -98,7 +98,7 @@ func (l *QuestionLayout) Key(m prompt.QuestionDockView, key string, empty bool) 
 	case "\x1d":
 		result.Action = PromptSkip
 	default:
-		if !m.Call.Local && len(key) == 1 && key[0] >= '1' && key[0] <= '9' && !q.Note && empty {
+		if !q.Secret && !m.Call.Local && len(key) == 1 && key[0] >= '1' && key[0] <= '9' && !q.Note && empty {
 			if selected := int(key[0] - '1'); selected <= len(q.Choices) {
 				edit.Kind, edit.Choice = prompt.InputChoose, selected
 				return result
