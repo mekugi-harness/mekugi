@@ -30,7 +30,26 @@ build-binaries: webui build
 
 [private]
 _build-install: workspace-check webui build-native
-    go build -trimpath -ldflags='-s -w' -o bin/native/ {{ go_commands }}
+    go build -trimpath -ldflags='-s -w' -o bin/ {{ go_commands }}
+
+[private]
+_build-sandbox: _build-install
+    tar -czf bin/webui.tar.gz -C mekugi-webui/dist app
+
+[private]
+[script('bash')]
+_restore-webui:
+    set -eu
+    cd mekugi-webui/dist
+    stage=$(mktemp -d .webui.XXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    tar -xzf ../../bin/webui.tar.gz -C "$stage"
+    test -s "$stage/app/index.html"
+    if [ -e app ]; then mv app "$stage/old"; fi
+    mv "$stage/app" app
+
+[private]
+_install-sandbox: _restore-webui _install-built
 
 [private]
 [script('bash')]
@@ -40,7 +59,8 @@ _install-files:
     mkdir -p "$dir"
     stage=$(mktemp -d "$dir/.mekugi-install.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
-    for file in mekugi {{ native_files }}; do
+    install -m 755 bin/mekugi "$stage/"
+    for file in {{ native_files }}; do
         install -m 755 "bin/native/$file" "$stage/$file"
     done
     install -m 644 bin/native/mekugi-models.json "$stage/"

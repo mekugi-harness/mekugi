@@ -7,15 +7,16 @@
   "recipes": {
     "install": {
       "runner": "just",
-      "target": "_build-install",
+      "target": "_build-sandbox",
       "native": true,
       "artifacts": [
-        "bin/native/mekugi",
+        "bin/mekugi",
+        "bin/webui.tar.gz",
         "bin/native/mekugi-app-server",
         "bin/native/codex-code-mode-host",
         "bin/native/mekugi-models.json"
       ],
-      "local": "_install-built"
+      "local": "_install-sandbox"
     }
   }
 }
