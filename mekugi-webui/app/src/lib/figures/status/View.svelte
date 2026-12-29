@@ -34,7 +34,7 @@
 
 {#snippet result(state: State)}
   <span
-    class="inline-flex items-center gap-1 whitespace-nowrap font-medium"
+    class="inline-flex items-center gap-1 whitespace-nowrap leading-5 font-medium"
     class:text-positive={state === "passed"}
     class:text-negative={state === "failed"}
     class:text-warning-ink={state === "blocked"}
@@ -86,7 +86,10 @@
             {#each row as cell, j (j)}
               <td class="py-1 pr-3">
                 {#if cell === null || typeof cell !== "object"}{String(cell)}
-                {:else if cell.kind === "status"}{@render result(cell.state)} {cell.label ?? ""}
+                {:else if cell.kind === "status"}<span class="inline-flex items-center gap-2"
+                    >{@render result(cell.state)}{#if cell.label}<span>{cell.label}</span
+                      >{/if}</span
+                  >
                 {:else if cell.kind === "link"}{@render link(cell)}
                 {:else if cell.kind === "badge"}<span
                     class="rounded bg-ui-muted px-1.5 py-0.5 font-medium">{cell.label}</span
@@ -113,11 +116,11 @@
   {@const summary = model.layout === "summary"}
   {#if model.layout === "inline"}
     {@const first = model.items[0]}
-    <span class="confirmation"
-      >{@render result(first.state)}
-      {first.label}{#if first.detail}
-        <span class="text-muted">{first.detail}</span>{/if}</span
-    >
+    <span class="confirmation inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      {@render result(first.state)}
+      <span>{first.label}</span>{#if first.detail}
+        <span class="text-muted">{first.detail}</span>{/if}
+    </span>
   {/if}
   {#if model.meta.length || summary}
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -139,12 +142,12 @@
     <ul class="mt-1">
       {#each model.items as item, i (i)}
         <li
-          class="flex items-baseline gap-3 py-1.5"
+          class="flex items-start gap-3 py-1.5"
           class:border-t={summary && i > 0}
           class:border-border={summary}
         >
           {#if !summary}{@render result(item.state)}{/if}
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0 flex-1 leading-5">
             {item.label}
             {#if item.detail}<p class="mt-0.5 text-xs text-muted">{item.detail}</p>{/if}
           </div>
@@ -162,12 +165,15 @@
 
 <style>
   :global(figure):has(> .confirmation) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
     border: 0;
     padding: 0;
     background: transparent;
   }
   :global(figure):has(> .confirmation) > :global(figcaption) {
-    display: inline;
-    margin-right: 0.5rem;
+    margin: 0;
   }
 </style>
