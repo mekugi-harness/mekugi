@@ -50,13 +50,6 @@
 
   $effect(() => {
     if (acpStream) return;
-    if (isNativeGeminiWeb) {
-      threadModels = [];
-      modelsLoaded = true;
-      profiles = [];
-      profileError = undefined;
-      return;
-    }
     const target = stream.machine;
     const threadId = catalogThread;
     if (!target || target.connection !== "open" || !threadId || !catalogAttached) return;
@@ -83,14 +76,16 @@
       .catch(() => {
         // Keep results for this thread if a refresh fails.
       });
-    void target
-      .request<PermissionProfileListResponse>("permissionProfile/list", { threadId }, { signal })
-      .then((res) => {
-        if (!signal.aborted) profiles = res.data;
-      })
-      .catch((err) => {
-        if (!signal.aborted) profileError = `Could not list permissions: ${errorText(err)}`;
-      });
+    if (!isNativeGeminiWeb) {
+      void target
+        .request<PermissionProfileListResponse>("permissionProfile/list", { threadId }, { signal })
+        .then((res) => {
+          if (!signal.aborted) profiles = res.data;
+        })
+        .catch((err) => {
+          if (!signal.aborted) profileError = `Could not list permissions: ${errorText(err)}`;
+        });
+    }
     return () => request.abort();
   });
 

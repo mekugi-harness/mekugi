@@ -30,6 +30,7 @@
   import PromptBubble from "./PromptBubble.svelte";
   import type {
     Model,
+    ModelListResponse,
     ProfileSummary,
     Start,
     ThreadPresetsListResponse,
@@ -152,12 +153,12 @@
   });
 
   const activeAcpCatalog = $derived(acpCatalogToModels(acpHints));
-  const nativeGeminiModels: Model[] = [
+  const nativeGeminiFallbackModels: Model[] = [
     {
-      id: "gemini-web",
-      model: "gemini-web",
-      displayName: "Gemini Web (Native)",
-      description: "Native Gemini Web backend via app-server",
+      id: "Neon",
+      model: "Neon",
+      displayName: "Neon",
+      description: "Gemini Web (Native)",
       hidden: false,
       isDefault: true,
       supportedReasoningEfforts: [],
@@ -165,10 +166,39 @@
       upgrade: null,
       upgradeInfo: null,
       availabilityNux: null,
-      inputModalities: ["text"],
+      inputModalities: ["text", "image"],
       supportsPersonality: false,
     } as unknown as Model,
   ];
+  let fetchedNativeGeminiModels = $state.raw<Model[]>();
+  const nativeGeminiModels = $derived(
+    fetchedNativeGeminiModels?.length ? fetchedNativeGeminiModels : nativeGeminiFallbackModels,
+  );
+  $effect(() => {
+    const target = machine;
+    if (target.connection !== "open") return;
+    const ac = new AbortController();
+    void target
+      .request<ModelListResponse>(
+        "model/list",
+        { includeHidden: false, modelProvider: "gemini-web" },
+        { signal: ac.signal },
+      )
+      .then((res) => {
+        if (!ac.signal.aborted && res.data?.length) {
+          fetchedNativeGeminiModels = res.data;
+          if (
+            untrack(() => selectedBackend) === "gemini-web" &&
+            !res.data.some((m) => m.id === model || m.model === model)
+          ) {
+            const preferred = res.data.find((m) => m.isDefault) ?? res.data[0];
+            if (preferred) model = preferred.model;
+          }
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  });
   const modelProviders = $derived.by<ModelProviderGroup[]>(() => {
     const list: ModelProviderGroup[] = [
       { id: "mekugi", label: "Mekugi", kind: "mekugi", models: models ?? [] },
@@ -205,7 +235,7 @@
     isNativeGeminiWeb
       ? nativeGeminiModels.some((m) => m.id === model || m.model === model)
         ? model
-        : nativeGeminiModels[0].model
+        : (nativeGeminiModels.find((m) => m.isDefault)?.model ?? nativeGeminiModels[0].model)
       : activeAcpAgent
         ? activeAcpCatalog.modelConfigId
           ? (acpConfigs[activeAcpCatalog.modelConfigId] ?? activeAcpCatalog.currentModel)
@@ -549,7 +579,9 @@
     if (id === "gemini-web") {
       if (view.newAcp) compose(machine.id);
       if (!nativeGeminiModels.some((m) => m.id === model || m.model === model)) {
-        model = nativeGeminiModels[0].model;
+        const preferred =
+          nativeGeminiModels.find((m) => m.isDefault) ?? nativeGeminiModels[0];
+        if (preferred) model = preferred.model;
       }
       effort = "";
     } else if (id === "mekugi") {
