@@ -116,6 +116,12 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 	for _, want := range []string{
 		"mekugi-code-mode",
 		"text(value)",
+		"exit()",
+		"ALL_TOOLS",
+		"as_settled(",
+		"stream_settled(",
+		"\"recover\":\"<id>\"",
+		"close_stdin",
 		"fs.readFile(",
 		"utils.replaceFile(",
 		"tools.exec_command(",
@@ -127,6 +133,7 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		"mrun (-n N|--max-tokens N)",
 		"cell_id: string",
 		"`ui` tagged template",
+		"returns `undefined`",
 		"tools.request_user_input_async(",
 		"tools.send_message_to_user_async(",
 		"title({title})",
@@ -137,6 +144,18 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 	} {
 		if !strings.Contains(fallback, want) {
 			t.Fatalf("fallback prompt missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"setTimeout",
+		"clearTimeout",
+		"yield_control(",
+		"notify(",
+		"log_path?",
+		"total_lines?",
+	} {
+		if strings.Contains(fallback, forbidden) {
+			t.Fatalf("fallback prompt must not advertise removed runtime helper %q", forbidden)
 		}
 	}
 }
