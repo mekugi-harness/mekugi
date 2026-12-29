@@ -555,7 +555,12 @@ async fn specs_filter_deferred_dynamic_tools() -> anyhow::Result<()> {
     assert!(
         !exec_spec
             .description
-            .contains(&format!("codex_app__{hidden_tool}"))
+            .contains(&format!("### `codex_app__{hidden_tool}`"))
+    );
+    assert!(
+        exec_spec
+            .description
+            .contains(&format!("- `tools.codex_app__{hidden_tool}`"))
     );
     assert_eq!(
         router
@@ -565,7 +570,13 @@ async fn specs_filter_deferred_dynamic_tools() -> anyhow::Result<()> {
     );
     assert_eq!(
         router.deferred_tool_namespaces(),
-        BTreeMap::from([("codex_app".to_string(), "Codex app tools.".to_string())])
+        BTreeMap::from([
+            ("codex_app".to_string(), "Codex app tools.".to_string()),
+            (
+                "collaboration".to_string(),
+                "Tools for spawning and managing sub-agents.".to_string(),
+            ),
+        ])
     );
 
     let updated_router = test_tool_router(step_context.as_ref(), Vec::new(), Vec::new(), &[]);

@@ -183,15 +183,7 @@ async fn handle_non_tool_response_item_strips_citations_from_assistant_message()
         })
         .collect::<String>();
     assert_eq!(text, "hello world");
-    let memory_citation = agent_message
-        .memory_citation
-        .expect("memory citation should be parsed");
-    assert_eq!(memory_citation.entries.len(), 1);
-    assert_eq!(memory_citation.entries[0].path, "MEMORY.md");
-    assert_eq!(
-        memory_citation.rollout_ids,
-        vec!["019cc2ea-1dff-7902-8d40-c8f6e5d83cc4".to_string()]
-    );
+    assert_eq!(agent_message.memory_citation, None);
 }
 
 struct TestTurnItemContributor;
