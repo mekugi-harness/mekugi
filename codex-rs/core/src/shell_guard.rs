@@ -130,7 +130,6 @@ impl GuardLaunch {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct SessionApprovalKey {
-    kind: GuardKind,
     executable: String,
     action_prefix: Vec<String>,
 }
@@ -151,73 +150,14 @@ fn normalized_executable_name(executable: &str) -> String {
         .to_owned()
 }
 
-fn extract_action_prefix(kind: GuardKind, executable: &str, argv: &[String]) -> Vec<String> {
+fn extract_action_prefix(executable: &str, argv: &[String]) -> Vec<String> {
     let args = match argv.first() {
         Some(first) if normalized_executable_name(first) == executable => &argv[1..],
         _ => argv,
     };
-    match kind {
-        GuardKind::RemoteWrite => match executable {
-            "gh" | "glab" | "tea" => {
-                let mut tokens = Vec::new();
-                let mut skip_next = false;
-                for arg in args {
-                    if skip_next {
-                        skip_next = false;
-                        continue;
-                    }
-                    if arg == "--" {
-                        break;
-                    }
-                    if arg.starts_with('-') {
-                        if matches!(arg.as_str(), "-R" | "--repo" | "-h" | "--hostname" | "-C") {
-                            skip_next = true;
-                        }
-                        continue;
-                    }
-                    tokens.push(arg.clone());
-                    if tokens.len() >= 2 || tokens[0] == "api" {
-                        break;
-                    }
-                }
-                tokens
-            }
-            "git" => {
-                let mut skip_next = false;
-                for arg in args {
-                    if skip_next {
-                        skip_next = false;
-                        continue;
-                    }
-                    if arg == "--" {
-                        break;
-                    }
-                    if arg.starts_with('-') {
-                        if matches!(
-                            arg.as_str(),
-                            "-C" | "-c"
-                                | "--git-dir"
-                                | "--work-tree"
-                                | "--namespace"
-                                | "--super-prefix"
-                                | "--config-env"
-                        ) {
-                            skip_next = true;
-                        }
-                        continue;
-                    }
-                    return vec![arg.clone()];
-                }
-                Vec::new()
-            }
-            _ => args
-                .iter()
-                .find(|arg| !arg.starts_with('-'))
-                .cloned()
-                .into_iter()
-                .collect(),
-        },
-        GuardKind::Sudo => {
+    match executable {
+        "gh" | "glab" | "tea" => {
+            let mut tokens = Vec::new();
             let mut skip_next = false;
             for arg in args {
                 if skip_next {
@@ -225,43 +165,65 @@ fn extract_action_prefix(kind: GuardKind, executable: &str, argv: &[String]) -> 
                     continue;
                 }
                 if arg == "--" {
+                    break;
+                }
+                if arg.starts_with('-') {
+                    if matches!(arg.as_str(), "-R" | "--repo" | "-h" | "--hostname" | "-C") {
+                        skip_next = true;
+                    }
                     continue;
+                }
+                tokens.push(arg.clone());
+                if tokens.len() >= 2 || tokens[0] == "api" {
+                    break;
+                }
+            }
+            tokens
+        }
+        "git" => {
+            let mut skip_next = false;
+            for arg in args {
+                if skip_next {
+                    skip_next = false;
+                    continue;
+                }
+                if arg == "--" {
+                    break;
                 }
                 if arg.starts_with('-') {
                     if matches!(
                         arg.as_str(),
-                        "-u" | "--user"
-                            | "-g"
-                            | "--group"
-                            | "-C"
-                            | "--close-from"
-                            | "-D"
-                            | "--chdir"
-                            | "-p"
-                            | "--prompt"
-                            | "-T"
-                            | "--command-timeout"
+                        "-C" | "-c"
+                            | "--git-dir"
+                            | "--work-tree"
+                            | "--namespace"
+                            | "--super-prefix"
+                            | "--config-env"
                     ) {
                         skip_next = true;
                     }
                     continue;
                 }
-                return vec![normalized_executable_name(arg)];
+                return vec![arg.clone()];
             }
             Vec::new()
         }
-        GuardKind::SudoPassword | GuardKind::GpgPassphrase => Vec::new(),
+        _ => args
+            .iter()
+            .find(|arg| !arg.starts_with('-'))
+            .cloned()
+            .into_iter()
+            .collect(),
     }
 }
 
 fn session_approval_key(request: &ShimRequest) -> Option<SessionApprovalKey> {
-    if request.kind.is_secret() {
+    if request.kind != GuardKind::RemoteWrite {
         return None;
     }
     let executable = normalized_executable_name(&request.executable);
-    let action_prefix = extract_action_prefix(request.kind, &executable, &request.argv);
+    let action_prefix = extract_action_prefix(&executable, &request.argv);
     Some(SessionApprovalKey {
-        kind: request.kind,
         executable,
         action_prefix,
     })
@@ -556,6 +518,13 @@ impl ShellGuardService {
             ));
             return;
         }
+        // Older clients could offer session approval even for sudo.
+        let decision = match decision {
+            ShellGuardApprovalDecision::AcceptForSession if entry.approval_key.is_none() => {
+                ShellGuardApprovalDecision::Accept
+            }
+            decision => decision,
+        };
         let item_approval_key = entry.item_approval_key;
         if answered
             && let Some((turn_id, item_id)) = entry.item

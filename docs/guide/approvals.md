@@ -81,10 +81,17 @@ outside the guarded search path may not be recognized.
 
 Interactive sudo commands ask for approval even with cached credentials or
 passwordless sudo. If authentication is needed, a separate secret dialog keeps
-the password out of model input and retained history. You can approve the
-command in the WebUI, but must enter passwords and passphrases in the terminal.
-Explicitly noninteractive sudo (`-n` or `--non-interactive`) does not prompt or retry; sudo returns its
-own output and exit status.
+the password out of model input and retained history. Mekugi asks at most
+once per sudo command. If authentication fails, run the command again
+and approve the new attempt. Parallel commands each need their own answer.
+Explicitly noninteractive sudo (`-n` or `--non-interactive`) does not prompt
+or retry. Sudo returns its own output and exit status.
+
+In the WebUI, **Allow once** approves the command. If prompted, enter
+the sudo password or GPG passphrase in the masked field and choose
+**Authenticate**. **Cancel** declines authentication. Use HTTPS or loopback
+for both the WebUI and the connector. Otherwise, answer in the terminal.
+Reloading clears the field without answering.
 
 To disable remote-write approvals, sudo approvals, and GPG passphrase entry,
 set `shell_guard = false` under `[features]` in Codex's `config.toml` or pass

@@ -82,6 +82,7 @@ class FakeSocket extends EventTarget {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+const originalSecure = globalThis.isSecureContext;
 const originalWebSocket = globalThis.WebSocket;
 const originalFetch = globalThis.fetch;
 
@@ -90,6 +91,7 @@ afterEach(() => {
   FakeSocket.onSend = null;
   FakeSocket.autoOpen = true;
   FakeSocket.negotiatedProtocol = subprotocol;
+  globalThis.isSecureContext = originalSecure;
   globalThis.WebSocket = originalWebSocket;
   globalThis.fetch = originalFetch;
 });
@@ -309,16 +311,33 @@ test("a returning prompt listener sees only requests still pending on the connec
   };
   socket.receive(mcp);
   socket.receive(mcp);
-  socket.receive({
+  const guard = {
     id: 43,
     method: "shellGuard/requestSecret",
-    params: { threadId: "a", turnId: "turn1", startedAtMs: 1000 },
-  });
+    params: { threadId: "a", turnId: "turn1", startedAtMs: 1000, kind: "sudoPassword" },
+  };
+  socket.receive(guard);
+  socket.receive(guard);
   resolve("b", 42);
   const replayed = [];
   connector.onServerRequest((request) => replayed.push(request))();
   assert.equal(replayed[0], received[0], "Replayed requests retain their draft identity");
-  assert.deepEqual(replayed, [approval, question, mcp]);
+  assert.deepEqual(replayed, [approval, question, mcp, guard]);
+  globalThis.isSecureContext = true;
+  const current = replayed.at(-1);
+  assert.equal(connector.respondSecret(guard, "stale"), false);
+  assert.equal(connector.respondSecret(current, " 1 fixture "), true);
+  assert.equal(connector.respondSecret(current, "duplicate"), false);
+  assert.deepEqual(
+    socket.sent.filter((frame) => frame.id === 43),
+    [
+      {
+        jsonrpc: "2.0",
+        id: 43,
+        result: { decision: "provide", secret: " 1 fixture ", reason: null },
+      },
+    ],
+  );
   resolve("a", mcp.id);
 
   resolve("a", 42);
@@ -331,6 +350,50 @@ test("a returning prompt listener sees only requests still pending on the connec
   connector.onServerRequest((request) => replayed.push(request))();
   assert.deepEqual(replayed, []);
   connector.close();
+});
+
+test("secret replies require a secure browser and encrypted or loopback connector", async () => {
+  globalThis.WebSocket = FakeSocket;
+  FakeSocket.onSend = (socket, message) => {
+    if (message.method === "initialize") socket.reply(message, initResponse);
+    if (message.method === "thread/list") socket.reply(message, { data: [] });
+  };
+  for (const [endpoint, secure, allowed] of [
+    ["https://box.example", false, false],
+    ["http://box.example", true, false],
+    ["http://127.0.0.1.example", true, false],
+    ["http://localhost:7778", true, true],
+    ["http://127.0.0.1", true, true],
+    ["http://[::1]", true, true],
+  ]) {
+    globalThis.isSecureContext = secure;
+    const connector = new Connector(endpoint, "token");
+    await connector.request("thread/list", {});
+    const socket = FakeSocket.instances.at(-1);
+    let prompt;
+    connector.onServerRequest((request) => {
+      prompt = request;
+    });
+    socket.receive({
+      id: 21,
+      method: "shellGuard/requestSecret",
+      params: { threadId: "t", kind: "gpgPassphrase" },
+    });
+    assert.equal(connector.respondSecret(prompt, ""), false);
+    assert.equal(connector.respondSecret(prompt, "fixture"), allowed);
+    if (!allowed) assert.equal(connector.respondSecret(prompt, null), true);
+    assert.deepEqual(
+      socket.sent.filter((frame) => frame.id === 21).map((frame) => frame.result),
+      [
+        {
+          decision: allowed ? "provide" : "decline",
+          secret: allowed ? "fixture" : null,
+          reason: null,
+        },
+      ],
+    );
+    connector.close();
+  }
 });
 
 test("prompt replay ends on thread eviction or physical channel replacement", async () => {

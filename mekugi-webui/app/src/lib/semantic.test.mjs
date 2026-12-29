@@ -1671,17 +1671,55 @@ test("rewind summaries distinguish identical replies to different question IDs",
   assert.deepEqual(labels, ["Question answer: q4: Option 1", "Question answer: q7: Option 1"]);
 });
 
-test("secret user-input prompts are blocked from remote answering and shellGuard/requestSecret is ignored", async () => {
-  const secretReq = serverRequestToPrompt(
-    {
+test("guard secrets stay separate from approvals, question answers and retained drafts", async () => {
+  const machine = fakeMachine();
+  machine.endpoint = "https://box.example";
+  const previous = globalThis.isSecureContext;
+  globalThis.isSecureContext = true;
+  const control = new ThreadControl();
+  const replies = [];
+  machine.respondSecret = (req, value) => {
+    replies.push([req, value]);
+    return true;
+  };
+  try {
+    control.connect("t1", machine);
+    const request = {
       id: 11,
       method: "shellGuard/requestSecret",
-      params: { threadId: "t1", turnId: "turn1", startedAtMs: 1000 },
-    },
-    "t1",
-  );
-  assert.equal(secretReq, undefined);
+      params: {
+        threadId: "t1",
+        kind: "sudoPassword",
+        executable: "/usr/bin/sudo",
+        argv: ["sudo", "cat", "a b"],
+      },
+    };
+    machine.emitServerRequest(request);
+    machine.emitServerRequest(request);
+    machine.emitServerRequest({ ...request, id: 12 });
+    assert.equal(control.prompts.approvals.length, 2);
+    const [first, second] = control.prompts.approvals;
+    assert.equal(first.subject, "/usr/bin/sudo cat 'a b'");
+    assert.deepEqual(first.choices, []);
+    assert.ok(await control.decideApproval(first, 0));
+    assert.ok(control.answerSecret(second, "wrong"));
+    assert.equal(control.answerSecret(first, " 1 fixture "), undefined);
+    assert.ok(control.answerSecret(first, "stale"));
+    machine.emitNotification({
+      method: "serverRequest/resolved",
+      params: { threadId: "t1", requestId: 12 },
+    });
+    assert.ok(control.answerSecret(second, "retired"));
+    assert.deepEqual(replies, [[request, " 1 fixture "]]);
+    assert.deepEqual(machine.responses, []);
+    assert.deepEqual(control.prompts, { approvals: [], questions: [] });
+  } finally {
+    control.release();
+    globalThis.isSecureContext = previous;
+  }
+});
 
+test("secret user-input prompts are blocked from remote answering", async () => {
   const machine = fakeMachine({ "thread/queue/list": () => ({ data: [], nextCursor: null }) });
   const control = new ThreadControl();
   control.connect("t1", machine);
@@ -1715,11 +1753,6 @@ test("secret user-input prompts are blocked from remote answering and shellGuard
   );
   assert.match(err, /locally/);
   assert.equal(machine.responses.length, 0);
-  machine.emitServerRequest({
-    id: 13,
-    method: "shellGuard/requestSecret",
-    params: { threadId: "t1", turnId: "turn1", startedAtMs: 1000 },
-  });
   assert.equal(machine.errorResponses.length, 0);
   control.release();
 });

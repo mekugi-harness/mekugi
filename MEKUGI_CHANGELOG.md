@@ -91,6 +91,8 @@ git diff rust-v0.173.0 HEAD
   `PreToolUse` hooks run. Guarded VCS writes and `sudo` request approval via
   `shellGuard/requestApproval`. Sudo and GPG credentials use
   `shellGuard/requestSecret` and stay out of rollouts, tracing, and analytics.
+  Guarded sudo asks for at most one password per invocation. A rejected
+  answer requires running the command again with fresh approval.
   The guard supports explicit executable paths, `env -i`, `command -p`, `PATH`
   overrides, and nested `-c` shells while preserving quoted heredoc bodies.
   Guard aliases are not added to the process-wide `PATH`.
@@ -678,9 +680,10 @@ git diff rust-v0.173.0 HEAD
   Clients can request the bytes by item ID and digest via
   `POST /api/resources/image` or ignore these transcript items.
   Remote-human connections enforce authority at `mekugi-app-server`, blocking
-  native startup / host process RPCs and private secret prompts (`sudo`
-  password, GPG passphrase, and `is_secret` user input) while leaving active
-  turns running when the remote connection closes. Both interactive clients can
+  native startup / host process RPCs and `is_secret` tool questions. Attached
+  recipients can answer live and replayed shell guard authentication requests
+  using the existing private reply. Disconnects leave active turns running.
+  Both interactive clients can
   list a loaded thread's hooks and trust the exact reviewed hash. Hook trust
   refreshes loaded runtimes without giving remote humans generic config writes.
 
@@ -688,7 +691,7 @@ git diff rust-v0.173.0 HEAD
   and file changes. Guarded VCS approvals remember exact arguments,
   executable, and working directory for the same thread and attachment.
   Remote policy amendments, session grants for network access or additional
-  permissions, and private secret responses remain unavailable.
+  permissions, and secret tool answers remain unavailable.
 - `HookRunSummary` includes an optional `command` string for command hooks and
   syncs `entries` with post-spill model-visible output. Rollouts persist
   `EventMsg::HookCompleted`, which materializes as `ThreadItemPayload::HookRun`,

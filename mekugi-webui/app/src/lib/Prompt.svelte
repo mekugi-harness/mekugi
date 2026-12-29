@@ -12,6 +12,7 @@
   import { streams } from "./stream.svelte";
   import { semantic, questionDraft, questionAnswers, type QuestionAnswer } from "./semantic.svelte";
   import Tag from "./ui/Tag.svelte";
+  import Field from "./ui/Field.svelte";
   import Button from "./ui/Button.svelte";
   import { input, type Variant } from "./ui/styles";
 
@@ -168,6 +169,17 @@
     }
   }
 
+  // Keep the value in this keyed input only, never in a retained prompt draft.
+  let secretInput = $state<HTMLInputElement>();
+  function authenticate(provide: boolean) {
+    if (approval?.method !== "shellGuard/requestSecret" || disabled) return;
+    submittedWithFocus = card.contains(document.activeElement);
+    const secret = provide ? secretInput?.value : null;
+    if (secret === undefined) return;
+    promptState.error = semantic.answerSecret(approval, secret);
+    if (secretInput) secretInput.value = "";
+  }
+
   async function decide(choice: number) {
     if (!approval || disabled) return;
     submittedWithFocus = card.contains(document.activeElement);
@@ -221,7 +233,43 @@
         ></pre>
     {/if}
     {#each approval.details as detail}<p class={text}>{detail}</p>{/each}
-    {#if promptState.deny !== undefined}
+    {#if approval.method === "shellGuard/requestSecret"}
+      <form
+        method="post"
+        onsubmit={(event) => {
+          event.preventDefault();
+          authenticate(true);
+        }}
+      >
+        {#if approval.canProvide}
+          {#if !unavailable}
+            <Field
+              label={approval.request.params.kind === "sudoPassword" ? "Password" : "Passphrase"}
+            >
+              <input
+                class={input}
+                type="password"
+                autocomplete="off"
+                bind:this={secretInput}
+                required
+                {disabled}
+              />
+            </Field>
+          {/if}
+        {:else}
+          <Alert
+            >Enter this secret in the terminal. Browser entry requires HTTPS or loopback for both
+            the WebUI and connector.</Alert
+          >
+        {/if}
+        <div class="mt-3 flex flex-wrap gap-2">
+          {#if approval.canProvide}
+            <Button type="submit" variant="warning" size="lg" {disabled}>Authenticate</Button>
+          {/if}
+          <Button size="lg" onclick={() => authenticate(false)} {disabled}>Cancel</Button>
+        </div>
+      </form>
+    {:else if promptState.deny !== undefined}
       <form
         onsubmit={(event) => {
           event.preventDefault();

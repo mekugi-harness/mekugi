@@ -944,10 +944,6 @@ func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.A
 			view.Details = append(view.Details, "Grant root: "+*decoded.GrantRoot)
 		}
 	}
-	if allowForSession {
-		view.Choices = append(view.Choices, prompt.Choice{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true})
-	}
-	view.Choices = append(view.Choices, prompt.Choice{ID: len(view.Choices), Label: "Deny", Deny: true})
 	switch method {
 	case "item/commandExecution/requestApproval":
 		view.Title = "Approve command"
@@ -990,6 +986,7 @@ func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.A
 			}
 		}
 	case "shellGuard/requestApproval":
+		allowForSession = false
 		view.Title = "Approve guarded shell command"
 		var sg struct {
 			ThreadID   string   `json:"threadId"`
@@ -1004,6 +1001,7 @@ func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.A
 			Reason     string   `json:"reason"`
 		}
 		if json.Unmarshal(params, &sg) == nil {
+			allowForSession = sg.Kind == "remoteWrite"
 			if sg.ThreadID != "" {
 				view.Thread = sg.ThreadID
 			}
@@ -1032,6 +1030,10 @@ func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.A
 			}
 		}
 	}
+	if allowForSession {
+		view.Choices = append(view.Choices, prompt.Choice{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true})
+	}
+	view.Choices = append(view.Choices, prompt.Choice{ID: len(view.Choices), Label: "Deny", Deny: true})
 	return view
 }
 

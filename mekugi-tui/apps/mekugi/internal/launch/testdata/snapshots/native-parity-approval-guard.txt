@@ -9,7 +9,7 @@
 "                                                                          "
 "  \x1b[36m── \x1b[39;1mApprove guarded shell command\x1b[m \x1b[36m─────────────────────────────────────\x1b[m  "
 "    git tag preview                                                       "
-"    \x1b[2mKind: write\x1b[m                                                           "
+"    \x1b[2mKind: remoteWrite\x1b[m                                                     "
 "    \x1b[2mDirectory: /tmp/ws\x1b[m                                                    "
 "  \x1b[36m❯\x1b[m \x1b[33;1m1. Allow\x1b[m                                                              "
 "    \x1b[31m2. Allow for session\x1b[m                                                  "

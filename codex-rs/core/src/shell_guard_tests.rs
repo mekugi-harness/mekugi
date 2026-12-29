@@ -84,4 +84,6 @@ fn session_approval_key_extracts_git_subcommand_and_skips_secrets() {
     );
     assert_eq!(session_approval_key(&push_a), session_approval_key(&push_b));
     assert_eq!(session_approval_key(&secret), None);
+    let sudo = make_shim_request(GuardKind::Sudo, "sudo", &["sudo", "apt-get", "update"]);
+    assert_eq!(session_approval_key(&sudo), None);
 }

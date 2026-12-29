@@ -199,8 +199,10 @@ by label. Selecting one inserts its text without sending. New Thread uses
 the selected workspace or machine defaults if none is selected.
 A leading `!` runs shell input. Enter sends or steers, and Tab queues while
 Main works. Presets saved on the execution machine
-are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
-prompts in the native terminal. For questions asked while the agent works,
+are shared with the terminal [composer](terminal-ui.md#composer).
+Enter [sudo passwords and GPG passphrases](approvals.md#approvals) over
+HTTPS or loopback, or use the terminal. Other secret questions stay
+terminal-only. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
 Focus a new or existing draft and press **Ctrl+Shift+Space** or choose

@@ -7,6 +7,8 @@ import {
   type RemoteHumanMethod,
   type RequestId,
   type ResourceRequest,
+  type SecretRequest,
+  type ShellGuardRequestSecretResponse,
   type ServerNotification,
   type ServerRequest,
   type TurnStartParams,
@@ -169,7 +171,8 @@ export type ThreadPromptRequest = Extract<
       | "item/fileChange/requestApproval"
       | "mcpServer/elicitation/request"
       | "item/tool/requestUserInput"
-      | "shellGuard/requestApproval";
+      | "shellGuard/requestApproval"
+      | "shellGuard/requestSecret";
   }
 >;
 
@@ -179,7 +182,21 @@ function isThreadPromptRequest(request: ServerRequest): request is ThreadPromptR
     request.method === "item/fileChange/requestApproval" ||
     request.method === "mcpServer/elicitation/request" ||
     request.method === "item/tool/requestUserInput" ||
-    request.method === "shellGuard/requestApproval"
+    request.method === "shellGuard/requestApproval" ||
+    request.method === "shellGuard/requestSecret"
+  );
+}
+
+// The connector can sit behind a TLS terminator. Check both browser-facing
+// origins, not the Unix socket or the proxy's upstream connection.
+export function canProvideSecret(endpoint: string): boolean {
+  if (!globalThis.isSecureContext) return false;
+  const { protocol, hostname } = new URL(endpoint);
+  return (
+    protocol === "https:" ||
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname)
   );
 }
 
@@ -307,6 +324,19 @@ class Channel {
     return this.#dispatch<T>(method, params, signal);
   }
 
+  respondSecret(request: SecretRequest, secret: string | null): boolean {
+    // IDs can be reused after reconnect. Only answer the original live request.
+    if (this.#pendingPrompts.get(request.id) !== request) return false;
+    const result: ShellGuardRequestSecretResponse = {
+      decision: secret === null ? "decline" : "provide",
+      secret,
+      reason: null,
+    };
+    if (!this.#sendRaw({ jsonrpc: "2.0", id: request.id, result })) return false;
+    this.#resolvePrompt(request.id);
+    return true;
+  }
+
   respond(id: RequestId, result: unknown): void {
     this.#sendRaw({ jsonrpc: "2.0", id, result });
     this.#resolvePrompt(id);
@@ -347,12 +377,14 @@ class Channel {
     this.onPrompts?.(this.#pendingPrompts.values());
   }
 
-  #sendRaw(payload: unknown): void {
-    if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) return;
+  #sendRaw(payload: unknown): boolean {
+    if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) return false;
     try {
       this.#socket.send(JSON.stringify(payload));
+      return true;
     } catch {
       this.close();
+      return false;
     }
   }
 
@@ -600,6 +632,11 @@ export class Connector {
 
   retireThreadPrompts(threadId: string, done: Promise<void>): void {
     if (this.#shared && !this.#shared.closed) this.#shared.retireThreadPrompts(threadId, done);
+  }
+
+  respondSecret(request: SecretRequest, secret: string | null): boolean {
+    if (secret !== null && (!secret || !canProvideSecret(this.endpoint))) return false;
+    return this.#shared?.respondSecret(request, secret) ?? false;
   }
 
   respond(id: RequestId, result: unknown): void {

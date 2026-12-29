@@ -3,7 +3,8 @@ import type { HooksListResponse } from "@codex-protocol/v2/HooksListResponse";
 import type { HooksTrustParams } from "@codex-protocol/v2/HooksTrustParams";
 import type { Machine } from "./hub.svelte";
 import { workspacePath } from "./diff";
-import { errorText, TransportError, type Connection } from "./transport";
+import { canProvideSecret, errorText, TransportError, type Connection } from "./transport";
+import { basename } from "./format";
 import { streams } from "./stream.svelte";
 import { SideAnswer } from "./side-answer.svelte";
 import { questionOptions, questionReplyText, type QuestionReply } from "./questions";
@@ -352,7 +353,7 @@ const KNOWN_SERVER_REQUEST_METHODS = new Set<string>([
   "item/commandExecution/requestApproval",
   "item/fileChange/requestApproval",
   "mcpServer/elicitation/request",
-  // Local terminal handles permission and secret prompts; remote web clients
+  // Local terminal handles permission prompts; remote web clients
   // must ignore them rather than replying with an error that denies them.
   "item/permissions/requestApproval",
   "shellGuard/requestApproval",
@@ -363,6 +364,7 @@ const KNOWN_SERVER_REQUEST_METHODS = new Set<string>([
 export function serverRequestToPrompt(
   req: ServerRequest,
   threadId: string,
+  endpoint?: string,
 ): { kind: "approval"; approval: Approval } | { kind: "question"; call: QuestionCall } | undefined {
   switch (req.method) {
     case "mcpServer/elicitation/request": {
@@ -444,19 +446,38 @@ export function serverRequestToPrompt(
         },
       };
     }
+    case "shellGuard/requestSecret":
     case "shellGuard/requestApproval": {
       if (req.params.threadId !== threadId) return undefined;
-      const command = [req.params.executable, ...req.params.argv].map(formatShellArg).join(" ");
+      const { executable, argv, cwd } = req.params;
+      const args =
+        argv[0] === executable || argv[0] === basename(executable) ? argv.slice(1) : argv;
+      const shell = {
+        id: String(req.id),
+        requestId: req.id,
+        threadId,
+        subject: [executable, ...args].map(formatShellArg).join(" "),
+        details: cwd ? [`Directory: ${cwd}`] : [],
+      };
+      if (req.method === "shellGuard/requestSecret") {
+        return {
+          kind: "approval",
+          approval: {
+            ...shell,
+            method: req.method,
+            request: req,
+            title: req.params.kind === "sudoPassword" ? "Sudo password" : "GPG passphrase",
+            canProvide: !!endpoint && canProvideSecret(endpoint),
+            choices: [],
+          },
+        };
+      }
       return {
         kind: "approval",
         approval: {
-          id: String(req.id),
-          requestId: req.id,
+          ...shell,
           method: req.method,
-          threadId,
           title: "Approve guarded shell action",
-          subject: command,
-          details: req.params.cwd ? [`Directory: ${req.params.cwd}`] : [],
           choices: approvalChoices(req.params.kind === "remoteWrite", true),
         },
       };
@@ -483,7 +504,6 @@ export function serverRequestToPrompt(
       };
     }
     default:
-      // shellGuard/requestSecret and other local-only requests are never answered remotely.
       return undefined;
   }
 }
@@ -741,7 +761,7 @@ export class ThreadControl {
       return;
     }
     if (!this.#id) return;
-    const mapped = serverRequestToPrompt(req, this.#id);
+    const mapped = serverRequestToPrompt(req, this.#id, this.#machine?.endpoint);
     if (!mapped) {
       if (req.method === "mcpServer/elicitation/request" && req.params.threadId === this.#id)
         this.#machine?.respondError(req.id, -32601, "Unsupported MCP elicitation in WebUI");
@@ -1525,6 +1545,20 @@ export class ThreadControl {
     } finally {
       this.pending = Math.max(0, this.pending - 1);
     }
+  }
+
+  answerSecret(approval: Approval, secret: string | null): string | undefined {
+    const machine = this.#machine;
+    if (approval.method !== "shellGuard/requestSecret" || this.prompts.approvals[0] !== approval)
+      return "This prompt is no longer available.";
+    if (secret !== null && !approval.canProvide) return "Authenticate in the terminal.";
+    if (
+      !machine ||
+      machine.connection !== "open" ||
+      !machine.respondSecret(approval.request, secret)
+    )
+      return "Could not send your answer. Check the connection and try again.";
+    this.#removePrompt(approval.id);
   }
 
   async decideApproval(

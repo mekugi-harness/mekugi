@@ -39,6 +39,7 @@ export type { ProfileListResponse } from "@codex-protocol/v2/ProfileListResponse
 export type { ProfileSummary } from "@codex-protocol/v2/ProfileSummary";
 export type { RateLimitSnapshot } from "@codex-protocol/v2/RateLimitSnapshot";
 export type { RateLimitWindow } from "@codex-protocol/v2/RateLimitWindow";
+export type { ShellGuardRequestSecretResponse } from "@codex-protocol/v2/ShellGuardRequestSecretResponse";
 export type { ShellGuardRequestApprovalResponse } from "@codex-protocol/v2/ShellGuardRequestApprovalResponse";
 export type { SkillsListResponse } from "@codex-protocol/v2/SkillsListResponse";
 export type { ThreadChangeFileDiff } from "@codex-protocol/v2/ThreadChangeFileDiff";
@@ -611,6 +612,8 @@ export type ApprovalChoice = {
   deny?: boolean;
 };
 
+export type SecretRequest = Extract<ServerRequest, { method: "shellGuard/requestSecret" }>;
+
 export type Approval = {
   id: string;
   threadId: string;
@@ -627,6 +630,12 @@ export type Approval = {
         | "item/fileChange/requestApproval"
         | "mcpServer/elicitation/request"
         | "shellGuard/requestApproval";
+    }
+  | {
+      method: "shellGuard/requestSecret";
+      requestId: RequestId;
+      request: SecretRequest;
+      canProvide: boolean;
     }
   | { method: "hooks/trust"; requestId?: never; key: string; currentHash: string }
 );

@@ -970,6 +970,11 @@ impl OutgoingMessageSender {
             );
             return None;
         }
+        if matches!(entry.request, ServerRequest::ShellGuardRequestSecret { .. })
+            && !entry.approval_recipients.contains(&connection_id)
+        {
+            return None;
+        }
         if requires_human_approval(&entry.request)
             && (!human_approval || !entry.approval_recipients.contains(&connection_id))
         {
@@ -1350,15 +1355,14 @@ fn tracks_approval_recipients(request: &ServerRequest) -> bool {
         ServerRequest::CommandExecutionRequestApproval { .. }
             | ServerRequest::FileChangeRequestApproval { .. }
             | ServerRequest::ShellGuardRequestApproval { .. }
+            | ServerRequest::ShellGuardRequestSecret { .. }
     )
 }
 
-/// Private secret prompts (sudo password, GPG passphrase, and secret user-input
-/// questions) require local native authority and are never delivered to or
-/// answerable by remote-human connections.
+/// Model-facing secret questions remain local. Shell guard replies instead
+/// go directly to the waiting askpass or GPG helper.
 pub(crate) fn requires_local_secret_authority(request: &ServerRequest) -> bool {
     match request {
-        ServerRequest::ShellGuardRequestSecret { .. } => true,
         ServerRequest::ToolRequestUserInput { params, .. } => {
             params.questions.iter().any(|question| question.is_secret)
         }
@@ -2269,7 +2273,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_human_connection_cannot_receive_or_answer_secret_prompts() {
+    async fn remote_human_can_answer_delivered_guard_secrets_but_not_secret_questions() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(16);
         let outgoing = OutgoingMessageSender::new(tx);
         let local_conn = ConnectionId(1);
@@ -2277,7 +2281,7 @@ mod tests {
         outgoing.register_remote_human_connection(remote_conn).await;
         let thread_id = ThreadId::new();
 
-        // 1. ShellGuardRequestSecret (sudo password) is only delivered to local_conn.
+        // Command approval and authentication are separate requests.
         let (secret_id, mut secret_waiter) = outgoing
             .send_request_to_connections(
                 Some(&[local_conn, remote_conn]),
@@ -2304,50 +2308,47 @@ mod tests {
             first,
             OutgoingEnvelope::ToConnection { connection_id, .. } if connection_id == local_conn
         ));
-        assert!(
-            rx.try_recv().is_err(),
-            "remote-human connection must not receive ShellGuardRequestSecret"
-        );
+        assert!(matches!(
+            rx.try_recv().expect("remote guard prompt"),
+            OutgoingEnvelope::ToConnection { connection_id, .. } if connection_id == remote_conn
+        ));
 
-        // Replaying pending thread requests to remote_conn must also skip the secret request.
-        outgoing.connection_initialized(remote_conn).await;
+        let resumed = ConnectionId(3);
+        outgoing.register_remote_human_connection(resumed).await;
+        let reply = serde_json::json!({ "decision": "provide", "secret": "fixture" });
         outgoing
-            .replay_requests_to_connection(
-                remote_conn,
-                outgoing.pending_requests_for_thread(thread_id).await,
-            )
-            .await;
-        assert!(
-            rx.try_recv().is_err(),
-            "remote-human connection must not receive replayed secret request"
-        );
-
-        // Remote-human response attempt must be rejected without resolving the callback.
-        outgoing
-            .notify_client_response(
-                remote_conn,
-                secret_id.clone(),
-                serde_json::json!({ "decision": "provide", "secret": "hunter2" }),
-            )
+            .notify_client_response(resumed, secret_id.clone(), reply.clone())
             .await;
         assert!(secret_waiter.try_recv().is_err());
 
-        // Local native connection can still answer the pending secret prompt.
+        outgoing.connection_initialized(resumed).await;
+        let requests = outgoing.pending_requests_for_thread(thread_id).await;
+        tokio::join!(
+            outgoing.replay_requests_to_connection(resumed, requests),
+            async {
+                let Some(OutgoingEnvelope::ToConnection {
+                    connection_id,
+                    write_complete_tx: Some(sent),
+                    ..
+                }) = timeout(Duration::from_secs(1), rx.recv())
+                    .await
+                    .expect("replay")
+                else {
+                    panic!("expected replay of pending authentication");
+                };
+                assert_eq!(connection_id, resumed);
+                let _ = sent.send(());
+            }
+        );
         outgoing
-            .notify_client_response(
-                local_conn,
-                secret_id,
-                serde_json::json!({ "decision": "decline" }),
-            )
+            .notify_client_response(resumed, secret_id, reply.clone())
             .await;
-        assert!(
-            secret_waiter
-                .await
-                .expect("local response should resolve")
-                .is_ok()
+        assert_eq!(
+            secret_waiter.await.expect("answered").expect("guard reply"),
+            reply
         );
 
-        // 2. Secret ToolRequestUserInput (is_secret: true) is also blocked from remote_conn.
+        // Secret tool questions must not reach remote clients.
         let (secret_q_id, mut secret_q_waiter) = outgoing
             .send_request_to_connections(
                 Some(&[remote_conn]),
@@ -2376,7 +2377,7 @@ mod tests {
         assert!(secret_q_waiter.try_recv().is_err());
         outgoing.cancel_request(&secret_q_id).await;
 
-        // 3. Non-secret ToolRequestUserInput IS delivered to and answerable by remote_conn.
+        // Non-secret ToolRequestUserInput is delivered to and answerable by remote_conn.
         let (plain_q_id, plain_q_waiter) = outgoing
             .send_request_to_connections(
                 Some(&[remote_conn]),

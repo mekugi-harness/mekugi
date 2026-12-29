@@ -66,3 +66,47 @@ export const Decisions: Story = {
     await expect(canvas.getByRole("button", { name: "Allow once" })).toBeVisible();
   },
 };
+
+const password: Approval = {
+  ...approval,
+  method: "shellGuard/requestSecret",
+  request: {
+    id: 1,
+    method: "shellGuard/requestSecret",
+    params: {
+      threadId: approval.threadId,
+      turnId: "turn",
+      startedAtMs: 0,
+      kind: "sudoPassword",
+      executable: "/usr/bin/sudo",
+      argv: ["sudo", "id"],
+      cwd: "/workspace",
+    },
+  },
+  canProvide: true,
+  title: "Sudo password",
+  subject: "/usr/bin/sudo id",
+  details: ["Directory: /workspace"],
+  choices: [],
+};
+
+export const Password: Story = { args: { item: password } };
+export const Passphrase: Story = {
+  args: {
+    item: {
+      ...password,
+      title: "GPG passphrase",
+      subject: "/usr/bin/gpg",
+      request: {
+        ...password.request,
+        params: {
+          ...password.request.params,
+          kind: "gpgPassphrase",
+          executable: "/usr/bin/gpg",
+          argv: ["/usr/bin/gpg"],
+        },
+      },
+    },
+  },
+};
+export const TerminalRequired: Story = { args: { item: { ...password, canProvide: false } } };

@@ -24,6 +24,11 @@ export function promptNeed({ method, params }: ThreadPromptRequest): Need {
         detail: first && !first.isSecret ? first.question : undefined,
       };
     }
+    case "shellGuard/requestSecret":
+      return {
+        kind: "question",
+        label: params.kind === "sudoPassword" ? "Sudo password" : "GPG passphrase",
+      };
     case "shellGuard/requestApproval":
       return {
         kind: "approval",

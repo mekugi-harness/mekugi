@@ -12,8 +12,9 @@
 
 - Points directly at the restricted remote-human endpoint (`/api/control` and `/api/resources/*`)
   on the execution machine's private `mekugi-app-server` Unix socket; `mekugi-app-server` enforces
-  remote-human authority, blocking native startup invocation and private secret prompts (`sudo`
-  password / GPG passphrase).
+  remote-human authority, blocking native startup invocation and secret
+  tool questions. Attached clients can answer pending shell guard requests
+  for sudo passwords and GPG passphrases.
 - `/api/dictation` negotiates `mekugi.dictation.v1` for one live recording.
   Authenticate as for control. Pass a native thread or new draft profile
   (omit for default) to the private socket, without the token. A native

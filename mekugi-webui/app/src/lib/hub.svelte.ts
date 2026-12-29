@@ -14,6 +14,7 @@ import type {
   RequestId,
   ResourceRequest,
   ServerNotification,
+  SecretRequest,
   ServerRequest,
   Start,
   Status,
@@ -334,7 +335,8 @@ export class Machine {
       const { threadId } = resolved.params;
       const flags = this.sessions?.find((thread) => thread.id === threadId)?.status.activeFlags;
       const flag =
-        resolved.method === "item/tool/requestUserInput"
+        resolved.method === "item/tool/requestUserInput" ||
+        resolved.method === "shellGuard/requestSecret"
           ? "waitingOnUserInput"
           : "waitingOnApproval";
       if (flags?.includes(flag)) {
@@ -384,6 +386,10 @@ export class Machine {
   onOpen(listener: (info: InitializeResponse) => void): () => void {
     this.#openListeners.add(listener);
     return () => this.#openListeners.delete(listener);
+  }
+
+  respondSecret(request: SecretRequest, secret: string | null): boolean {
+    return this.#connector.respondSecret(request, secret);
   }
 
   respond(id: RequestId, result: unknown): void {

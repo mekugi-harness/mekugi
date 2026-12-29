@@ -15,6 +15,15 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AskpassInvocation {
+    pid: u32,
+    started_ns: u128,
+    request: ShimRequest,
+}
 
 /// Execs real `sudo` once after command approval (if applicable), injecting
 /// `-A` and `SUDO_ASKPASS` for interactive password prompts.
@@ -103,7 +112,15 @@ pub(crate) fn run_sudo(
             argv,
             executable: real.to_string_lossy().into_owned(),
         };
-        let Ok(encoded) = serde_json::to_string(&message) else {
+        let invocation = AskpassInvocation {
+            pid: std::process::id(),
+            started_ns: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+            request: message,
+        };
+        let Ok(encoded) = serde_json::to_string(&invocation) else {
             return 1;
         };
         if encoded.len() > MAX_MESSAGE_BYTES {
@@ -142,7 +159,12 @@ pub(crate) fn run_askpass() -> i32 {
     let Ok(raw_cmd) = std::env::var(SUDO_COMMAND_ENV_VAR) else {
         return 1;
     };
-    let Ok(mut message) = serde_json::from_str::<ShimRequest>(&raw_cmd) else {
+    let Ok(AskpassInvocation {
+        pid,
+        started_ns,
+        request: mut message,
+    }) = serde_json::from_str(&raw_cmd)
+    else {
         return 1;
     };
     if message.kind != GuardKind::SudoPassword || message.argv.is_empty() {
@@ -151,10 +173,20 @@ pub(crate) fn run_askpass() -> i32 {
     message.cwd = std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let socket_path = std::env::var_os(SOCKET_ENV_VAR)
+    let Some(socket_path) = std::env::var_os(SOCKET_ENV_VAR)
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let Ok(reply) = send_request(socket_path.as_deref(), &message) else {
+        .map(PathBuf::from)
+    else {
+        return 1;
+    };
+    // sudo starts a fresh helper for every retry. Claim this invocation once,
+    // before prompting, even if the user cancels. The broker's private temp
+    // directory owns the empty marker; no password or command is stored.
+    let marker = socket_path.with_file_name(format!("asked-{pid}-{started_ns}"));
+    if std::fs::File::create_new(marker).is_err() {
+        return 1;
+    }
+    let Ok(reply) = send_request(Some(&socket_path), &message) else {
         return 1;
     };
     let Some(secret) = reply.secret.filter(|_| reply.ok) else {

@@ -47,6 +47,10 @@
   opening a dialog. Link each request to its thread and show the reason
   when available. Keep in-app notifications independent of opt-in browser
   notifications. Remove resolved requests without marking threads read.
+- Show masked sudo password and GPG passphrase prompts separately from
+  approvals. Require a secure browser context and WSS or loopback connector
+  to enter a secret. Otherwise direct the user to the terminal and allow
+  cancellation. Never save, retry, or submit secrets as conversation input.
 - Offer a browser display setting for disabling Live Diff without disabling Saved Diff.
 - Show Main/delegate public reasoning summaries, spawn assignments, and per-agent usage/cost
   without raw reasoning or duplicate completion entries.
@@ -55,7 +59,7 @@
 
 ## Current availability gap
 
-Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain native-terminal-only.
+Native-local filesystem/editor actions remain native-terminal-only.
 
 ## Current approach (replaceable)
 

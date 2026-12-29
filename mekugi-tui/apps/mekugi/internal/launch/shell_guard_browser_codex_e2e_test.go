@@ -17,10 +17,18 @@ import (
 	"github.com/mekugi-harness/mekugi/internal/connector"
 )
 
-// A single native command is approved through the browser, authenticated in
-// the terminal, then observed by the model. No privileged command is executed.
+// Approve in the browser and authenticate from either attached client.
+// No privileged command is executed.
 func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
 	requireNativeBrowser(t)
+	for _, client := range []string{"browser", "terminal"} {
+		t.Run(client, func(t *testing.T) {
+			testShellGuardAuthentication(t, client)
+		})
+	}
+}
+
+func testShellGuardAuthentication(t *testing.T, client string) {
 	browser := openNativeBrowser(t)
 	badge := func(label string) {
 		t.Helper()
@@ -83,14 +91,23 @@ func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
 			await("Enter sudo password")
 			badge("Approved")
 			browser.steps(func(steps *browserSteps) {
-				steps.waitText("Waiting for input")
-				steps.waitFor(`!document.querySelector('[data-prompt] input, [data-prompt] textarea, input[type=password]')`)
+				steps.waitVisible("[data-prompt] input[type=password]")
+				if client == "browser" {
+					steps.fillLabel("Password", "discard on reload")
+					steps.action("page.reload()")
+					steps.waitFor(`document.querySelector('[data-prompt] input[type=password]')?.value === ""`)
+					steps.fillLabel("Password", secret)
+					steps.clickRole("button", "Authenticate")
+				}
 			})
-			if _, err := io.WriteString(outer, secret+"\r"); err != nil {
-				t.Fatal(err)
+			if client == "terminal" {
+				if _, err := io.WriteString(outer, secret+"\r"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			browser.steps(func(steps *browserSteps) {
 				steps.waitText(provider.finalText)
+				steps.waitHidden("[data-prompt] input[type=password]")
 				steps.action("page.reload()")
 			})
 			badge("Approved")

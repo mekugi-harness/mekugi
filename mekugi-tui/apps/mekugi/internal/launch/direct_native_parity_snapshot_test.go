@@ -543,7 +543,11 @@ func TestUISnapshotNativeApprovalDock(t *testing.T) {
 		}`, 34},
 		{"guard", "shellGuard/requestApproval", `{
 			"threadId":"thr-main","turnId":"turn-1","itemId":"cmd-1",
-			"executable":"/usr/bin/git","argv":["git","tag","preview"],"cwd":"/tmp/ws","kind":"write"
+			"executable":"/usr/bin/git","argv":["git","tag","preview"],"cwd":"/tmp/ws","kind":"remoteWrite"
+		}`, 74},
+		{"sudo", "shellGuard/requestApproval", `{
+			"threadId":"thr-main","turnId":"turn-1","itemId":"cmd-1",
+			"executable":"/usr/bin/sudo","argv":["sudo","id"],"cwd":"/tmp/ws","kind":"sudo"
 		}`, 74},
 		{"file-change", "item/fileChange/requestApproval", `{
 			"threadId":"thr-main","turnId":"turn-1","itemId":"fs-1","grantRoot":null,

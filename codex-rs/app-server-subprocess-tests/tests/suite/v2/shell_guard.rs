@@ -401,6 +401,12 @@ if [ "$pw" != "{sudo_secret}" ]; then
   echo "WRONG_SUDO_PW" >&2
   exit 44
 fi
+# Simulate sudo asking again after rejecting an answer. No second
+# prompt may reach the client, and the previous answer must not be reused.
+if retry=$("$SUDO_ASKPASS" 'Password:') || [ -n "$retry" ]; then
+  echo "UNEXPECTED_RETRY" >&2
+  exit 45
+fi
 echo "SUDO_UNLOCKED:$2"
 "#
         ),
