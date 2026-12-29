@@ -292,6 +292,10 @@ each call inline. Running work, failures and approvals stay visible.
 Open a summary to see individual calls and their output. Groups stay within
 one agent, turn and working directory. Your browser remembers the setting.
 
+In **Auto**, successful MCP output starts collapsed, even for one line.
+Errors stay visible. **Timestamps** defaults to **Always**. Choose
+**On hover** or **Off** to show fewer timestamps.
+
 Tool and thought icons appear without labels by default. Turn on
 **Event labels** in either menu to show labels like **Ran** and **Thought**.
 Select a tool row to expand its source, arguments and result, or output.

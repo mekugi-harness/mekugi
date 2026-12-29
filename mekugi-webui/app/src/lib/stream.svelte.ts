@@ -715,6 +715,7 @@ export function itemToEntry(
         code: mcpToolEnvelope(item),
         lang: "json",
         opaqueJSON: true,
+        foldOutput: "auto",
         running,
         failed,
         duration: item.durationMs ?? undefined,

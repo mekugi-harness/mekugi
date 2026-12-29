@@ -42,7 +42,7 @@ export const presetValues: Record<
     tools: "auto",
     hooks: "errors",
     thoughts: "collapsed",
-    timestamps: "hover",
+    timestamps: "auto",
     telemetry: "compact",
   },
   standard: {
@@ -73,7 +73,7 @@ class Preferences {
   hooks = $state<HookMode>("errors");
   thoughts = $state<ThoughtMode>("collapsed");
   tools = $state<ToolMode>("auto");
-  timestamps = $state<TimestampMode>("hover");
+  timestamps = $state<TimestampMode>(presetValues.focus.timestamps);
   telemetry = $state<TelemetryMode>("compact");
   eventLabels = $state(false);
   liveDiff = $state(true);
@@ -88,7 +88,7 @@ class Preferences {
         this.hooks = pick(parsed.hooks, hookModes, "errors");
         this.thoughts = pick(parsed.thoughts, thoughtModes, "collapsed");
         this.tools = pick(parsed.tools, toolModes, "auto");
-        this.timestamps = pick(parsed.timestamps, timestampModes, "hover");
+        this.timestamps = pick(parsed.timestamps, timestampModes, presetValues.focus.timestamps);
         this.telemetry = pick(parsed.telemetry, telemetryModes, "compact");
         this.eventLabels = parsed.eventLabels === true;
         this.liveDiff = parsed.liveDiff !== false;

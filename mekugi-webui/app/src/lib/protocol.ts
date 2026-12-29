@@ -417,7 +417,7 @@ export type Value = {
   codeLines?: number;
   tailLines?: number;
   foldSource?: boolean;
-  foldOutput?: boolean;
+  foldOutput?: boolean | "auto";
   duration?: number;
   thought?: number;
   workdir?: string;

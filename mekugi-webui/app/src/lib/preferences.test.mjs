@@ -26,7 +26,7 @@ test("defaults start in Focus preset with hooks on errors-only and sumi palette"
   assert.equal(owner.tools, "auto");
   assert.equal(owner.eventLabels, false);
   assert.equal(owner.thoughts, "collapsed");
-  assert.equal(owner.timestamps, "hover");
+  assert.equal(owner.timestamps, "auto");
   assert.equal(owner.telemetry, "compact");
   assert.equal(owner.palette, "sumi");
   assert.equal(owner.preset, "focus");
@@ -39,13 +39,24 @@ test("invalid or corrupt saved payloads fall back cleanly to defaults", () => {
   assert.equal(owner.hooks, "errors");
   assert.equal(owner.palette, "sumi");
 
-  saved = JSON.stringify({ hooks: "bogus", tools: "bogus", palette: "neon", timestamps: "auto" });
+  saved = JSON.stringify({ hooks: "bogus", tools: "bogus", palette: "neon", timestamps: "bogus" });
   owner = new Preferences();
   assert.equal(owner.hooks, "errors");
   assert.equal(owner.palette, "sumi");
   assert.equal(owner.timestamps, "auto");
   assert.equal(owner.tools, "auto");
-  assert.equal(owner.preset, "custom");
+  assert.equal(owner.preset, "focus");
+});
+
+test("saved timestamp choices override the Focus default", () => {
+  for (const timestamps of ["hover", "off"]) {
+    saved = JSON.stringify({ timestamps });
+    const owner = new Preferences();
+    assert.equal(owner.timestamps, timestamps);
+    assert.equal(owner.preset, "custom");
+    owner.applyPreset("focus");
+    assert.equal(owner.timestamps, "auto");
+  }
 });
 
 test("presets, toggles, and palette updates persist and restore", () => {

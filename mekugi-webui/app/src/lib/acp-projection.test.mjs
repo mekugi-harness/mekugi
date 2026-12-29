@@ -263,7 +263,7 @@ test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell 
     kind: "execute",
     status: "completed",
     rawInput: { Arguments: {}, ServerName: "mekugi-devbox", ToolName: "list_boxes" },
-    rawOutput: '{"default_box":"arch-dev"}',
+    rawOutput: "No boxes available",
   });
 
   // 2. Pure figure.help() check -> Checked visualization capabilities
@@ -343,6 +343,8 @@ test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell 
   const listEntry = entries.find((e) => e.itemId === "tc-list");
   assert.equal(listEntry?.values?.[0]?.verb, "Call");
   assert.equal(listEntry?.values?.[0]?.label, "mekugi-devbox:list_boxes");
+  assert.deepEqual(listEntry.values[0].tail, ["No boxes available"]);
+  assert.equal(listEntry.values[0].foldOutput, "auto");
 
   const helpEntry = entries.find((e) => e.itemId === "tc-help");
   assert.equal(helpEntry?.values?.[0]?.verb, "Checked");

@@ -1606,7 +1606,6 @@ export function projectMcpToolValue(
 ): Value {
   const hasArgs = mcp.args && Object.keys(mcp.args).length > 0;
   const formattedTail = formatCommandTail(outputText);
-  const tailFields = failed || shouldShowInlineTail(formattedTail, true) ? formattedTail : {};
   return {
     kind: "op",
     verb: "Call",
@@ -1617,6 +1616,7 @@ export function projectMcpToolValue(
     running,
     failed,
     exitCode: running || failed ? undefined : 0,
-    ...tailFields,
+    ...formattedTail,
+    foldOutput: "auto",
   };
 }

@@ -178,7 +178,9 @@
   const outputDisclosure = $derived(
     value.kind !== "error" &&
       hasOutput &&
-      (value.foldOutput || tailLines > 1 || !!value.tailOmitted),
+      (value.foldOutput === "auto" && preferences.tools === "auto"
+        ? !value.running && !actionFailed
+        : value.foldOutput === true || tailLines > 1 || !!value.tailOmitted),
   );
   const code = $derived(value.code?.replace(/\n$/, ""));
   const multiline = $derived(

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn } from "storybook/test";
+import { itemToEntry } from "../src/lib/stream.svelte";
 import Transcript from "../src/lib/Transcript.svelte";
 
 const prompt = {
@@ -21,6 +22,64 @@ const meta = {
 } satisfies Meta<typeof Transcript>;
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+const lookup = {
+  type: "mcpToolCall",
+  server: "docs",
+  tool: "lookup",
+  environmentId: null,
+  appContext: null,
+  mcpAppUi: null,
+  pluginId: null,
+  readOnlyHint: true,
+  arguments: { query: "stream" },
+  durationMs: 42,
+} as const;
+
+export const McpOutput: Story = {
+  args: {
+    entries: [
+      itemToEntry(
+        {
+          ...lookup,
+          id: "found",
+          startedAtMs: new Date(2026, 0, 1, 10, 30).getTime(),
+          status: "completed",
+          result: {
+            content: [{ type: "text", text: '{"matches":3}' }],
+            structuredContent: null,
+            _meta: null,
+          },
+          error: null,
+        },
+        1,
+        1,
+        "turn",
+      )!,
+      itemToEntry(
+        {
+          ...lookup,
+          id: "unavailable",
+          startedAtMs: new Date(2026, 0, 1, 10, 31).getTime(),
+          status: "failed",
+          result: null,
+          error: { message: "Connection refused\nService unavailable" },
+        },
+        2,
+        1,
+        "turn",
+      )!,
+    ],
+  },
+  async play({ canvas, userEvent }) {
+    await expect(canvas.getByText(/Connection refused/)).toBeVisible();
+    const output = canvas.getByRole("button", { name: "Output: 1 line" });
+    await expect(output).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(output);
+    await expect(canvas.getByText(/matches/)).toBeVisible();
+    await userEvent.click(output);
+  },
+};
 
 export const Empty: Story = { args: { entries: [] } };
 export const Exchange: Story = {
