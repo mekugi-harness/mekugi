@@ -1013,56 +1013,19 @@ pub(crate) async fn start_gemini_web_turn(
                     }
                     ExternalRunnerEvent::ItemStarted { item, .. } => {
                         let now_ms = Utc::now().timestamp_millis();
-                        let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                        if item_type == "mcpToolCall" {
-                            let item_id = item
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string)
-                                .unwrap_or_else(|| format!("tool-{}", uuid::Uuid::now_v7()));
-                            let server = item
-                                .get("server")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("Mekugi Devbox")
-                                .to_string();
-                            let tool = item
-                                .get("tool")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("tool")
-                                .to_string();
-                            let arguments = item
-                                .get("arguments")
-                                .cloned()
-                                .unwrap_or_else(|| serde_json::json!({}));
-                            if started_items.insert(item_id.clone()) {
-                                let payload = ThreadItemPayload::McpToolCall {
-                                    id: item_id,
-                                    server,
-                                    environment_id: None,
-                                    tool,
-                                    status:
-                                        codex_app_server_protocol::McpToolCallStatus::InProgress,
-                                    arguments,
-                                    app_context: None,
-                                    mcp_app_resource_uri: None,
-                                    mcp_app_ui: None,
-                                    plugin_id: None,
-                                    read_only_hint: None,
-                                    result: None,
-                                    error: None,
-                                    duration_ms: None,
-                                };
-                                outgoing_stream
-                                    .send_server_notification(ServerNotification::ItemStarted(
-                                        ItemStartedNotification::new(
-                                            thread_id_stream.clone(),
-                                            turn_id_stream.clone(),
-                                            payload,
-                                            now_ms,
-                                        ),
-                                    ))
-                                    .await;
-                            }
+                        if let Ok(payload) = serde_json::from_value::<ThreadItemPayload>(item)
+                            && started_items.insert(payload.id().to_string())
+                        {
+                            outgoing_stream
+                                .send_server_notification(ServerNotification::ItemStarted(
+                                    ItemStartedNotification::new(
+                                        thread_id_stream.clone(),
+                                        turn_id_stream.clone(),
+                                        payload,
+                                        now_ms,
+                                    ),
+                                ))
+                                .await;
                         }
                     }
                     ExternalRunnerEvent::ItemCompleted { item, .. } => {
@@ -1070,7 +1033,7 @@ pub(crate) async fn start_gemini_web_turn(
                         let item_type = item
                             .get("type")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("agent_message");
+                            .unwrap_or("agentMessage");
                         let item_id = item
                             .get("id")
                             .and_then(|v| v.as_str())
@@ -1088,54 +1051,23 @@ pub(crate) async fn start_gemini_web_turn(
                             .unwrap_or_default()
                             .to_string();
 
-                        if item_type == "mcpToolCall" {
-                            let server = item
-                                .get("server")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("Mekugi Devbox")
-                                .to_string();
-                            let tool = item
-                                .get("tool")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("tool")
-                                .to_string();
-                            let arguments = item
-                                .get("arguments")
-                                .cloned()
-                                .unwrap_or_else(|| serde_json::json!({}));
-                            let status =
-                                if item.get("status").and_then(|v| v.as_str()) == Some("failed") {
-                                    codex_app_server_protocol::McpToolCallStatus::Failed
-                                } else {
-                                    codex_app_server_protocol::McpToolCallStatus::Completed
-                                };
-                            let payload = ThreadItemPayload::McpToolCall {
-                                id: item_id,
-                                server,
-                                environment_id: None,
-                                tool,
-                                status,
-                                arguments,
-                                app_context: None,
-                                mcp_app_resource_uri: None,
-                                mcp_app_ui: None,
-                                plugin_id: None,
-                                read_only_hint: None,
-                                result: None,
-                                error: None,
-                                duration_ms: None,
-                            };
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::ItemCompleted(
-                                    ItemCompletedNotification::new(
-                                        thread_id_stream.clone(),
-                                        turn_id_stream.clone(),
-                                        payload,
-                                        Some(started_at_ms),
-                                        now_ms,
-                                    ),
-                                ))
-                                .await;
+                        if item_type != "reasoning"
+                            && item_type != "agentMessage"
+                            && item_type != "agent_message"
+                        {
+                            if let Ok(payload) = serde_json::from_value::<ThreadItemPayload>(item) {
+                                outgoing_stream
+                                    .send_server_notification(ServerNotification::ItemCompleted(
+                                        ItemCompletedNotification::new(
+                                            thread_id_stream.clone(),
+                                            turn_id_stream.clone(),
+                                            payload,
+                                            Some(started_at_ms),
+                                            now_ms,
+                                        ),
+                                    ))
+                                    .await;
+                            }
                         } else if item_type == "reasoning" {
                             let payload = ThreadItemPayload::Reasoning {
                                 id: item_id,

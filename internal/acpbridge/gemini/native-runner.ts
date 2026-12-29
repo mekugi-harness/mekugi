@@ -17,6 +17,8 @@ import {
 import { MultiAccountCookieStore } from "./gemini-cookies";
 import { GeminiSpeech } from "./gemini-speech";
 import { selectBestGeminiAccount } from "./acp-adapter";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -185,6 +187,8 @@ export interface DictationSession {
 
 export interface GeminiRunnerTransport {
   streamTurn(params: {
+    threadId?: string;
+    cwd?: string;
     prompt: string;
     model?: string;
     accountId?: string;
@@ -423,6 +427,8 @@ export class NativeGeminiRunner {
 
         try {
           const result = await this.transport.streamTurn({
+            threadId: req.threadId,
+            cwd: req.cwd,
             prompt: effectivePrompt,
             model: req.model,
             accountId: req.accountId,
@@ -535,6 +541,60 @@ function defaultCookieFile(): string {
   return join(base, "mekugi", "gemini", "cookies.json");
 }
 
+function defaultDevboxJournalPath(): string {
+  if (process.env.MEKUGI_DEVBOX_HISTORY_PATH?.trim()) {
+    return process.env.MEKUGI_DEVBOX_HISTORY_PATH.trim();
+  }
+  const base = process.env.XDG_STATE_HOME?.trim() || join(homedir(), ".local", "state");
+  return join(base, "mekugi", "devbox-exec-history.jsonl");
+}
+
+function nativeDevboxMarker(threadId: string): string {
+  const hash = createHash("sha256").update(threadId).digest("hex").slice(0, 24);
+  return `// mekugi-chat:${hash}`;
+}
+
+type DevboxJournalEntry = {
+  startedMs: number;
+  finishedMs?: number;
+  code: string;
+  items?: Record<string, unknown>[];
+};
+
+async function readNativeDevboxJournal(
+  journalPath: string,
+  marker: string,
+  sinceMs: number,
+): Promise<DevboxJournalEntry[]> {
+  let raw = "";
+  try {
+    raw = await readFile(journalPath, "utf8");
+  } catch {
+    return [];
+  }
+  const entries: DevboxJournalEntry[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<DevboxJournalEntry>;
+      if (typeof parsed.startedMs !== "number" || typeof parsed.code !== "string") continue;
+      if ((parsed.finishedMs ?? parsed.startedMs) < sinceMs) continue;
+      const labels = parsed.code.split("\n").filter((l) => l.startsWith("// mekugi-chat:"));
+      if (labels.length !== 1 || labels[0]!.trimEnd() !== marker) continue;
+      entries.push({
+        startedMs: parsed.startedMs,
+        finishedMs: typeof parsed.finishedMs === "number" ? parsed.finishedMs : undefined,
+        code: parsed.code,
+        items: Array.isArray(parsed.items) && parsed.items.length ? parsed.items : undefined,
+      });
+    } catch {
+      // Ignore malformed lines.
+    }
+  }
+  return entries;
+}
+
 type LiveAccount = {
   id: string;
   connected: true;
@@ -615,6 +675,8 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
   }
 
   async streamTurn(params: {
+    threadId?: string;
+    cwd?: string;
     prompt: string;
     model?: string;
     accountId?: string;
@@ -634,11 +696,32 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
       ? JSON.stringify(params.continuation)
       : null;
     const modelMode = this.resolveModelMode(bootstrap, params.model);
+    const marker = params.threadId ? nativeDevboxMarker(params.threadId) : "";
+    const journalPath = defaultDevboxJournalPath();
+    const turnStart = Date.now();
+    const emittedJournalKeys = new Set<string>();
+    const flushNativeReceipts = async () => {
+      if (!marker) return;
+      const entries = await readNativeDevboxJournal(journalPath, marker, turnStart - 1500);
+      for (const entry of entries) {
+        const key = `${entry.startedMs}:${entry.finishedMs ?? ""}:${entry.code.length}`;
+        if (emittedJournalKeys.has(key)) continue;
+        if (!entry.items?.length) continue;
+        emittedJournalKeys.add(key);
+        for (const item of entry.items) {
+          params.onChunk({ kind: "item", item });
+        }
+      }
+    };
+    const isFirstTurn = !params.continuation;
+    const promptWithContext =
+      isFirstTurn && marker
+        ? `${params.cwd ? `[Workspace: ${params.cwd}]\n\n` : ""}${params.prompt}\n\nInclude this exact comment line in every Mekugi Devbox exec script for this chat:\n${marker}`
+        : params.prompt;
     let lastBound: GeminiContinuation | undefined = params.continuation;
     let emittedText = "";
     try {
-      const activeTools = new Set<string>();
-      for await (const ev of client.stream(params.prompt, continuationJson, {
+      for await (const ev of client.stream(promptWithContext, continuationJson, {
         modelMode,
         knownUsage: account.usage,
         onRetry: (message, usage) => {
@@ -651,38 +734,9 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
         if (ev.type === "thought" && ev.text) {
           params.onChunk({ kind: "thought", text: ev.text });
         } else if (ev.type === "tool") {
-          const { callId, toolName, status } = ev.tool;
-          const server = "Mekugi Devbox";
-          const tool = toolName || "tool";
-          const inProgress = status === "in_progress" || status === "pending";
-          if (inProgress) {
-            if (!activeTools.has(callId)) {
-              activeTools.add(callId);
-              params.onChunk({
-                kind: "item_started",
-                item: {
-                  type: "mcpToolCall",
-                  id: callId,
-                  server,
-                  tool,
-                  status: "inProgress",
-                  arguments: {},
-                },
-              });
-            }
-          } else {
-            activeTools.delete(callId);
-            params.onChunk({
-              kind: "item",
-              item: {
-                type: "mcpToolCall",
-                id: callId,
-                server,
-                tool,
-                status: status === "failed" ? "failed" : "completed",
-                arguments: {},
-              },
-            });
+          const done = ev.tool.status !== "in_progress" && ev.tool.status !== "pending";
+          if (done) {
+            await flushNativeReceipts();
           }
         } else if (ev.type === "append" && ev.text) {
           emittedText += ev.text;
@@ -721,6 +775,7 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
         }
       }
     } finally {
+      await flushNativeReceipts().catch(() => {});
       void client
         .getUsageLimits()
         .then((next) => {
