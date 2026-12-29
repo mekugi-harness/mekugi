@@ -660,9 +660,10 @@ async fn snapshot_model_visible_layout_resume_override_matches_rollout_model() -
     let server = start_mock_server().await;
     let mut initial_builder = test_codex()
         .with_extensions(skills_extensions())
-        .with_config(|config| {
-            config.model = Some("gpt-5.2".to_string());
-        });
+        // Keep the picker catalog (and spawn_agent description) identical
+        // across restart. Only the active model should be overridden.
+        .with_model_info_override("gpt-5.4", |_| {})
+        .with_model("gpt-5.2");
     let initial = initial_builder.build(&server).await?;
     let codex = Arc::clone(&initial.codex);
 
