@@ -27,9 +27,12 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   media capture (`app-server/src/transcript_images.rs`), retained session
   media (`utils/image/src/retained.rs`),
   the stock JS `fs` global, isolated V8 replay and pre-effect failure
-  detection (`code-mode-runtime`), session-local `exec` repairs
+  detection and shell output identity (`code-mode-runtime`, including
+  `runtime/shell_result.rs`), session-local `exec` repairs
   (`code-mode/src/recovery.rs`),
-  generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
+  generation-scoped previews, turn-bound dispatch and run attribution
+  (`core/src/tools/code_mode`, including `command_runs.rs`),
+  budgeted text labels (`utils/output-truncation/src/text_labels.rs`),
   shared MCP sessions, async validation and host file operations
   (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),
   ACP Code Mode tools and receipts (`app-server/src/code_mode_mcp`),

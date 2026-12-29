@@ -155,8 +155,8 @@ incomplete restorations. Report an incomplete rollback and retain the
 unreversed evidence if any operation cannot be undone. A complete rollback
 produces a status receipt and no change IDs or completed file edits.
 Other processes can see writes before rollback. Dispatching a shell call
-(including `write_stdin`) commits prior edits before the shell runs and
-disables automatic rollback for the rest of that cell.
+commits prior edits before the shell runs and disables automatic rollback
+for the rest of that cell.
 
 Record actual bytes, including malformed UTF-8. Publish evidence before
 its ID. The transcript lists each committed fs operation with confirmed

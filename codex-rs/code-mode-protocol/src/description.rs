@@ -24,16 +24,14 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
 - Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
-- Filter/slice large results in JS before printing (print each shell result once with exit code or session ID to fit the cell budget). Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
+- Filter large results in JS; print each result once. Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
 - Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer).
 - Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
-- Prefer linking command output over reproducing it. Use
-  `[label](mekugi:run/<event_call_id>#L12-L18)` for relevant lines, or omit the
-  range for the full output.
+- Prefer command links to copying output: `[label](mekugi:run/<id>#L12-L18)` (range optional).
 
 - Global helpers:
 - `exit()`: End the script immediately.
-- `text(value)`: Append a text item (non-strings use `JSON.stringify`).
+- `text(value)`: Append text (non-strings default to `JSON.stringify`).
 - {{ image_helper }}
 - `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).

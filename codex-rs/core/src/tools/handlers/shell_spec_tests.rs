@@ -42,7 +42,7 @@ fn exec_command_tool_matches_expected_spec() {
         (
             "tty".to_string(),
             JsonSchema::boolean(Some(
-                    "True opens an interactive PTY. Send input with write_stdin. Output arrives in batches."
+                    "True opens a PTY. Output arrives in batches."
                         .to_string(),
                 )),
         ),
