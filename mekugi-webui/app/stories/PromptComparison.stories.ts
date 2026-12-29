@@ -4,6 +4,7 @@ import type { Approval, QuestionCall } from "../src/lib/protocol";
 import PromptComparison from "./PromptComparison.svelte";
 
 const shellCommand = "git tag preview";
+const guardKind = "Kind: remoteWrite";
 const fileReason = 'Recursively remove "/external/owned tree" and its contents?';
 const questionText = "Which fixtures should I update?";
 const choices: Approval["choices"] = [
@@ -70,14 +71,12 @@ export const GuardedShell: Story = {
       id: "compare-guard",
       method: "shellGuard/requestApproval",
       title: "Approve guarded shell command",
-      details: ["Kind: write", "Directory: /tmp/ws"],
+      details: [guardKind, "Directory: /tmp/ws"],
     },
   },
   async play({ canvas }) {
-    await expect(canvas.getByText("Kind: write", { exact: true })).toBeVisible();
-    await expect(await canvas.findByLabelText("Terminal frame output")).toHaveTextContent(
-      "Kind: write",
-    );
+    await expect(canvas.getByText(guardKind, { exact: true })).toBeVisible();
+    await expect(await canvas.findByLabelText("Terminal frame output")).toHaveTextContent(guardKind);
   },
 };
 export const FileChange: Story = {
