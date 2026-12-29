@@ -1,16 +1,24 @@
 # Server, connector and browser
 
-Keep threads on an execution machine and control them from terminals or browsers.
+For a browser on the same machine, follow the
+[local Web UI quick start](../../README.md#local-web-ui). For remote access,
+the execution machine runs the server and connector. A trusted web host
+serves the UI and stores connector tokens. The browser needs access to both.
 
 ## Server and remote control
 
-Interactive launches start the local daemon when needed. To check whether
-it is running the installed binaries, or to replace it after an upgrade:
+The terminal UI starts the local server automatically. A browser's first
+connection requires a running server. On the execution machine, use the
+same OS user and `CODEX_HOME` as your Codex login or provider profile.
 
-```sh
-mekugi server status
-mekugi server restart
-```
+1. Run `mekugi server status`. Read the **status line**: the command exits
+   successfully even when it reports `status: stopped`.
+2. If stopped, run `mekugi server restart` and check status again. A new
+   managed server should report `status: running (fresh)`. Leave a healthy
+   server running. A draining server cannot accept new turns.
+3. After connecting, [verify a first turn](../../README.md#verify-your-first-turn).
+   If an agent handles setup, enter the access token yourself. The agent
+   can report the token file path without reading its contents.
 
 The `revision` line identifies the running native server, not the CLI or
 the binary currently on disk. A `-dirty` suffix indicates tracked changes
@@ -34,7 +42,9 @@ attachment paths also belong to the execution machine.
 only if it is idle. If clients are connected or turns are active, use
 `mekugi server restart` when ready.
 
-For remote clients, run a connector on that same machine:
+For remote clients, run the connector on the execution machine. Replace
+the example origin with the exact scheme, host and port of the UI page
+(no path or trailing slash):
 
 ```sh
 mekugi connector --origin https://ui.example.com
@@ -42,52 +52,73 @@ mekugi connector --origin https://ui.example.com
 
 The connector listens on `127.0.0.1:7778` and prints its token-file location,
 without printing the token. Its default token file is `connector/token` beside
-the server socket. Read it privately to configure the client's bearer credential;
-keep it out of URLs and logs. `--token-file PATH` selects a different private file,
-`--socket PATH` selects the server, and repeated `--origin` flags admit additional
-UI origins. Origin permission never replaces token authentication.
+the server socket. Read it privately to configure the client. Keep the
+token out of URLs and logs. `--token-file PATH` selects a different private
+file. Use `--socket PATH` to select the server and repeat `--origin` to admit
+other UI origins. Origin permission never replaces token authentication.
 
 Terminate WSS at a reverse proxy and keep its connection to the connector
 on loopback or a protected private network. Forward WebSocket upgrades and
 allow the API's
 [attachment request budget](../../mekugi-tui/apps/mekugi/internal/sessionapi/CONTRACT.md#attachment-input).
-Browser clients connect directly to each connector; the UI host receives neither
-machine credentials nor control requests.
+Browsers send control requests directly to each connector. The web host
+does not proxy these requests, but it **does receive and save connector
+tokens**. [Protect the web host](#browser-ui) as well as the connector.
 
 Clients authenticate in the first control message; credentials stay out of URLs
 and upgrade headers. Send SIGHUP to the connector process to rotate its token.
-Rotation closes connections using the old credential; clients need the new token. Closing the
-connector or a client leaves server-owned work running. Stopping the server ends
-its active work; saved threads remain resumable. If the server connection drops,
-the browser shows “Reconnecting…” and tries to resume the selected thread.
-The connector can relaunch its configured server on the execution machine.
-A socket-only container needs the host to bring the server back. If recovery
-ends at “Disconnected”, bring the server up, select the machine and choose **Retry now**.
+Rotation closes connections using the old credential. Update the saved
+credential with **Replace token**. Closing the connector or a client leaves
+server-owned work running. Stopping the server ends its active work;
+saved threads remain resumable.
+
+If the server connection drops, the browser shows “Reconnecting…” and
+tries to resume the selected thread. The connector can briefly relaunch
+a previously connected server after an unexpected disconnect. It cannot
+override an explicit stop. A socket-only container needs the host to bring
+the server back. If recovery ends at “Disconnected”, check server status
+on the execution machine, start it if stopped, then select the machine
+and choose **Retry now**.
 Restart never automatically replays requests or restarts work. See the
 [connector contract](../../internal/connector/SPEC.md)
 for admission and deployment details.
 
 ## Browser UI
 
-Run the assets host on any machine:
+**Restrict access before sharing the UI.** Anyone who can reach the web
+host can retrieve its saved machine tokens. Keep the default loopback
+listener for local use on a trusted machine. For remote access, require
+authentication at the reverse proxy for the entire site, including its
+API, or restrict network access to trusted users. HTTPS protects traffic;
+it does not decide who can open the UI.
+
+Run the web host locally or behind that proxy:
 
 ```sh
 mekugi web --listen 127.0.0.1:7777
 ```
 
-Open that address and connect the execution machine with a name, its connector
-URL and its access token. To add another machine, use **Manage machines** beside
-**Settings** at the foot of the sidebar or open **Settings** → **Machines**.
-There is no default connection.
-Configure the connector's allowed origin to match the page's exact origin, for
-example `mekugi connector --origin http://127.0.0.1:7777` for local use. For remote
-use, serve the page over HTTPS and the connector through a WSS reverse proxy.
-Machines and access tokens are saved on the `mekugi web` server (in
-`$XDG_STATE_HOME/mekugi/web/machines.json` by default, or `--machines-file PATH`), so
-reload reconnects them and restores the thread selected in the page address. Use
-a trusted host and browser. Removing a machine under **Manage machines** deletes its saved token
-from the server. Storage failures show a warning while connections remain usable for the current
-page.
+Open the UI at the origin allowed by the connector. There is no default
+connection. Enter a machine name, the connector's **HTTP or HTTPS base
+URL** and its access token. Choose **Connect**. For example, if the UI
+is at `https://ui.example.com` and the connector proxy is at
+`https://agent.example.com`, enter the latter as **Connector URL**.
+The browser uses WSS for control over HTTPS. Do not enter a `wss://` URL.
+
+Use **Manage machines** beside **Settings** at the foot of the sidebar
+or **Settings** → **Machines** to add or remove machines. The web host
+stores names, connector URLs and tokens in a private file:
+
+- Default: `$XDG_STATE_HOME/mekugi/web/machines.json` with
+  `XDG_STATE_HOME` defaulting to `~/.local/state`.
+- Override: `mekugi web --machines-file PATH`. Choose a private,
+  writable directory.
+
+Reloading reconnects saved machines and restores the thread selected in
+the page address. If saving fails, the page shows a warning and current
+connections remain usable. Removing a machine deletes its saved token
+from the web host. To revoke other copies, rotate the connector token
+with SIGHUP as described [above](#server-and-remote-control).
 
 Install Mekugi using your browser's **Install app**, **Add to Dock** or
 **Add to Home Screen** action, where supported. Installation requires HTTPS or
@@ -162,7 +193,7 @@ If the connector rejects a token, select **Replace token**.
 Open a thread to continue it. Select the machine name above the conversation
 to return to its workbench. **Ctrl+K** (**Cmd+K** on Mac) searches machines,
 threads and actions. On a phone, open the sidebar to switch machines.
-If a link names a machine this browser doesn’t have, choose a machine explicitly.
+If a link names an unknown machine, choose a machine explicitly.
 
 **New thread** opens a draft on the last selected machine, even if it is
 offline. Change the machine above the composer before sending.
@@ -434,26 +465,37 @@ for architecture and protocol details.
 
 ### Docker deployment
 
-The root `Dockerfile` builds browser assets with Bun and embeds them in a CGO-enabled
-Go binary. `compose.yaml` runs separate web UI and connector containers. The
-execution server, Codex, credentials and workspaces stay on the execution machine.
+The root `Dockerfile` builds browser assets with Bun and embeds them in a
+CGO-enabled Go binary. `compose.yaml` runs separate web UI and connector
+containers. The execution server, Codex login, provider credentials and
+workspaces stay on the execution machine.
 
-For a Docker Engine on that machine with Tailscale connected, start `mekugi-app-server --listen unix://` (which binds `$CODEX_HOME/app-server-control/app-server-control.sock`), then:
+Limit tailnet access to trusted users. The connector stores its token on
+the host. The web UI container is read-only with no writable state mount,
+so it cannot persist saved machines across page reloads. To enable saving,
+mount a separate private directory writable by the web container user
+and point `--machines-file` inside it. Protect that directory as a copy
+of the connector credentials.
+
+For Docker Engine with Tailscale on the execution machine, start
+`mekugi-app-server --listen unix://` (which binds
+`$CODEX_HOME/app-server-control/app-server-control.sock`), then:
 
 ```sh
 cp .env.example .env
 # Edit .env: set MEKUGI_SERVER_DIR to $CODEX_HOME/app-server-control,
 # and MEKUGI_UID / MEKUGI_GID to the server user's numeric id -u / id -g.
 # If /tmp is symlinked on the host, also set MEKUGI_DAEMON_DIR to the canonical
-# directory printed by: dirname "$(readlink -f "$MEKUGI_SERVER_DIR/app-server-control.sock")"
-# Set TAILNET_IP from tailscale ip -4 and WEBUI_ORIGIN to http://TAILNET_IP:7777.
+# directory containing the target of app-server-control.sock.
+# Set TAILNET_IP from tailscale ip -4 and WEBUI_ORIGIN to
+# http://TAILNET_IP:7777 (substitute the actual IP).
 install -d -m 700 .docker/connector
 docker compose up --build -d
 ```
 
 The socket directory must be private (0700). The connector must run with the
-same host UID as the server; container user-namespace mappings must preserve that
-identity. Host Unix-socket sharing requires a compatible Docker host; Docker
+same host UID as the server. Preserve that identity in any user-namespace
+mappings. Host Unix-socket sharing requires a compatible Docker host; Docker
 Desktop's VM cannot generally use a native macOS/Windows server socket.
 The directory mount follows socket replacement when the server restarts.
 
@@ -464,11 +506,12 @@ first startup and persists across container replacement. Keep `.env` and
 `.docker/` private and out of version control. If changing `CONNECTOR_STATE_DIR`,
 create that directory with the same ownership and permissions first.
 
-Published ports bind only to the configured Tailscale IPv4 address. Tailnet access
-rules must permit the browser device to reach both ports. Tailscale encrypts this
-traffic; the listeners themselves use HTTP and WebSocket. For HTTPS/WSS, terminate
-TLS at a reverse proxy, set `WEBUI_ORIGIN` to the exact page origin and use its
-connector URL. Forward WebSocket upgrades and the attachment budget described
+Published ports bind only to the configured Tailscale IPv4 address.
+Tailnet rules must let the browser reach both ports. Tailscale encrypts
+this traffic; the listeners themselves use HTTP and WebSocket. For
+HTTPS/WSS, terminate TLS at a reverse proxy. Set `WEBUI_ORIGIN` to the
+exact page origin and use the proxy’s connector URL.
+Forward WebSocket upgrades and the attachment budget described
 above. Changing the UI address or port also requires updating `WEBUI_ORIGIN`.
 Rotate credentials with `docker compose kill -s SIGHUP connector`; enter the new
 token in the browser. `docker compose down` stops these two services and retains

@@ -1,19 +1,17 @@
 # mekugi
 
-A *mekugi* is the small peg that pins a Japanese sword's handle to the blade.
-Take it out and the handle comes off. Leave it in and the blade is still the
-blade.
+**Mekugi is a terminal and browser workspace for Codex.** Start a task
+in your project, watch agents work, review live diffs and undo individual
+edits. Reconnect from another device without stopping the session.
+The browser also supports Agent Client Protocol (ACP) agents such as
+Antigravity (`agy`) and Gemini Web.
 
-**Mekugi is a fast, source-grounded workspace for Codex and ACP agents.** It
-keeps long sessions and multi-agent workflows lean, observable, and surgically
-reversible, with Codex in charge of execution and approvals, and runs Agent
-Client Protocol (ACP) agents such as Antigravity (`agy`) and Gemini Web
-alongside native threads in the browser. OS-level sandboxing has been
-removed; auto-review (guardian), human approvals, and the shell guard
-remain the active guardrails.
+**There is no OS sandbox.** Agents run on the host. Auto-review
+(guardian), human approvals and the [shell guard](docs/guide/approvals.md)
+remain available.
 
-[Screenshots](#screenshots) · [Why Mekugi](#why-mekugi) · [Install](#install) ·
-[Quick start](#quick-start) · [Guides](#guides) · [Documentation](#documentation)
+[Install](#install) · [Quick start](#quick-start) · [Terminal UI](#terminal-ui) · [Local Web UI](#local-web-ui) ·
+[Configure](#configure) · [Why Mekugi](#why-mekugi) · [Guides](#guides)
 
 ## Screenshots
 
@@ -34,7 +32,148 @@ Captured from synthetic sessions across the terminal and browser clients.
   </tr>
 </table>
 
+## Install
+
+### Release binaries
+
+| Platform | Archive | Minimum OS |
+| --- | --- | --- |
+| Linux x86-64 | `mekugi_linux_amd64.tar.gz` | glibc 2.39 (e.g. Ubuntu 24.04) |
+| Linux ARM64 | `mekugi_linux_arm64.tar.gz` | glibc 2.39 (e.g. Ubuntu 24.04) |
+| macOS Apple Silicon | `mekugi_darwin_arm64.tar.gz` | macOS 15 |
+
+The installer verifies the archive checksum and installs both clients, the
+native server, helpers and model catalog in `~/.local/bin`:
+
+```sh
+curl -fsSL \
+  https://raw.githubusercontent.com/mekugi-harness/mekugi/main/install.sh | sh
+```
+
+The installer downloads the latest archive from
+[GitHub Releases](https://github.com/mekugi-harness/mekugi/releases/latest).
+You can also download archives from a [Build and release run][ci]. Non-glibc
+Linux environments (such as Alpine) require a source build.
+
+[ci]: https://github.com/mekugi-harness/mekugi/actions/workflows/release.yml
+
+### Build from source
+
+Requires **Go 1.27+** (CGO enabled), a C/C++ toolchain, **Just 1.51+**,
+**Bun 1.4.4+**, **Node.js 24.21+**, **Python 3.11+**, and **Rustup**. See
+[native build dependencies](docs/contributing/development.md#native-app-server)
+for Linux libraries and the pinned Rust toolchain.
+
+```sh
+git clone https://github.com/mekugi-harness/mekugi.git
+cd mekugi
+just install
+```
+
+Use `just uninstall` to remove the executables and bundled model catalog.
+Start a new session after updating.
+
+## Quick start
+
+In each terminal you use, put the install directory on `PATH` and check
+that Mekugi prints its usage:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+mekugi --help
+```
+
+**Already signed in to Codex with ChatGPT?** Skip setup. Otherwise,
+[install the Codex CLI](https://developers.openai.com/codex/cli/) separately
+and run `codex login` on the machine that will run your agents. Choose
+ChatGPT sign-in. Start Mekugi as the same OS user with the same
+`CODEX_HOME` (default `~/.codex`) when starting Mekugi.
+
+Using a different Responses provider? [Configure a profile](docs/guide/configuration.md#codex-profile-imports)
+instead of signing in to ChatGPT.
+
+### Terminal UI
+
+In your project directory, run:
+
+```sh
+mekugi codex
+```
+
+This starts the local server if needed and opens the terminal UI. For a
+custom provider, run `mekugi -p work` instead. Bare `mekugi` requires an
+explicit custom provider. Put Mekugi flags **before** `codex` or Codex
+arguments. For scripts, see [headless execution](docs/guide/launch.md#headless-execution).
+
+### Local Web UI
+
+Run everything on the same trusted machine. You don't need an open TUI.
+
+1. Run `mekugi server status`. **Only if it says `status: stopped`**, run
+   `mekugi server restart` to start it, then check status again. Look for
+   `status: running (fresh)`. A fresh connection cannot start the server.
+2. In one terminal, start the connector and leave it running:
+
+   ```sh
+   mekugi connector --origin http://127.0.0.1:7777
+   ```
+
+3. In a second terminal, run `mekugi web` and leave it running.
+4. Open <http://127.0.0.1:7777>. Use that exact
+   address, not `localhost`. On first use, enter these values:
+
+   | Field | Value |
+   | --- | --- |
+   | Machine name | `Local` |
+   | Connector URL | `http://127.0.0.1:7778` |
+   | Access token | Contents of the file named by the connector |
+
+   Copy the token privately, never through chat or logs. Choose **Connect**.
+   The web host saves machine tokens. [Restrict access](docs/guide/remote.md#browser-ui)
+   before serving the UI to other devices.
+
+5. Choose **New thread**, select your project directory on **Local** and
+   pick a model. For a [custom provider](docs/guide/providers.md#custom-responses-providers),
+   choose **Profile** before **Model**.
+
+### Configure
+
+No settings file is required for the default login. To customize Mekugi:
+
+- [Change launcher defaults](docs/guide/configuration.md#which-file-to-edit) without touching Codex credentials.
+- [Add a provider](docs/guide/configuration.md#codex-profile-imports) with a named profile such as `work`.
+- [Connect another machine](docs/guide/remote.md#server-and-remote-control) using its own connector.
+
+### Verify your first turn
+
+Send this in the terminal, or enter it in the browser and choose
+**Start thread**:
+
+> What is the name of this project directory? Do not change any files.
+
+Check that the answer names the directory you chose. A visible composer
+alone doesn't confirm the provider can respond. Closing the UI leaves
+server-owned threads running.
+
+### Terminal shortcuts
+
+| To | Do |
+| --- | --- |
+| Steer the running turn / queue next | `Enter` / `Tab` |
+| Interrupt | `Esc` |
+| Show Main / toggle Diff / focus Agents | `Ctrl-B`, then `1` / `2` / `3` |
+| Inspect or stop a running command | `/ps` |
+| Pause at prompts while away | `/away` |
+| Ask a side question / run a one-off task | `/btw`, `/oneoff` |
+| Inspect context window breakdown | `/context` |
+| Compact, fork, or rewind | `/compact`, `/fork`, `/rewind` |
+| Show all shortcuts | `?` in an empty draft |
+
 ## Why Mekugi
+
+A *mekugi* is the small peg that pins a Japanese sword's handle to the blade.
+Take it out and the handle comes off. Leave it in and the blade is still the
+blade.
 
 ### Zero-summary compaction & compact context
 
@@ -58,7 +197,9 @@ Captured from synthetic sessions across the terminal and browser clients.
 - **Built-in token-saving helpers on `PATH`:**
   - `mcat`: batched UTF-8 file and line-range reads.
   - `mrun`: head/tail-bounded commands that discard out-of-window output.
-  - `msymbol`: semantic definitions and references for Go, TypeScript, Python, and Rust.
+  - `msymbol`: semantic definitions and references for Go, TypeScript,
+    Python and Rust. It uses [language servers on your PATH](docs/guide/agent-tools.md#wrapped-session-helpers).
+    Built-in helpers need neither Node.js nor Bun.
   - `mfinspect`: structural file outlines.
 
 ### Multi-agent workflows without the warm-up tax
@@ -125,9 +266,9 @@ Captured from synthetic sessions across the terminal and browser clients.
 ### Terminal & browser UI, server-owned sessions
 
 - **Detach or reload without killing work.** A local background server owns
-  every session: close your terminal or browser and agents keep running. Run
-  `/reload` or `mekugi server status|restart|stop` to upgrade in place while
-  keeping drafts, delegate views, and running turns intact.
+  each Codex session. Close your terminal or browser and agents keep
+  running. Use `/reload` to reload the terminal client or see how to
+  [restart the server](docs/guide/remote.md#server-and-remote-control) after an upgrade.
 - **Multi-machine browser workbench.** Control multiple hosts from desktop or
   phone via the [Web UI and authenticated connector](docs/guide/remote.md), with
   an **All machines** thread view, automatic Git worktree grouping, server-side
@@ -165,80 +306,6 @@ Captured from synthetic sessions across the terminal and browser clients.
   - Pick [custom OpenAI-compatible Responses providers](docs/guide/providers.md)
     via `-p` or the browser's profile picker.
 
-## Install
-
-Requirements:
-
-- The **managed native runtime**, bundled in release archives and source builds.
-  Use **Codex CLI** directly for `codex login`.
-- Built-in helpers need neither Node.js nor Bun. Semantic lookup (`msymbol`)
-  uses language servers on your `PATH`; see
-  [Agent tools](docs/guide/agent-tools.md#wrapped-session-helpers).
-
-### Release binaries
-
-| Platform | Archive | Minimum OS |
-| --- | --- | --- |
-| Linux x86-64 | `mekugi_linux_amd64.tar.gz` | glibc 2.39 (e.g. Ubuntu 24.04) |
-| Linux ARM64 | `mekugi_linux_arm64.tar.gz` | glibc 2.39 (e.g. Ubuntu 24.04) |
-| macOS Apple Silicon | `mekugi_darwin_arm64.tar.gz` | macOS 15 |
-
-Install `mekugi`, the native server, helpers, and model catalog
-into `~/.local/bin` (checksum-verified):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/mekugi-harness/mekugi/main/install.sh | sh
-```
-
-Add `~/.local/bin` to your `PATH` if needed. The installer downloads the
-latest archive from
-[GitHub Releases](https://github.com/mekugi-harness/mekugi/releases/latest).
-You can also download archives from a [Build and release run][ci]. Non-glibc
-Linux environments (such as Alpine) require a source build.
-
-[ci]: https://github.com/mekugi-harness/mekugi/actions/workflows/release.yml
-
-### Build from source
-
-Requires **Go 1.27+** (CGO enabled), a C/C++ toolchain, **Just 1.51+**,
-**Bun 1.4.4+**, **Node.js 24.21+**, **Python 3.11+**, and **Rustup**. See
-[native build dependencies](docs/contributing/development.md#native-app-server)
-for Linux libraries and the pinned Rust toolchain.
-
-```sh
-git clone https://github.com/mekugi-harness/mekugi.git
-cd mekugi
-just install
-```
-
-Add `~/.local/bin` to your `PATH` if needed. Use `just uninstall`
-to remove the executables and bundled model catalog. Start a new
-session after updating.
-
-## Quick start
-
-```sh
-mekugi codex                   # Native OpenAI (uses `codex login`)
-mekugi -p work                 # Custom Responses provider profile
-```
-
-Put Mekugi flags **before** `codex` or Codex arguments. Bare `mekugi` requires
-a [custom provider profile](docs/guide/configuration.md#codex-profile-imports).
-Closing the UI leaves threads running. See
-[Launch and automation](docs/guide/launch.md) for headless runs and flags.
-
-| To | Do |
-| --- | --- |
-| Steer the running turn / queue next | `Enter` / `Tab` |
-| Interrupt | `Esc` |
-| Show Main / toggle Diff / focus Agents | `Ctrl-B`, then `1` / `2` / `3` |
-| Inspect or stop a running command | `/ps` |
-| Pause at prompts while away | `/away` |
-| Ask a side question / run a one-off task | `/btw`, `/oneoff` |
-| Inspect context window breakdown | `/context` |
-| Compact, fork, or rewind | `/compact`, `/fork`, `/rewind` |
-| Show all shortcuts | `?` in an empty draft |
-
 ## Guides
 
 - [Terminal UI](docs/guide/terminal-ui.md): panes, composer, live diffs, Agents sheet, and output dialogs.
@@ -246,8 +313,10 @@ Closing the UI leaves threads running. See
   compaction.
 - [Agent tools and change review](docs/guide/agent-tools.md): filesystem edits, shell diffs,
   source reads, and review by change ID.
-- [Approvals and guards](docs/guide/approvals.md): Codex approvals, remote-write/sudo guards, and GPG passphrase entry.
-- [Server, connector and browser](docs/guide/remote.md): remote control, browser UI, ACP/Antigravity (`agy`) bridge, and Docker deployment.
+- [Approvals and guards](docs/guide/approvals.md): Codex approvals, remote-write/sudo guards,
+  and GPG passphrase entry.
+- [Server, connector and browser](docs/guide/remote.md): remote control, browser UI,
+  ACP/Antigravity (`agy`) bridge, and Docker deployment.
 - [Providers](docs/guide/providers.md): custom Responses providers and
   Gemini Web session context.
 - [Launch and automation](docs/guide/launch.md): launch options, execution policy, and headless runs.

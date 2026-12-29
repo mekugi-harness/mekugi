@@ -1,36 +1,134 @@
 # Configuration and metrics
 
-Settings file, launch options, metrics and integrations.
+## Which file to edit
+
+For ChatGPT, [sign in with Codex](../../README.md#quick-start) and run
+`mekugi codex`. You don't need to create any settings files.
+
+| To change | Where |
+| --- | --- |
+| Terminal and headless defaults | [Mekugi settings](#mekugi-settings) |
+| Codex defaults and shell guard | `$CODEX_HOME/config.toml` |
+| A named provider such as `work` | `$CODEX_HOME/work.config.toml` |
+| Browser connections and tokens | [Manage machines](remote.md#browser-ui) |
+
+`CODEX_HOME` defaults to `~/.codex` on the machine running the agents.
+For a one-time change, use [launch flags](launch.md#start-mekugi) instead.
+
+## Codex profile imports
+
+### Add a custom Responses provider
+
+Create `~/.codex/work.config.toml` (or `$CODEX_HOME/work.config.toml`).
+Replace the model ID and API base URL with your provider's values.
+This example uses the Responses API over HTTP and a key from the
+environment. It does not require a ChatGPT login.
+
+```toml
+model = "your-upstream-model"
+model_provider = "custom"
+
+[model_providers.custom]
+name = "Custom Responses"
+base_url = "https://provider.example/api/v1"
+env_key = "CUSTOM_API_KEY"
+```
+
+`work` is the file's profile name. `custom` is the provider ID and must
+match the suffix in `[model_providers.custom]`. The value of `env_key` is
+the **variable name**, not the secret. Set `CUSTOM_API_KEY` privately:
+
+- **Terminal:** export it in the shell that launches Mekugi, then run
+  `mekugi -p work` in the project directory.
+- **Browser:** set it in the environment that starts the **native server**,
+  not just `mekugi web` or the connector. If the server is already running
+  without it, [restart it](remote.md#server-and-remote-control) from that
+  environment when ready to disconnect clients. In **New thread**, select
+  the profile for `custom` before choosing the model.
+
+[Verify a first turn](../../README.md#verify-your-first-turn) before tuning.
+For the browser, the [model picker](../contracts/provider-routing.md#boundary-contract)
+uses the provider's model catalog. It does not substitute OpenAI models.
+
+### Optional profile settings
+
+- Above `[model_providers.custom]`, set `model_reasoning_effort`,
+  `model_context_window` or `model_auto_compact_token_limit` only if
+  needed. Use values supported by the chosen model.
+- In `[model_providers.custom]`, `wire_api` defaults to `"responses"`
+  and `requires_openai_auth` defaults to `false`. Set
+  `supports_websockets = true` only for providers that support Responses
+  over WebSocket.
+
+### Selection and resume
+
+`mekugi codex -p work` and `mekugi --profile work` also load the file.
+For [headless automation](launch.md#headless-execution), use
+`mekugi headless --yolo -p work < prompt.txt` only when bypassing approvals
+is appropriate. Profile names contain only ASCII letters, digits,
+underscores and hyphens. Missing, malformed or non-regular files fail
+before inference without printing their contents.
+
+The app server reads the file when it starts a session. Profile values
+override base and project settings. Explicit CLI settings take precedence,
+subject to managed policy. Relative paths use the launch directory.
+Mekugi does not rewrite the profile, credentials or model catalogs.
+Settings saved through Codex still target its ordinary user settings.
+Imported presets are protected against changes that would have no effect.
+
+- **Running sessions:** the profile and caller environment stay fixed.
+  Children, side threads and forks inherit them. Reattaching with the same
+  profile keeps the running settings; a different profile is rejected.
+- **Resuming a stopped session from the CLI:** Mekugi rereads the file.
+  Imported fields override saved settings. Resume hints include the
+  profile name, never its expanded values. For the browser, see
+  [reopening after a server restart](remote.md#browser-ui).
+
+Custom providers keep their model IDs and use the configured Responses
+endpoint directly. Supply the provider ID and base URL in the profile or
+explicit overrides. Other provider fields merge with Codex settings.
+Codex manages authentication, caching and refresh for environment keys,
+literal keys, auth commands and requested managed login. Unknown model
+IDs need no built-in discovery or OpenAI login. Prices remain unknown
+for custom routes.
+
+Static and remote catalogs retain their metadata except for the required
+stock JavaScript execution mode. AWS signing, gateway OAuth, incompatible
+managed policy and built-in OpenAI remote catalog overrides are unsupported.
+Without a profile, `mekugi codex` retains native OpenAI and stock tools,
+including web search. See the [routing contract](../contracts/provider-routing.md).
 
 ## Mekugi settings
 
-Create `mekugi/config.toml` under `$XDG_CONFIG_HOME` (default `~/.config` on Linux,
-`~/Library/Application Support` on macOS). Optional sections are read at startup, never
-rewritten:
+The terminal and headless launchers read this optional file at startup
+and never rewrite it. Use `$XDG_CONFIG_HOME/mekugi/config.toml` on Linux
+(default `~/.config/mekugi/config.toml`) or
+`~/Library/Application Support/mekugi/config.toml` on macOS.
+
+For example, to show excerpts instead of child summaries, set:
 
 ```toml
 [features]
-child_reply_summary = true
-debug = false
-
-[service_tiers]
-"gpt-6-astra" = "fast"
+child_reply_summary = false
 ```
 
-Feature keys set defaults for the matching hyphenated CLI flags in every launch,
-including `mekugi codex`, independently of provider credentials. Each feature uses
-an explicit CLI value first, then its file value, then the built-in default shown
-above. Missing files, sections, and keys keep built-in defaults. Unknown keys and
-non-boolean feature values fail startup without printing configuration contents.
+To enable summaries for just one launch, run:
 
-For example, set `child_reply_summary = false`, then run `mekugi --child-reply-summary codex`
-to enable summaries for one launch.
-Bare boolean flags mean true; use `--debug=false` or `--child-reply-summary=false` to
-explicitly disable a feature. Repeated flags use the last value. Flags must precede
-`codex` and `--`; arguments after the delimiter belong to Codex. Overrides apply
-to that invocation and its child threads, never write the file or saved session
-settings, and are preserved in the printed resume command. A fresh launch or
-resume reads the current file again.
+```sh
+mekugi --child-reply-summary codex
+```
+
+Feature flags override file values, which override the
+[built-in defaults](#options). Missing files, sections and keys are fine.
+Unknown keys or non-boolean feature values stop startup without printing
+the file. Under `[features]`, use `debug` and `child_reply_summary`.
+
+A bare boolean flag means true. Use `--debug=false` or
+`--child-reply-summary=false` to disable a feature. The last value wins.
+Put Mekugi flags before `codex` or `--`; arguments after the delimiter
+belong to Codex. Overrides apply to that invocation and its children and
+appear in the printed resume command. They don't change the file or saved
+session settings. A fresh launch or resume reads the current file again.
 
 Shell guarding is configured by Codex, not by Mekugi. If you previously set
 `shell_guard` in Mekugi's settings, remove it from that file. The guard
@@ -42,89 +140,32 @@ defaults to on in interactive sessions. To turn it off, set
 mekugi codex -c features.shell_guard=false
 ```
 
-Child replies normally begin with a short authored Summary, followed by supporting
-sections, in one response. Main shows the complete summary; **Open reply** shows supporting
-details without repeating it. Full-copy actions keep the original response.
-Plain or malformed replies keep the excerpt fallback. Set
-`child_reply_summary = false` or launch `mekugi --child-reply-summary=false codex`
-to use excerpts for all replies and omit the child-authoring rule. This adds no
-separate summarization request and leaves parent input and child transcripts intact.
+Child replies normally begin with a short authored summary followed by
+supporting details in the same response. Main shows the full summary;
+**Open reply** shows details without repeating it. Full-copy actions keep
+the original response. Plain or malformed replies fall back to excerpts.
+Disabling summaries also omits the child-authoring rule. Neither option
+adds a summarization request or changes parent input or child transcripts.
 
-Exact model IDs select tiers: `auto`, `default`, `fast` (sent as `priority`),
-`priority`, or `flex`, subject to provider support. `/tier` choices override defaults
-for that thread/model during the invocation. The composer shows the effective tier;
-`/session` shows the provider-returned tier.
-
-## Codex profile imports
-
-Use `mekugi codex -p work` or `--profile work` to import
-`work.config.toml` from `$CODEX_HOME` (default `$HOME/.codex`). The same import
-works with standalone launches, headless runs, and resume. Names
-contain only ASCII letters, digits, underscores and hyphens. Missing, malformed
-or non-regular files fail before inference without printing their contents.
+To set a service tier for one model, add a separate section:
 
 ```toml
-model = "your-upstream-model"
-model_provider = "custom"
-model_reasoning_effort = "high"
-model_context_window = 200000
-model_auto_compact_token_limit = 180000
-[model_providers.custom]
-name = "Custom Responses"
-base_url = "https://provider.example/api/v1"
-wire_api = "responses"
-env_key = "CUSTOM_API_KEY"
-requires_openai_auth = false
-supports_websockets = true
+[service_tiers]
+"gpt-6-astra" = "fast"
 ```
 
-Set the provider's credentials in your environment, then run:
-
-```sh
-mekugi -p work
-mekugi codex -p work
-mekugi headless --yolo -p work < prompt.txt
-```
-
-The app server reads the selected file when it admits the family. Explicit CLI
-settings win; managed host policy remains authoritative. Relative paths use the
-invocation workspace. The selected file is never a write target.
-Source configuration, credentials and catalogs are never rewritten. Existing
-configuration writes still target Codex's ordinary user layer; imported presets
-are protected from ineffective lower-layer writes.
-
-A selected custom provider keeps its original provider/model identity and native
-Responses HTTP/SSE or configured WebSocket transport. Supply its provider ID and
-base URL in the import or explicit overrides. Bare `mekugi` requires this explicit
-selection; `mekugi codex` retains native OpenAI when no profile selects another route. Other
-provider fields retain normal host merging. Codex owns environment, literal,
-command-backed and requested managed-login authentication, caching and refresh.
-Unknown model IDs need no built-in discovery or OpenAI login. Custom-route prices
-remain unknown. Static or remote catalogs retain their metadata apart from the
-required stock JavaScript execution mode.
-
-The family freezes the admitted profile and caller environment. Children and
-side/forked threads inherit them; later file edits do not reconfigure running
-sessions. Fresh stopped-session resume reloads the selected file; imported fields
-beat saved settings, and explicit CLI fields beat the import. Live attachment
-keeps the running settings and reports this for a matching selector; a different
-profile identity fails. Continuation hints retain the selector, not expanded
-profile contents. Profile values are not expanded into process arguments.
-
-Custom routes use the configured Responses endpoint directly. AWS signing,
-gateway OAuth, incompatible managed policy and built-in OpenAI remote catalog
-overrides are unsupported. Stock execution integration remains required.
-`mekugi codex` without a profile retains stock tools, including web search, on
-the normal Codex route.
-See the
-[routing contract](../contracts/provider-routing.md).
+Use exact model IDs. Valid tiers are `auto`, `default`, `fast` (sent as
+`priority`), `priority` and `flex`, subject to provider support. `/tier`
+overrides the default for that thread and model during the invocation.
+The composer shows the effective tier; `/session` shows the tier returned
+by the provider.
 
 ## Options
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--ansi-faint` | `auto` | Detect mosh; `on` uses ANSI faint, `off` fixed muted colors |
-| `--child-reply-summary` | `true` | Show child-authored summaries in Main, with the original behind Open reply |
+| `--ansi-faint` | `auto` | Detect mosh; `on` for faint, `off` for muted |
+| `--child-reply-summary` | `true` | Show child summaries in Main |
 | `--capture-output PATH` | Disabled | Append sanitized JSONL metrics |
 | `--debug` | `false` | Record private [diagnostic evidence](../contributing/development.md#diagnostics) |
 
@@ -165,10 +206,11 @@ argument or error body is saved here. History is best effort and independent
 of rollout retention. Delete the directory to clear it.
 
 `/session` shows launch-wide observed usage, coverage, and request timing.
-Its Features tab compares the displayed thread's use of model-facing features with the
-sum over all of its descendant agents. Each family lists its total beside the uses and
-failed attempts within it: compactions, spawns and their preloads, delegate final-answer
-edit ranges, `send_message` and `btw`, `wait_agent` all mode and output deduplication.
+Its Features tab compares the displayed thread's use of model-facing
+features with the sum over all of its descendant agents. Each family lists
+its total beside the uses and failed attempts within it: compactions,
+spawns and their preloads, delegate final-answer edit ranges, `send_message`
+and `btw`, `wait_agent` all mode and output deduplication.
 Left/Right or Tab switches tabs; Up/Down/PgUp/PgDn scrolls, `r` refreshes,
 and Esc closes. In the browser, open Features in **Session details**.
 Launch totals do not restore; the roster retains thread
@@ -193,9 +235,9 @@ Captures exclude prompts, patches, and credentials.
   only if you want to hide the automatic catalog.
   See [guidance](../reference/agent-guidance.md).
 - **Recovery:** see [compaction](sessions.md#compaction-and-recovery).
-- **Frontend commands:** native `mekugi-app-server` (`codex-arg0`) helpers run through stock
-  execution. JavaScript plugin loading has been removed; existing plugin files
-  are left untouched.
+- **Frontend commands:** native `mekugi-app-server` (`codex-arg0`) helpers run
+  through stock execution. JavaScript plugin loading has been removed;
+  existing plugin files are left untouched.
 - **Environment:** Startup errors print before Codex;
   session failures show commentary/stderr. Finish sessions before replacing older
   installations; preserve unrelated settings/authentication.

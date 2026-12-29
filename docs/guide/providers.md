@@ -1,16 +1,17 @@
 # Providers
 
-Use native OpenAI models with `mekugi codex`, or configure a custom Responses
-provider through a [profile import](configuration.md#codex-profile-imports).
+Use [ChatGPT sign-in](../../README.md#quick-start) with `mekugi codex` or
+[add a custom Responses provider](configuration.md#codex-profile-imports).
 
 ## Custom Responses providers
 
 Run `mekugi -p NAME` with the provider definition and model in
-`NAME.config.toml` under the admitted Codex home, or choose **Profile** before
+`$CODEX_HOME/NAME.config.toml`, or choose **Profile** before
 starting a new thread in the [browser UI](remote.md#browser-ui) to scope model
 listing and thread startup to that profile. Supply the endpoint's client
-credential through its configured environment variable or native authentication
-command. Model identities and available capabilities come from that provider;
+credential through a native authentication command or the configured
+environment variable. For the browser, set that variable on the native
+server, not the web host. Model IDs and capabilities come from the provider;
 Mekugi does not maintain a replacement multi-provider catalog or pricing table.
 Unknown prices remain unknown.
 
