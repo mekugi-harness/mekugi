@@ -1125,7 +1125,9 @@
           />
         {/key}
         {#if !acpStream && hasPrompts}
-          <div class="thread-column grid max-h-[50dvh] gap-2 overflow-y-auto pt-2">
+          <div
+            class="thread-column grid max-h-[50dvh] scroll-pb-14 gap-2 overflow-y-auto overscroll-y-contain pt-2"
+          >
             {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
               <Prompt
                 item={approval}
@@ -1162,7 +1164,9 @@
           </div>
         {/if}
         {#if acpStream && (acpPermissions.length > 0 || currentQuestion)}
-          <div class="thread-column grid max-h-[50dvh] gap-2 overflow-y-auto pt-2">
+          <div
+            class="thread-column grid max-h-[50dvh] scroll-pb-14 gap-2 overflow-y-auto overscroll-y-contain pt-2"
+          >
             {#each acpPermissions as perm (perm.requestId)}
               <div
                 role="region"

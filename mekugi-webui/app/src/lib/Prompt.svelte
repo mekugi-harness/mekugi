@@ -315,6 +315,11 @@
     {#if call.secretBlocked}
       <Alert>Secret prompts can only be answered locally on the execution machine.</Alert>
     {/if}
+    {#snippet submitButton(inactive: boolean, label: string)}
+      <div class="sticky bottom-0 flex w-full justify-end bg-ground pt-2">
+        <Button type="submit" variant="primary" size="lg" disabled={inactive}>{label}</Button>
+      </div>
+    {/snippet}
     <form
       class="grid justify-items-end [&>fieldset]:w-full"
       onsubmit={(event) => {
@@ -356,7 +361,7 @@
             typeof previewIndex === "number"
               ? question.options?.[previewIndex]?.preview
               : undefined}
-          <fieldset class="mb-2 min-w-0" disabled={questionDisabled}>
+          <fieldset class="min-w-0" disabled={questionDisabled}>
             <legend class="font-semibold">
               <Markdown text={question.header || "Question"} inline />
             </legend>
@@ -507,14 +512,12 @@
             </label>
           </fieldset>
           {#if !call.blocking}
-            <Button type="submit" variant="primary" size="lg" disabled={questionDisabled}>
-              Submit answer
-            </Button>
+            {@render submitButton(questionDisabled, "Submit answer")}
           {/if}
         {/if}
       {/each}
       {#if call.blocking && !call.questions.some((q) => q.isSecret)}
-        <Button type="submit" variant="primary" size="lg" {disabled}>Submit answers</Button>
+        {@render submitButton(disabled, "Submit answers")}
       {/if}
     </form>
   {/if}

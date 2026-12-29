@@ -201,6 +201,39 @@ async (page) => {
   equal(mutations.length, 0);
   const pending = await prompt.ariaSnapshot();
   for (const width of [1280, 820, 390]) {
+    await page.setViewportSize({ width, height: 640 });
+    const reachable = await prompt.evaluate(async (element) => {
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const panel = element.parentElement;
+      const submit = element.querySelector('button[type="submit"]');
+      const skip = element.querySelector('input[value="skip"]');
+      const visible = (control) => {
+        const rect = control.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.bottom - 1,
+        );
+        return control.contains(hit);
+      };
+      panel.scrollTop = 0;
+      const start = visible(submit);
+      panel.scrollTop = panel.scrollHeight;
+      return {
+        start,
+        scrolled: panel.scrollTop > 0,
+        fits: panel.scrollWidth <= panel.clientWidth,
+        skip: visible(skip),
+        submit: visible(submit),
+      };
+    });
+    equal(reachable, {
+      start: true,
+      scrolled: true,
+      fits: true,
+      skip: true,
+      submit: true,
+    });
     await page.setViewportSize({ width, height: 900 });
     const contained = await prompt.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
