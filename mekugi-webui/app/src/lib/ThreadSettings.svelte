@@ -45,6 +45,7 @@
     !acpStream &&
       (stream.machine?.sessions?.find((s) => s.id === catalogThread)?.modelProvider ===
         "gemini-web" ||
+        stream.session?.modelProvider === "gemini-web" ||
         stream.session?.model === "gemini-web"),
   );
 

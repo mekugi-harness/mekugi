@@ -609,7 +609,11 @@ export class ThreadControl {
     if (this.#hookReview || !threadId || threadId !== this.#main || machine?.connection !== "open")
       return;
     const listed = machine.sessions?.find((s) => s.id === threadId);
-    if (listed?.modelProvider === "gemini-web" || streams.current.session?.model === "gemini-web") {
+    if (
+      listed?.modelProvider === "gemini-web" ||
+      streams.current.session?.modelProvider === "gemini-web" ||
+      streams.current.session?.model === "gemini-web"
+    ) {
       this.#hookReviewPending = false;
       this.hookReviewError = undefined;
       return;

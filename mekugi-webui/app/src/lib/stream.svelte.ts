@@ -2491,6 +2491,7 @@ export class Stream {
       workspace: thread.cwd || undefined,
       started: thread.createdAt ? thread.createdAt * 1000 : undefined,
       model: settings.model ?? thread.model ?? this.session?.model,
+      modelProvider: thread.modelProvider || this.session?.modelProvider,
       effort: settings.effort ?? thread.reasoningEffort ?? this.session?.effort,
       serviceTier: settings.serviceTier ?? thread.serviceTier ?? this.session?.serviceTier,
       permissionProfile:

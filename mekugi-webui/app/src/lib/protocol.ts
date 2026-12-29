@@ -276,6 +276,7 @@ export type Session = {
   workspace?: string;
   started?: number;
   model?: string;
+  modelProvider?: string;
   effort?: string;
   serviceTier?: string;
   permissionProfile?: string | null;
