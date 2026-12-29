@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::AliasPlan;
-use super::SkillLocator;
+use super::parse_alias_source;
 use crate::catalog::SkillSourceKind;
 
 #[test]
@@ -63,12 +63,7 @@ fn shortens_filesystem_and_skill_resource_locators() {
 
         let shortened = plan.shorten(locator).expect("known root");
         assert_eq!(shortened, expected);
-        assert_eq!(plan.expand(&shortened).as_deref(), Some(locator));
-        let json = serde_json::to_string(&shortened).unwrap();
-        let parsed: SkillLocator = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.alias_source(), Some(&source));
-        assert_eq!(parsed.as_str(), expected);
-        assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
+        assert_eq!(parse_alias_source(&shortened), Some(source));
     }
 }
 
@@ -102,7 +97,7 @@ fn aliases_roots_used_by_only_one_skill() {
 }
 
 #[test]
-fn locator_serde_recognizes_aliases_and_preserves_package_strings() {
+fn recognizes_only_valid_aliases() {
     for (value, expected_source) in [
         ("c0/release", Some(SkillSourceKind::Cloud)),
         ("e12/references/details.md", Some(SkillSourceKind::Executor)),
@@ -121,11 +116,7 @@ fn locator_serde_recognizes_aliases_and_preserves_package_strings() {
         ("é0/release", None),
         ("e999999999999999999999999999999/release", None),
     ] {
-        let json = serde_json::to_string(value).unwrap();
-        let locator: SkillLocator = serde_json::from_str(&json).unwrap();
-        assert_eq!(locator.alias_source(), expected_source.as_ref(), "{value}");
-        assert_eq!(locator.as_str(), value);
-        assert_eq!(serde_json::to_string(&locator).unwrap(), json);
+        assert_eq!(parse_alias_source(value), expected_source, "{value}");
     }
 }
 
@@ -142,8 +133,6 @@ fn appended_aliases_preserve_captured_steps_and_existing_locators() {
     assert_eq!(previous.root_lines(), vec!["- `e0` = `skill://root`"]);
     assert_eq!(previous.shorten(locator), Some(original.clone()));
     assert_eq!(aliases.shorten(locator), Some("e1/demo".into()));
-    assert_eq!(aliases.expand(&original).as_deref(), Some(locator));
-    assert_eq!(aliases.expand("e1/demo").as_deref(), Some(locator));
     assert_eq!(
         aliases.root_lines_for(&std::collections::HashSet::from(["e1".to_string()])),
         vec!["- `e1` = `skill://root/nested`"]

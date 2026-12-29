@@ -1,7 +1,9 @@
 //! Tests cloud cache isolation, refresh retries, and late completion.
 
 use super::*;
+use crate::catalog::SkillAuthority;
 use crate::catalog::SkillCatalogEntry;
+use crate::catalog::SkillPackageId;
 use crate::catalog::SkillResourceId;
 use crate::catalog::SkillSearchResult;
 use crate::provider::SkillProvider;
