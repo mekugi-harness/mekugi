@@ -55,6 +55,7 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/resume", Description: "Resume a saved session", withoutThread: true},
 	{Name: "/archive", Description: "Archive this session"},
 	{Name: "/compact", Description: "Compact context now; Tab queues while busy"},
+	{Name: "/autocompact", Description: "Set session context token limit (e.g. 200k, 1m, default)"},
 	{Name: "/away", Description: "Toggle waiting indefinitely at approvals and questions"},
 	{Name: "/clear", Description: "Clear the transcript and start a new thread"},
 	{Name: "/lock", Description: "Prevent accidental keyboard interruption"},

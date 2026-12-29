@@ -5439,3 +5439,39 @@ test("a retry of a restored action cannot steer a newer turn", async () => {
     streams.current = previous;
   }
 });
+
+test("/autocompact updates modelContextWindow via thread/settings/update", async () => {
+  storage.clear();
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("ac-1", transcriptTurnPage(1, 1, null)),
+    "thread/settings/update": () => ({}),
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  const control = new ThreadControl();
+  stream.connect("ac-1", machine);
+  control.connect("ac-1", machine);
+  try {
+    await stream.refresh();
+    await control.reviewHooks(true);
+    assert.equal(await control.sendInput("/autocompact 500k"), undefined);
+    assert.equal(await control.sendInput("/autocompact 1m"), undefined);
+    assert.equal(await control.sendInput("/autocompact default"), undefined);
+    assert.match(String(await control.sendInput("/autocompact 0")), /Usage: \/autocompact/);
+    assert.match(String(await control.sendInput("/autocompact")), /Usage: \/autocompact/);
+
+    const updates = machine.requests.filter((r) => r.method === "thread/settings/update");
+    assert.deepEqual(
+      updates.map((r) => r.params),
+      [
+        { threadId: "ac-1", modelContextWindow: 500_000 },
+        { threadId: "ac-1", modelContextWindow: 1_000_000 },
+        { threadId: "ac-1", modelContextWindow: null },
+      ],
+    );
+  } finally {
+    control.release();
+    await stream.close();
+    streams.current = previous;
+  }
+});

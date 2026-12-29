@@ -34,6 +34,7 @@ fn settings_item(
                 guardian_retention: None,
                 model: "gpt-5".to_string(),
                 model_provider_id: "openai".to_string(),
+                model_context_window: None,
                 service_tier: None,
                 service_tier_choices: None,
                 approval_policy,

@@ -72,12 +72,53 @@ export const SLASH_COMMANDS = [
   { name: "/away", description: "Toggle waiting indefinitely at approvals and questions" },
   { name: "/context", description: "Show context-window usage breakdown" },
   { name: "/compact", description: "Compact context now; Tab queues while busy" },
+  {
+    name: "/autocompact",
+    description: "Set session context token limit (e.g. 200k, 1m, default)",
+    argument: "TOKENS",
+  },
   { name: "/ps", description: "Show active processes" },
   { name: "/btw", description: "Ask a side question", argument: "QUESTION" },
   { name: "/oneoff", description: "Run a task in a separate conversation", argument: "TASK" },
   { name: "/rewind", description: "Rewind before a user message" },
   { name: "/archive", description: "Archive this thread" },
 ] as const;
+
+export function parseAutoCompactTokens(
+  raw: string,
+): { ok: true; tokens: number | null } | { ok: false; error: string } {
+  const usage = "Usage: /autocompact <tokens|default> (e.g. 200k, 500000, 1m)";
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false, error: usage };
+  let lower = trimmed.toLowerCase();
+  if (lower === "default" || lower === "reset") return { ok: true, tokens: null };
+  let scale = 1;
+  if (lower.endsWith("k")) {
+    scale = 1_000;
+    lower = lower.slice(0, -1);
+  } else if (lower.endsWith("m")) {
+    scale = 1_000_000;
+    lower = lower.slice(0, -1);
+  }
+  const cleaned = lower.replace(/[,_]/g, "");
+  if (!cleaned || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) {
+    return { ok: false, error: usage };
+  }
+  const [wholePart = "", fracPart = ""] = cleaned.split(".");
+  let total = wholePart ? Number.parseInt(wholePart, 10) * scale : 0;
+  if (!Number.isSafeInteger(total)) return { ok: false, error: usage };
+  if (fracPart) {
+    let fracScale = scale;
+    for (const ch of fracPart) {
+      if (fracScale % 10 !== 0) return { ok: false, error: usage };
+      fracScale /= 10;
+      total += (ch.charCodeAt(0) - 48) * fracScale;
+      if (!Number.isSafeInteger(total)) return { ok: false, error: usage };
+    }
+  }
+  if (total <= 0) return { ok: false, error: usage };
+  return { ok: true, tokens: total };
+}
 
 export function supportsCommand(
   name: string,
@@ -1332,6 +1373,14 @@ export class ThreadControl {
         } catch (err) {
           return { handled: true, error: errorText(err, true) };
         }
+      case "/autocompact": {
+        const parsed = parseAutoCompactTokens(rest);
+        if (!parsed.ok) return { handled: true, error: parsed.error };
+        return {
+          handled: true,
+          error: await this.updateSettings({ modelContextWindow: parsed.tokens }, { id, machine }),
+        };
+      }
       case "/archive":
         if (!actions) return { handled: true, error: "Confirm archive first." };
         actions.archive();

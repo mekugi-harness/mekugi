@@ -732,6 +732,7 @@ mod tests {
                     guardian_retention: None,
                     model: "gpt-5.2-codex".to_string(),
                     model_provider_id: "updated-provider".to_string(),
+                    model_context_window: None,
                     service_tier: None,
                     service_tier_choices: None,
                     approval_policy: AskForApproval::Never,

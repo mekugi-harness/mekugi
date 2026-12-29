@@ -371,6 +371,16 @@ pub struct ThreadSettingsUpdateParams {
     /// Override the model for subsequent turns.
     #[ts(optional = nullable)]
     pub model: Option<String>,
+    /// Override the session context window (in tokens) for subsequent turns,
+    /// up to the model's limit. `null` restores the default; omission leaves it unchanged.
+    #[serde(
+        default,
+        deserialize_with = "crate::protocol::serde_helpers::deserialize_double_option",
+        serialize_with = "crate::protocol::serde_helpers::serialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional = nullable)]
+    pub model_context_window: Option<Option<i64>>,
     /// Override the service tier for subsequent turns. `null` clears the
     /// current service tier; omission leaves it unchanged.
     #[serde(
@@ -425,6 +435,9 @@ pub struct ThreadSettings {
     pub remote_write_guard: Option<bool>,
     pub model: String,
     pub model_provider: String,
+    /// Active session context window override in tokens, if set.
+    #[serde(default)]
+    pub model_context_window: Option<i64>,
     pub service_tier: Option<String>,
     pub effort: Option<ReasoningEffort>,
     pub summary: Option<ReasoningSummary>,

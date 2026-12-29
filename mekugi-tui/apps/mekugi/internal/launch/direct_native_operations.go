@@ -7,10 +7,12 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"math"
 	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -412,6 +414,19 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 		}
 		return c.wire.Call(ctx, "thread/compact/start", map[string]string{
 			"threadId": threadID, "mode": mode, "contextResetRequestId": rand.Text(),
+		}, nil)
+	case "/autocompact":
+		threadID, _, _ := c.selectedModelSettings()
+		if threadID == "" {
+			return errors.New("no active thread")
+		}
+		tokens, err := parseAutoCompactTokens(rest)
+		if err != nil {
+			return err
+		}
+		return c.wire.Call(ctx, "thread/settings/update", map[string]any{
+			"threadId":           threadID,
+			"modelContextWindow": tokens,
 		}, nil)
 	case "/archive":
 		if mainID == "" {
@@ -1291,4 +1306,73 @@ func (c *directNativeConnection) handleOutputDemand(demand sessionapi.NativeOutp
 		c.mainOutput = results
 	}
 	c.publishLocked()
+}
+
+func parseAutoCompactTokens(raw string) (*int64, error) {
+	const usage = "Usage: /autocompact <tokens|default> (e.g. 200k, 500000, 1m)"
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New(usage)
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "default" || lower == "reset" {
+		return nil, nil
+	}
+	var scale int64 = 1
+	switch {
+	case strings.HasSuffix(lower, "k"):
+		scale = 1_000
+		lower = lower[:len(lower)-1]
+	case strings.HasSuffix(lower, "m"):
+		scale = 1_000_000
+		lower = lower[:len(lower)-1]
+	}
+	cleaned := strings.NewReplacer(",", "", "_", "").Replace(lower)
+	if cleaned == "" {
+		return nil, errors.New(usage)
+	}
+	wholePart, fracPart, hasDot := strings.Cut(cleaned, ".")
+	if hasDot && strings.Contains(fracPart, ".") {
+		return nil, errors.New(usage)
+	}
+	if wholePart == "" && fracPart == "" {
+		return nil, errors.New(usage)
+	}
+	var whole int64
+	if wholePart != "" {
+		parsed, err := strconv.ParseInt(wholePart, 10, 64)
+		if err != nil || parsed < 0 {
+			return nil, errors.New(usage)
+		}
+		whole = parsed
+	}
+	if whole > math.MaxInt64/scale {
+		return nil, errors.New(usage)
+	}
+	total := whole * scale
+	if hasDot {
+		if fracPart == "" {
+			return nil, errors.New(usage)
+		}
+		fracScale := scale
+		for i := range len(fracPart) {
+			ch := fracPart[i]
+			if ch < '0' || ch > '9' {
+				return nil, errors.New(usage)
+			}
+			if fracScale%10 != 0 {
+				return nil, errors.New(usage)
+			}
+			fracScale /= 10
+			add := int64(ch-'0') * fracScale
+			if total > math.MaxInt64-add {
+				return nil, errors.New(usage)
+			}
+			total += add
+		}
+	}
+	if total <= 0 {
+		return nil, errors.New(usage)
+	}
+	return &total, nil
 }

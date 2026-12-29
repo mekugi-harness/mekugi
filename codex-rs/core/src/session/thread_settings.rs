@@ -116,6 +116,7 @@ pub(super) fn prepare_update(
         active_permission_profile,
         windows_sandbox_level,
         model,
+        model_context_window,
         effort,
         summary,
         service_tier,
@@ -145,6 +146,7 @@ pub(super) fn prepare_update(
         windows_sandbox_level,
         remote_write_guard,
         disabled_plugin_ids,
+        model_context_window,
         ..Default::default()
     }
 }

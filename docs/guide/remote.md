@@ -405,7 +405,7 @@ changes, interactive answers and questions use the same transcript as
 other native threads. A wake-up requires an accepted scheduling call
 and a running managed daemon. A time in an answer doesn't set a timer.
 
-Use `/compact` to start a new remote conversation without losing
+Use `/autocompact TOKENS` (for example `500k`, `1m`, or `default`) in native Codex or Gemini Web threads to live-update the session context limit up to the active model's limit (1M for Gemini Web; unavailable on ACP/AGY threads). Use `/compact` to start a new remote conversation without losing
 the local history. Mekugi reloads the selected sources and requests
 deletion of the previous conversation. Reopen threads through Mekugi,
 not by editing the conversation on Google.

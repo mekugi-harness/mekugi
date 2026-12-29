@@ -2335,6 +2335,7 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
                         guardian_retention: None,
                         model: "parent-only-model".to_string(),
                         model_provider_id: "parent-only-provider".to_string(),
+                        model_context_window: None,
                         service_tier: None,
                         service_tier_choices: None,
                         approval_policy: AskForApproval::Never,

@@ -109,6 +109,7 @@ pub struct ThreadConfigSnapshot {
     pub turn_extension_init: codex_extension_api::ExtensionDataInit,
     pub model: String,
     pub model_provider_id: String,
+    pub model_context_window: Option<i64>,
     pub service_tier: Option<String>,
     pub approval_policy: AskForApproval,
     pub approvals_reviewer: ApprovalsReviewer,
@@ -180,6 +181,7 @@ pub struct CodexThreadSettingsOverrides {
     pub active_permission_profile: Option<ActivePermissionProfile>,
     pub windows_sandbox_level: Option<WindowsSandboxLevel>,
     pub model: Option<String>,
+    pub model_context_window: Option<Option<i64>>,
     pub effort: Option<Option<ReasoningEffort>>,
     pub summary: Option<ReasoningSummary>,
     pub service_tier: Option<Option<String>>,
@@ -1115,6 +1117,7 @@ impl CodexThread {
             active_permission_profile,
             windows_sandbox_level,
             model,
+            model_context_window,
             effort,
             summary,
             service_tier,
@@ -1123,6 +1126,7 @@ impl CodexThread {
             disabled_plugin_ids,
         } = overrides;
         SessionSettingsUpdate {
+            model_context_window,
             requested_approvals_reviewer,
             turn_extension_init,
             step_settings: StepSettingsUpdate {

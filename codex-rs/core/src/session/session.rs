@@ -288,6 +288,7 @@ impl SessionConfiguration {
             request_country: self.step_settings.request_country.clone(),
             model: self.step_settings.model.clone(),
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
+            model_context_window: self.model_info_overrides.context_window,
             service_tier: self.step_settings.service_tier.clone(),
             approval_policy: self.step_settings.approval_policy.value(),
             approvals_reviewer: self.step_settings.approvals_reviewer,
@@ -329,6 +330,7 @@ impl SessionConfiguration {
         ThreadSettingsSnapshot {
             model: self.step_settings.model.clone(),
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
+            model_context_window: self.model_info_overrides.context_window,
             service_tier: self.step_settings.service_tier.clone(),
             service_tier_choices: Some(self.step_settings.service_tier_choices.as_ref().clone()),
             approval_policy: self.step_settings.approval_policy.value(),
@@ -376,6 +378,7 @@ impl SessionConfiguration {
             active_permission_profile: self.active_permission_profile(),
             windows_sandbox_level: Some(self.windows_sandbox_level),
             model: Some(self.step_settings.model.clone()),
+            model_context_window: self.model_info_overrides.context_window.map(Some),
             effort: Some(self.step_settings.reasoning_effort.clone()),
             summary: self.step_settings.reasoning_summary,
             service_tier_choices: Some(Arc::clone(&self.step_settings.service_tier_choices)),
@@ -442,6 +445,26 @@ impl SessionConfiguration {
         }
         if let Some(disabled_plugin_ids) = &updates.disabled_plugin_ids {
             next_configuration.disabled_plugin_ids = disabled_plugin_ids.clone();
+        }
+        if let Some(model_context_window) = updates.model_context_window {
+            match model_context_window {
+                Some(tokens) => {
+                    next_configuration.model_info_overrides.context_window = Some(tokens);
+                    next_configuration
+                        .model_info_overrides
+                        .auto_compact_token_limit = None;
+                }
+                None => {
+                    next_configuration.model_info_overrides.context_window = next_configuration
+                        .original_config_do_not_use
+                        .model_context_window;
+                    next_configuration
+                        .model_info_overrides
+                        .auto_compact_token_limit = next_configuration
+                        .original_config_do_not_use
+                        .model_auto_compact_token_limit;
+                }
+            }
         }
         if let Some(windows_sandbox_level) = updates.windows_sandbox_level {
             next_configuration.windows_sandbox_level = windows_sandbox_level;
@@ -573,6 +596,7 @@ pub(crate) struct SessionSettingsUpdate {
     pub(crate) app_server_client_version: Option<String>,
     pub(crate) disabled_plugin_ids: Option<Vec<String>>,
     pub(crate) remote_write_guard: Option<bool>,
+    pub(crate) model_context_window: Option<Option<i64>>,
 }
 
 async fn warm_plugins_and_skills_for_session_init(

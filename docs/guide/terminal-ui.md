@@ -147,6 +147,7 @@ and set `PULSE_SERVER` on Linux.
   Profile and policy changes apply from the next turn. To set them
   together, use
   `/permissions PROFILE --approval-policy=on-request --reviewer=user`.
+- `/autocompact TOKENS` live-updates the session context token limit (for example `200k`, `500000`, `1m`, or `default` to reset) up to the active model's limit (1M for Gemini Web).
 - `/compact` resets context: Enter requests it now, Tab queues until idle. `/clear` starts
   fresh while idle, preserving sessions/files. See [compaction](sessions.md#compaction-and-recovery).
   `/btw` requests use low reasoning when the model advertises it,
