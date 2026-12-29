@@ -502,9 +502,12 @@ pub(crate) fn render_skill_catalog_section(
     }
 }
 
+/// Gemini-only operational guidance injected into native gemini-web threads.
+pub(crate) const GEMINI_WEB_TREATMENT: &str = "Never dump base64 or binary blobs via text() in Devbox exec scripts; reference local file paths instead.";
+
 /// Builds the first-turn / rollover instruction bundle for a native gemini-web
 /// thread: config base instructions + standing instruction files + Codex skill
-/// catalog loaded through codex-skills-extension.
+/// catalog + Gemini-only treatment loaded through codex-skills-extension.
 pub(crate) async fn build_first_turn_context(
     config: &Config,
     thread_manager: &ThreadManager,
@@ -554,6 +557,8 @@ pub(crate) async fn build_first_turn_context(
     if let Some(catalog) = render_skill_catalog_section(&outcome.skills, &outcome.disabled_paths) {
         parts.push(catalog);
     }
+
+    parts.push(GEMINI_WEB_TREATMENT.to_string());
 
     if parts.is_empty() {
         None

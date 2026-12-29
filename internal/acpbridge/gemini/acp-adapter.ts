@@ -1850,6 +1850,7 @@ export class GeminiAcpAdapter {
               marker,
               "Pass the same ticket below to tools.request_user_input_async and tools.send_message_to_user_async.",
               `If a step limit stops you mid-task, end with a final line containing only ${AUTO_CONTINUE_MARKER} to auto-continue (skip prose unless a brief update helps).`,
+              "Never dump base64 or binary blobs via text() in Devbox exec scripts; reference local file paths instead.",
               `For schedule_wakeup, pass ticket="${chat}:${turn}" for this turn only.`,
             ].join("\n");
             const initialInstructions = [context, baseInstructions].filter(Boolean).join("\n");

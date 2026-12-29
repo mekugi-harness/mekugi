@@ -1370,6 +1370,7 @@ try {
       assert.equal(ps.text(turn).includes(`[Workspace: ${workspace}]`), turn === 0);
       assert.equal(ps.text(turn).includes("<mekugi-session-context>"), turn === 0);
       assert.equal(/^\/\/ mekugi-chat:[0-9a-f]{24}$/m.test(ps.text(turn)), turn === 0);
+      assert.equal(ps.text(turn).includes("Never dump base64 or binary blobs via text()"), turn === 0);
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
 
       ps.checkTurn(turn, 3, turn === 0 ? [
