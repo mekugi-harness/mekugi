@@ -110,10 +110,35 @@ pub fn mention_sections(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         })
 }
 
+/// Split messages at Markdown code blocks before recognizing mentions or
+/// question quotes. Inline spans remain eligible for explicit references.
+pub fn message_prose(text: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    pulldown_cmark::Parser::new(text)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(
+                event,
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(_))
+            )
+            .then_some(range)
+        })
+        .chain(std::iter::once(text.len()..text.len()))
+        .filter_map(move |block| {
+            let prose = &text[start..block.start];
+            start = block.end;
+            (!prose.is_empty()).then_some(prose)
+        })
+}
+
 pub fn extract_tool_mentions_with_sigil(text: &str, sigil: char) -> ToolMentions<'_> {
     let mut mentions = ToolMentions::default();
-    for section in mention_sections(text) {
-        collect_section(&text[section], sigil, &mut mentions);
+    if text.contains(sigil) {
+        for prose in message_prose(text) {
+            for section in mention_sections(prose) {
+                collect_section(&prose[section], sigil, &mut mentions);
+            }
+        }
     }
     mentions
 }

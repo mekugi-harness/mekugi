@@ -496,6 +496,8 @@ git diff rust-v0.173.0 HEAD
   session. Native waits support any/all, yield progress, and are separate from
   context resets. Child startup, preloads, resets, and final change delivery
   resolve retained native resources without a client callback.
+  Markdown code blocks in user and agent messages stay literal during
+  source acquisition and skill selection.
 - Active `thread/resume` preserves live item order, including hooks around
   commands, while merging stored history and completed results. This applies
   to full turns and initial pages without changing the wire format.

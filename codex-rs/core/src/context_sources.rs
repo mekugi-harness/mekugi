@@ -848,6 +848,18 @@ fn implicit_variable(scan: &ReferenceScan<'_, '_>, reference: &str, standalone: 
 }
 
 fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<String> {
+    if !text.contains(['@', '$']) && !text.contains("mchanges:") {
+        return Vec::new();
+    }
+    if matches!(scan, ReferenceScan::Message(_)) {
+        return codex_skills::message_prose(text)
+            .flat_map(|prose| scan_section(prose, &mut scan))
+            .collect();
+    }
+    scan_section(text, &mut scan)
+}
+
+fn scan_section<'a>(text: &'a str, scan: &mut ReferenceScan<'_, 'a>) -> Vec<String> {
     let mut found = Vec::new();
     let mut code = None;
     let mut index = 0;
@@ -855,7 +867,7 @@ fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<St
         let tail = &text[index..];
         let marker = text.as_bytes()[index];
         if marker == b'['
-            && let ReferenceScan::Message(Some(linked_skills)) = &mut scan
+            && let ReferenceScan::Message(Some(linked_skills)) = scan
             && let Some((name, length)) = codex_skills::linked_skill_mention(tail)
         {
             linked_skills.insert(name);
@@ -894,7 +906,7 @@ fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<St
             if parse_reference(&decoded).is_ok() {
                 if !is_environment_reference(&decoded)
                     && !implicit_variable(
-                        &scan,
+                        scan,
                         &decoded,
                         matches!(scan, ReferenceScan::Nested(ReferenceFormat::Json, _)),
                     )
@@ -965,7 +977,7 @@ fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<St
                             .chars()
                             .next()
                             .is_none_or(|c| matches!(c, '\r' | '\n')));
-            if !implicit_variable(&scan, &text[start..end], standalone) {
+            if !implicit_variable(scan, &text[start..end], standalone) {
                 found.push(text[start..end].to_string());
             }
         }

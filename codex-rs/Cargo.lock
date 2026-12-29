@@ -3299,6 +3299,7 @@ dependencies = [
  "codex-utils-path-uri",
  "include_dir",
  "pretty_assertions",
+ "pulldown-cmark",
  "serde",
  "serde_yaml",
  "shlex",

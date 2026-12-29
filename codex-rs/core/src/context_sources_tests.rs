@@ -106,7 +106,7 @@ async fn directories_keep_ignored_depth_bounded_name_trees() {
 }
 
 #[test]
-fn only_nested_skill_markers_treat_code_as_literal() {
+fn message_blocks_are_literal_for_user_and_agent_sources() {
     let text = r#"π `$inline` ``a ` $embedded `` \`$after_escape \$escaped
 ~~~json
 ["$quoted", "@file", "mchanges:blue1"]
@@ -116,11 +116,12 @@ fn only_nested_skill_markers_treat_code_as_literal() {
         "$inline",
         "$embedded",
         "$after_escape",
-        "$quoted",
-        "@file",
-        "mchanges:blue1",
         "$plain/references/test.md#L3",
     ];
+    let log = "```\nplugin @tailwindcss/vite:generate:build $demo mchanges:blue1\n```";
+    assert!(!has_message_sources(log));
+    assert!(user_references([log], true).is_empty());
+    assert!(completion_sources(log).is_empty());
     assert_eq!(references(text), direct);
     assert_eq!(
         user_references([text], /*select_linked_skills*/ true),

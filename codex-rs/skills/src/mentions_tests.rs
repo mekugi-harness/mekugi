@@ -115,3 +115,10 @@ fn plugin_config_names_require_a_plugin_identity() {
 
     assert_eq!(paths.map(plugin_config_name_from_path), [None; 3]);
 }
+
+#[test]
+fn blocks_exclude_plain_and_linked_mentions() {
+    let text = "$before\n~~~\n$hidden [$beta](skill://path) @file\n~~~\n$after";
+    assert_mentions(text, &["before", "after"], &[]);
+    assert!(extract_tool_mentions_with_sigil(text, '@').is_empty());
+}

@@ -111,6 +111,9 @@ Omitting `reload` keeps it; `reload:{sources:[]}` clears it. Temporary task-stat
 JSON is optional and read only when selected, with selected ranges and nested
 references determining what is acquired.
 
+Markdown code blocks in user and agent messages do not request files,
+skills or retained changes. References outside blocks still work.
+
 Selected reload and fresh-delegate preload text can include `@path` references to
 required files, including inside JSON state. Bare paths do not trigger reads. The
 selected source counts as depth 1; depth 3 is the last acquired level. References
