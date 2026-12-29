@@ -10819,6 +10819,61 @@
       ],
       "type": "string"
     },
+    "GeminiAccount": {
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "fiveHourRemaining": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "resetAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "weeklyRemaining": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "email",
+        "id"
+      ],
+      "type": "object"
+    },
+    "GeminiAccounts": {
+      "properties": {
+        "accounts": {
+          "items": {
+            "$ref": "#/definitions/GeminiAccount"
+          },
+          "type": "array"
+        },
+        "selectedId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "type": "object"
+    },
     "GetAccountParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
@@ -14007,6 +14062,13 @@
             "null"
           ]
         },
+        "geminiAccountId": {
+          "description": "Account to inspect for a new Gemini Web thread. Bound threads use their owner.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "includeHidden": {
           "description": "When true, include models that are hidden from the default picker list.",
           "type": [
@@ -14056,6 +14118,17 @@
             "$ref": "#/definitions/Model"
           },
           "type": "array"
+        },
+        "gemini": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GeminiAccounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "nextCursor": {
           "description": "Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
@@ -22004,6 +22077,17 @@
             }
           ]
         },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null means no additional provider restrictions."
+        },
         "cliVersion": {
           "description": "Version of the CLI that created the thread.",
           "type": "string"
@@ -22702,6 +22786,34 @@
         "threadId"
       ],
       "title": "ThreadBackgroundTerminalsChangedNotification",
+      "type": "object"
+    },
+    "ThreadCapabilities": {
+      "description": "Provider restrictions, independent of whether the thread is currently busy.",
+      "properties": {
+        "fork": {
+          "type": "boolean"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "revert": {
+          "type": "boolean"
+        },
+        "rollback": {
+          "type": "boolean"
+        },
+        "sideThread": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "fork",
+        "reset",
+        "revert",
+        "rollback",
+        "sideThread"
+      ],
       "type": "object"
     },
     "ThreadChangeCallerCounts": {

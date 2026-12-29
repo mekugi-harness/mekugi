@@ -8,6 +8,13 @@
         "null"
       ]
     },
+    "geminiAccountId": {
+      "description": "Account to inspect for a new Gemini Web thread. Bound threads use their owner.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "includeHidden": {
       "description": "When true, include models that are hidden from the default picker list.",
       "type": [

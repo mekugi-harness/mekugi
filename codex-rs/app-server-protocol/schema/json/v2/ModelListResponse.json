@@ -20,6 +20,61 @@
       ],
       "type": "string"
     },
+    "GeminiAccount": {
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "fiveHourRemaining": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "resetAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "weeklyRemaining": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "email",
+        "id"
+      ],
+      "type": "object"
+    },
+    "GeminiAccounts": {
+      "properties": {
+        "accounts": {
+          "items": {
+            "$ref": "#/definitions/GeminiAccount"
+          },
+          "type": "array"
+        },
+        "selectedId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "type": "object"
+    },
     "InputModality": {
       "description": "Canonical user-input modality tags advertised by a model.",
       "oneOf": [
@@ -317,6 +372,17 @@
         "$ref": "#/definitions/Model"
       },
       "type": "array"
+    },
+    "gemini": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/GeminiAccounts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "nextCursor": {
       "description": "Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
