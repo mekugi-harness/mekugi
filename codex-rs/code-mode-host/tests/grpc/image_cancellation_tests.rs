@@ -15,7 +15,7 @@ const value = {
             case 1: image(value); return "";
             case 2: throw new Error("enter fallback");
             default:
-                notify("started");
+                tools.started({});
                 while (Date.now() < deadline) {}
                 return "";
         }
@@ -46,6 +46,7 @@ try { image(value); } catch { text(calls); }
 
     let delegate = Arc::new(RecordingDelegate::default());
     let mut pending = request(source);
+    pending.enabled_tools = vec![tool("started")];
     pending.yield_time_ms = Some(60_000);
     let started = session
         .execute(pending, delegate.clone(), /*preempt*/ None)
@@ -53,7 +54,7 @@ try { image(value); } catch { text(calls); }
         .map_err(anyhow::Error::msg)?;
     let id = started.cell_id.clone();
     // The second image call enters JSON fallback; wait until its getter is running.
-    timeout(TEST_TIMEOUT, delegate.notification_delivered.notified())
+    timeout(TEST_TIMEOUT, delegate.tool_invoked.notified())
         .await
         .context("getter did not signal startup")?;
 

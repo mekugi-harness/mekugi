@@ -669,11 +669,11 @@ await fs.writeFile("sub/b.txt", utils.replaceText(b, "beta", "BETA"));
         &server,
         "call-4",
         &format!(
-            r#"
+            r#"// @exec: {{"yield_time_ms": 200}}
 await fs.readFile("a.txt", "utf8");
 const b = await fs.readFile("sub/b.txt", "utf8");
 text("yielded");
-yield_control();
+{{ const until = Date.now() + 220; while (Date.now() < until) {{}} }}
 {wait_gate}
 await fs.writeFile("sub/b.txt", utils.replaceText(b, "BETA", "GAMMA"));
 "#
@@ -877,10 +877,10 @@ async fn terminate_yielded_cell_preserves_other_writers(conflict: bool) -> Resul
     let (test, yielded) = run_code_mode_turn_with_builder(
         &server,
         "Start a long-running edit.",
-        r#"
+        r#"// @exec: {"yield_time_ms": 200}
 await fs.writeFile("temporary", "remove me");
 await fs.writeFile("edited", "cell\nmiddle\nlast\n");
-yield_control();
+{ const until = Date.now() + 220; while (Date.now() < until) {} }
 await new Promise(() => {});
 "#,
         builder,
@@ -1064,13 +1064,14 @@ async fn yielded_edits_roll_back_without_a_wait(lose_host: bool) -> Result<()> {
     let tail = if lose_host {
         "await new Promise(() => {});"
     } else {
-        "throw new Error('failed in background');"
+        r#"await fs.readFile("base", "utf8"); throw new Error('failed in background');"#
     };
     let (test, yielded) = run_code_mode_turn_with_builder(
         &server,
         "Run an edit in the background.",
         &format!(
-            r#"await fs.writeFile("base", "edited"); text("written"); yield_control(); {tail}"#
+            r#"// @exec: {{"yield_time_ms": 200}}
+await fs.writeFile("base", "edited"); text("written"); {{ const until = Date.now() + 220; while (Date.now() < until) {{}} }} {tail}"#
         ),
         builder,
     )

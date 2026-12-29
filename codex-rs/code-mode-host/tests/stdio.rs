@@ -441,7 +441,6 @@ async fn remote_session_persists_values_forwards_delegates_and_controls_cells() 
 const echo = ALL_TOOLS.find(tool => tool.name === "echo");
 text(echo);
 const result = await tools[echo.name]({ value: String(load("key")) });
-notify("notice");
 text(result.value);
 "#,
     );
@@ -487,10 +486,6 @@ text(result.value);
             tool_kind: CodeModeToolKind::Function,
             input: Some(json!({ "value": "persisted" })),
         }]
-    );
-    assert_eq!(
-        *delegate.notifications.lock().expect("notifications lock"),
-        vec![("call-2".to_string(), cell_id("g2:2"), "notice".to_string())]
     );
 
     let mut pending_request = execute_request("await new Promise(() => {});");
@@ -647,7 +642,6 @@ async fn unawaited_slow_tool_is_cancelled_after_parallel_tools_complete() {
         r#"
 await (async () => {
 text("hello world");
-yield_control();
 await Promise.all([
     tools.tool_call_a({}),
     tools.tool_call_b({}),
@@ -679,11 +673,26 @@ return;
     })
     .collect();
 
+    let preempt = CancellationToken::new();
     let started = session
-        .execute(request, delegate.clone(), /*preempt*/ None)
+        .execute(request, delegate.clone(), Some(preempt.clone()))
         .await
         .expect("start execution");
     let running_cell_id = started.cell_id.clone();
+
+    let mut parallel_tools = vec![
+        next_callback_event(&mut events_rx).await,
+        next_callback_event(&mut events_rx).await,
+    ];
+    parallel_tools.sort_by(|left, right| format!("{left:?}").cmp(&format!("{right:?}")));
+    assert_eq!(
+        parallel_tools,
+        vec![
+            CallbackEvent::Started("tool_call_a".to_string()),
+            CallbackEvent::Started("tool_call_b".to_string()),
+        ]
+    );
+    preempt.cancel();
     let actual = started.initial_response().await.expect("initial response");
     assert_eq!(
         actual,
@@ -711,19 +720,6 @@ return;
             )
             .await
     });
-
-    let mut parallel_tools = vec![
-        next_callback_event(&mut events_rx).await,
-        next_callback_event(&mut events_rx).await,
-    ];
-    parallel_tools.sort_by(|left, right| format!("{left:?}").cmp(&format!("{right:?}")));
-    assert_eq!(
-        parallel_tools,
-        vec![
-            CallbackEvent::Started("tool_call_a".to_string()),
-            CallbackEvent::Started("tool_call_b".to_string()),
-        ]
-    );
     delegate.fast_tool_release.add_permits(2);
 
     assert_eq!(
