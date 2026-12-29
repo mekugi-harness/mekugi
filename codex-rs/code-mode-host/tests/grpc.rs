@@ -1313,6 +1313,7 @@ async fn dropping_a_grpc_lease_retires_its_server_session() -> Result<()> {
             max_pending_delegate_calls: None,
             cell_execution_limits: None,
             truncated_output_dir: None,
+            report_helpers: false,
             output_truncation: None,
         })
         .await

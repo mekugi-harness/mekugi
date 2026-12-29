@@ -227,9 +227,13 @@ pub(crate) async fn finalize_non_tool_response_item(
     // Only the display item carries the frozen view. Keep the model's source
     // in the ResponseItem and in handoffs, not a second copy of the view.
     if let TurnItem::AgentMessage(message) = &mut turn_item {
+        let mut counts = std::collections::BTreeMap::new();
         for codex_protocol::items::AgentMessageContent::Text { text } in &mut message.content {
-            crate::answer_ui::compile_answer(text);
+            for (name, n) in crate::answer_ui::compile_answer(text) {
+                *counts.entry(name).or_default() += n;
+            }
         }
+        sess.record_invocations("answer", &message.id, counts);
     }
     Some(FinalizedTurnItem {
         content_token_count: match item {

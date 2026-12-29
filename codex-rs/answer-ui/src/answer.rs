@@ -4,7 +4,7 @@
 
 use crate::MAX_FIGURE_JSON_BYTES;
 use crate::StreamingCompiler;
-use crate::compile_ui;
+use crate::compile_ui_counted;
 use crate::recover_ui;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -17,10 +17,12 @@ pub struct ViewPatch {
     pub insert: String,
 }
 
-pub fn compile_answer(text: &mut String) {
+pub fn compile_answer(text: &mut String) -> std::collections::BTreeMap<String, u64> {
+    let mut stream = ViewStream::default();
     if text.contains("mekugi-ui") || text.contains("mekugi-view") {
-        ViewStream::default().process(text, true);
+        stream.process(text, true);
     }
+    stream.invocations
 }
 
 // Keep the parser out of the common prose-only path. The final result is
@@ -62,6 +64,7 @@ impl Draft {
 
 #[derive(Debug, Default)]
 pub struct ViewStream {
+    invocations: std::collections::BTreeMap<String, u64>,
     // Only possible fence delimiters and one uncommitted UI block are held.
     candidate: String,
     opening_bytes: usize,
@@ -229,7 +232,7 @@ impl ViewStream {
                     self.fence = None;
                     if let Some(source) = self.source.take() {
                         self.draft = None;
-                        match compile_ui(&source) {
+                        match compile_ui_counted(&source, &mut self.invocations) {
                             Ok(json) => {
                                 output.push_str("```mekugi-view\n");
                                 output.push_str(&json);

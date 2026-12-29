@@ -1,4 +1,5 @@
 (() => {
+  const report = globalThis.__reportHelper;
   const reportError =
     typeof globalThis.utils === "function" ? globalThis.utils : null;
   const indexOf = String.prototype.indexOf;
@@ -300,6 +301,7 @@
   }
 
   function replaceText(content, oldText, newText, options) {
+    report?.("js.utils.replaceText");
     return replaceLiteral(content, oldText, newText, options);
   }
 
@@ -377,6 +379,7 @@
 
   function createReplaceFile(writeFile) {
     return async function replaceFile(path, transformOrOldText, newText, options) {
+      report?.("js.utils.replaceFile");
       const content = await readStrictUtf8(path);
       const next = typeof transformOrOldText === "function"
         ? await transformOrOldText(content)
@@ -391,6 +394,7 @@
   }
 
   async function updateJson(path, updater) {
+    report?.("js.utils.updateJson");
     if (typeof updater !== "function") throw new TypeError("updater must be a function");
     const current = JSON.parse(await fs.readFile(path, "utf8"));
     const next = await updater(current);

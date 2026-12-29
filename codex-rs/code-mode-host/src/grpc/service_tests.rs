@@ -82,6 +82,7 @@ async fn open_session_with_truncation(
             cell_execution_limits: None,
             output_truncation,
             truncated_output_dir: None,
+            report_helpers: false,
         }))
         .await
         .expect("open code-mode session")
@@ -797,6 +798,7 @@ async fn unknown_output_truncation_is_rejected_before_opening_a_session() {
             cell_execution_limits: None,
             output_truncation: Some(42),
             truncated_output_dir: None,
+            report_helpers: false,
         }))
         .await;
     let Err(status) = result else {

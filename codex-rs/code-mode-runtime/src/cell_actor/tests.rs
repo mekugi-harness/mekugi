@@ -87,6 +87,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
         CellRequest {
             enabled_tools: Default::default(),
             tool_preloads: &[],
+            report_helpers: false,
             source: "await new Promise(() => {});".to_string(),
             output_truncation: CodeModeOutputTruncation::Client,
         },

@@ -43,6 +43,7 @@ pub struct QuestionOptionInput {
 pub struct NormalizedRequestUserInputToolArgs {
     /// Frozen Markdown blocks above the batch, separate from answer matching.
     pub body: String,
+    pub invocations: std::collections::BTreeMap<String, u64>,
     pub questions: Vec<NormalizedQuestionInput>,
 }
 
@@ -74,6 +75,7 @@ impl NormalizeRequestUserInputError {
 fn normalize_options(
     options: Vec<QuestionOptionInput>,
     total_ui_bytes: &mut usize,
+    invocations: &mut std::collections::BTreeMap<String, u64>,
 ) -> Result<Vec<RequestUserInputQuestionOption>, NormalizeRequestUserInputError> {
     use NormalizeRequestUserInputError::{Invalid, PreviewFigure};
 
@@ -103,7 +105,7 @@ fn normalize_options(
                 if source.len() > MAX_PREVIEW_UI_BYTES {
                     return Err(oversized());
                 }
-                let figure = crate::compile_ui(&source)
+                let figure = crate::compile_ui_counted(&source, invocations)
                     .map_err(|err| PreviewFigure(format!("preview_ui: {err}")))?;
                 if figure.len() > MAX_PREVIEW_UI_BYTES {
                     return Err(oversized());
@@ -145,6 +147,7 @@ pub fn normalize_request_user_input_tool_args_detailed(
         return Err(Invalid("questions must not be empty".into()));
     }
     let mut body = String::new();
+    let mut invocations = Default::default();
     let mut body_blocks = 0;
     let mut total_ui_bytes = 0usize;
     let mut normalized_questions = Vec::with_capacity(args.questions.len());
@@ -162,8 +165,8 @@ pub fn normalize_request_user_input_tool_args_detailed(
                     "at most {MAX_BODY_UI_BLOCKS} body_ui blocks per call"
                 )));
             }
-            let view =
-                crate::compile_ui(&source).map_err(|err| Invalid(format!("body_ui: {err}")))?;
+            let view = crate::compile_ui_counted(&source, &mut invocations)
+                .map_err(|err| Invalid(format!("body_ui: {err}")))?;
             if !body.is_empty() {
                 body.push_str("\n\n");
             }
@@ -173,7 +176,7 @@ pub fn normalize_request_user_input_tool_args_detailed(
         }
         let options = question
             .options
-            .map(|options| normalize_options(options, &mut total_ui_bytes))
+            .map(|options| normalize_options(options, &mut total_ui_bytes, &mut invocations))
             .transpose()?;
         normalized_questions.push(NormalizedQuestionInput {
             question: question.question.replace("mekugi-view", "mekugi\\-view"),
@@ -183,6 +186,7 @@ pub fn normalize_request_user_input_tool_args_detailed(
     }
     Ok(NormalizedRequestUserInputToolArgs {
         body,
+        invocations,
         questions: normalized_questions,
     })
 }
@@ -195,12 +199,18 @@ pub struct SendMessageToUserAsyncArgs {
 
 impl SendMessageToUserAsyncArgs {
     pub fn into_message(self) -> Result<String, String> {
+        self.into_counted_message().map(|(message, _)| message)
+    }
+
+    pub fn into_counted_message(
+        self,
+    ) -> Result<(String, std::collections::BTreeMap<String, u64>), String> {
         let mut message = self.message.trim().to_owned();
         if message.is_empty() {
             return Err("message must not be empty".to_string());
         }
-        crate::compile_answer(&mut message);
-        Ok(message)
+        let counts = crate::compile_answer(&mut message);
+        Ok((message, counts))
     }
 }
 

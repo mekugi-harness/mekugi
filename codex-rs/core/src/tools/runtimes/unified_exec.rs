@@ -324,6 +324,28 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 "missing command line for PTY".to_string(),
             ));
         }
+        let helper_receipt = if !environment_is_remote
+            && ctx
+                .session
+                .services
+                .local_agent_runtime
+                .feature_use
+                .get()
+                .is_some()
+        {
+            tempfile::NamedTempFile::new_in(crate::exec_env::session_tmp_path(
+                ctx.session.session_id(),
+            ))
+            .ok()
+        } else {
+            None
+        };
+        if let Some(file) = &helper_receipt {
+            env.insert(
+                "MEKUGI_HELPER_RECEIPT".into(),
+                file.path().to_string_lossy().into_owned(),
+            );
+        }
         let request = ExecRequest {
             command,
             cwd: prepared.cwd.clone(),
@@ -341,6 +363,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .skill_read_receipt
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = skill_read_receipt;
+        process.helper_receipt = std::sync::Mutex::new(helper_receipt);
         process._shell_snapshot = shell_snapshot;
         Ok(UnifiedExecAttempt { process })
     }

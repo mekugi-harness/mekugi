@@ -1,4 +1,5 @@
 (() => {
+  const report = globalThis.__reportHelper;
   const invoke = globalThis.fs;
 
   function invalid(name, expected, code = "ERR_INVALID_ARG_TYPE") {
@@ -111,6 +112,7 @@
 
   globalThis.fs = {
     async readFile(file, opts) {
+      report?.("js.fs.readFile");
       let encoding;
       if (typeof opts === "string") {
         encoding = normalizeEncoding(opts);
@@ -129,6 +131,7 @@
       return call("readFile", payload);
     },
     async writeFile(file, data, opts) {
+      report?.("js.fs.writeFile");
       let encoding;
       let flag = "w";
       let mode;
@@ -166,18 +169,22 @@
       return call("writeFile", payload);
     },
     async rename(oldPath, newPath) {
+      report?.("js.fs.rename");
       return call("rename", { oldPath: path(oldPath, "oldPath"), newPath: path(newPath, "newPath") });
     },
     async copyFile(src, dest) {
+      report?.("js.fs.copyFile");
       if (arguments.length > 2) invalid("copyFile", "called with two paths", "ERR_INVALID_ARG_VALUE");
       return call("copyFile", { src: path(src, "src"), dest: path(dest, "dest") });
     },
     async rm(file, opts) {
+      report?.("js.fs.rm");
       file = path(file);
       const { recursive, force } = options(opts, ["recursive", "force"]);
       return call("rm", { path: file, recursive: boolean(recursive, "recursive"), force: boolean(force, "force") });
     },
     async mkdir(file, opts) {
+      report?.("js.fs.mkdir");
       file = path(file);
       let recursive;
       let mode;
@@ -192,6 +199,7 @@
       return call("mkdir", payload);
     },
     async chmod(file, mode) {
+      report?.("js.fs.chmod");
       return call("chmod", { path: path(file), mode: fileMode(mode) });
     },
   };

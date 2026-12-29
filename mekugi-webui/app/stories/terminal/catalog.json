@@ -3479,6 +3479,38 @@
         ]
       },
       {
+        "id": "feature_invocations",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/terminalsession/testdata/snapshots/feature_invocations.txt",
+        "snapshotHash": "de106859ea4b5538a359eea57b5967f32b98bca0d51dbb90d91f3f02ab3b834a",
+        "fixture": "TestUISnapshotFeatureInvocations",
+        "columns": 68,
+        "rows": [
+          "    \u001b[36m── \u001b[0m\u001b[1mSession · Features\u001b[0m\u001b[0m \u001b[36m───────────────────────────────────\u001b[0m [×]\u001b[0m \u001b[36m──\u001b[0m",
+          "",
+          "    \u001b[2mFollowups        \u001b[0m     0            0                            ",
+          "    \u001b[2mMessages         \u001b[0m     0            0                            ",
+          "                                                                    ",
+          "    \u001b[1m\u001b[36mShell helpers    \u001b[0m  \u001b[2mSelf  Descendants\u001b[0m                            ",
+          "    \u001b[2mmcat             \u001b[0m     3            0                            ",
+          "                                                                    ",
+          "    \u001b[1m\u001b[36mJS helpers       \u001b[0m  \u001b[2mSelf  Descendants\u001b[0m                            ",
+          "    \u001b[2mutils.replaceText\u001b[0m     2            0                            ",
+          "                                                                    ",
+          "    \u001b[1m\u001b[36mTools            \u001b[0m  \u001b[2mSelf  Descendants\u001b[0m                            ",
+          "    \u001b[2mcd               \u001b[0m     0            1                            ",
+          "    \u001b[2mrepair           \u001b[0m     0            1                            ",
+          "    \u001b[2mtitle            \u001b[0m     1            0                            ",
+          "                                                                    ",
+          "    \u001b[1m\u001b[36mUI primitives    \u001b[0m  \u001b[2mSelf  Descendants\u001b[0m                            ",
+          "    \u001b[2mBadge            \u001b[0m     2            3                            ",
+          "                                                                    ",
+          "    \u001b[1m\u001b[36mFigures          \u001b[0m  \u001b[2mSelf  Descendants\u001b[0m                            ",
+          "",
+          "    \u001b[2mtab/⇧tab views · ↑↓ scroll · r refresh · ← back · esc close · 3…\u001b[0m"
+        ]
+      },
+      {
         "id": "follow-ups-26",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/terminalsession/testdata/snapshots/follow-ups-26.txt",

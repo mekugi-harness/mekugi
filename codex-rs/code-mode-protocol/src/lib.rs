@@ -23,6 +23,7 @@ pub use codex_answer_ui::TableFigure;
 pub use codex_answer_ui::ValidatedFigure;
 pub use codex_answer_ui::compile_answer;
 pub use codex_answer_ui::compile_ui;
+pub use codex_answer_ui::compile_ui_counted;
 pub use codex_answer_ui::figure_contract;
 pub use codex_answer_ui::figure_help;
 pub use codex_answer_ui::figure_help_lookup;

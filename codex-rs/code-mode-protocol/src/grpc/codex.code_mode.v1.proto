@@ -102,6 +102,7 @@ message OpenSessionRequest {
   uint32 heartbeat_interval_s = 5;
   // Optional directory where truncated output portions are written.
   optional string truncated_output_dir = 6;
+  bool report_helpers = 7;
 }
 
 enum OutputTruncation {
@@ -368,6 +369,7 @@ message FigureUsage {
   uint64 receipts_omitted = 8;
   reserved 9, 10;
   uint64 reports = 11;
+  map<string, uint64> invocations = 12;
 }
 
 message ExecutionYielded {}

@@ -128,6 +128,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
                 output_truncation: CodeModeOutputTruncation::Client,
                 enabled_tools: Default::default(),
                 tool_preloads: &[],
+                report_helpers: false,
                 source: r#"text(String(load("candidate")));"#.to_string(),
             },
             ObserveMode::YieldAfter(Duration::from_secs(1)),
@@ -155,6 +156,7 @@ fn execute_request(source: &str) -> CreateCellRequest {
         output_truncation: CodeModeOutputTruncation::Client,
         enabled_tools: Default::default(),
         tool_preloads: &[],
+        report_helpers: false,
         source: source.to_string(),
     }
 }

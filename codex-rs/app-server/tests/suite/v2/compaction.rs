@@ -931,6 +931,97 @@ async fn self_reset_feature_facts_are_native_and_read_only() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn feature_invocations_reach_launch_and_turn_once() -> Result<()> {
+    core_test_support::skip_if_remote!(Ok(()), "local shell helper receipts");
+    skip_if_no_network!(Ok(()));
+    let provider = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    let workspace = TempDir::new()?;
+    compaction_config(&provider.uri(), 1_000_000)
+        .with_model("gpt-5.4")
+        .with_sandbox_mode("danger-full-access")
+        .enable_feature(Feature::CodeModeOnly)
+        .write(home.path())?;
+    let script = r#"
+        const result = await tools.exec_command({cmd:
+          "echo mcat; false && mcat; for i in 1 2; do mcat --help; done; mfinspect --help; msymbol --help; mchanges --help; mrun -n 1 -- echo ok"});
+        text(result.exit_code);
+        const print = text;
+        for (let i=0; i<2; i++) print(utils.replaceText("abc","a","z"));
+        await tools.title({title:"private marker"});
+        ui`<Row><Badge>A</Badge><Badge>B</Badge></Row>`;
+        cd(".");
+    "#;
+    let mock = responses::mount_sse_sequence(
+        &provider,
+        vec![
+            responses::sse(vec![
+                responses::ev_custom_tool_call("script", "exec", script),
+                responses::ev_completed("script"),
+            ]),
+            responses::sse(vec![
+                responses::ev_custom_tool_call(
+                    "repair",
+                    "exec",
+                    "// @exec: {\"recover\":\"missing\"}\n@@\n-a\n+b",
+                ),
+                responses::ev_completed("repair"),
+            ]),
+            responses::sse(vec![
+                responses::ev_assistant_message(
+                    "done",
+                    "```mekugi-ui\n<Stack><Badge>C</Badge></Stack>\n```",
+                ),
+                responses::ev_completed("done"),
+            ]),
+        ],
+    )
+    .await;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let id = app
+        .start_thread(ThreadStartParams {
+            cwd: Some(workspace.path().display().to_string()),
+            ..Default::default()
+        })
+        .await?
+        .thread
+        .id;
+    send_turn_and_wait(&mut app, &id, "Count actual invocations").await?;
+    assert_eq!(mock.requests().len(), 3);
+    let expected = BTreeMap::from([
+        ("helper.mcat".to_string(), 2),
+        ("helper.mrun".into(), 1),
+        ("helper.mchanges".into(), 1),
+        ("helper.msymbol".into(), 1),
+        ("helper.mfinspect".into(), 1),
+        ("js.utils.replaceText".into(), 2),
+        ("js.ui".into(), 1),
+        ("tool.cd".into(), 1),
+        ("tool.title".into(), 1),
+        ("tool.repair".into(), 1),
+        ("ui.Row".into(), 1),
+        ("ui.Stack".into(), 1),
+        ("ui.Badge".into(), 3),
+    ]);
+    for _ in 0..2 {
+        let read = app
+            .send_request("featureUse/read", Some(json!({"threads": [&id]})))
+            .await?;
+        let counts: FeatureUseReadResponse = app.read_response(read).await?;
+        assert_eq!(counts.threads[&id].invocations, expected);
+    }
+    let snapshots = feature_snapshots(&home)?;
+    assert_eq!(snapshots.len(), 1);
+    for (key, n) in expected {
+        assert_eq!(snapshots[0]["turn"]["counts"][&key], n, "{key}");
+    }
+    Ok(())
+}
+
 fn feature_snapshots(home: &TempDir) -> Result<Vec<serde_json::Value>> {
     let mut snapshots = Vec::new();
     for day in std::fs::read_dir(home.path().join("feature-use/v1"))? {

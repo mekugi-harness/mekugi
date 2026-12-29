@@ -45,6 +45,11 @@ impl FeatureUse {
                 counts.output_deduplication_bytes += bytes;
                 counts.output_deduplication_tokens += tokens;
             }
+            FeatureUseEvent::Invocations { counts: delta } => {
+                for (key, n) in delta {
+                    *counts.invocations.entry(key).or_default() += n;
+                }
+            }
             FeatureUseEvent::ResetCompleted => counts.compactions += 1,
             FeatureUseEvent::SelfResetRequested { preload } => {
                 counts.self_compactions += 1;
@@ -192,6 +197,9 @@ mod tests {
                 preview_figure_options: 3,
             },
             FeatureUseEvent::AsyncPreviewFigureRejected,
+            FeatureUseEvent::Invocations {
+                counts: [("helper.mcat".into(), 2)].into(),
+            },
         ];
         for (operation, event) in events.into_iter().enumerate() {
             let fact = FeatureUseFact {
@@ -212,6 +220,7 @@ mod tests {
             },
         );
         let expected = FeatureUseCounts {
+            invocations: [("helper.mcat".into(), 2)].into(),
             output_deduplication_bytes: 512,
             output_deduplication_tokens: 128,
             compactions: 1,

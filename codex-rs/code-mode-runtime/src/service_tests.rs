@@ -653,8 +653,69 @@ async fn execute(service: &InProcessCodeModeSession, request: ExecuteRequest) ->
 }
 
 #[tokio::test]
+async fn helper_invocations_count_calls_not_mentions_or_payloads() {
+    let service = InProcessCodeModeSession::with_options(
+        codex_code_mode_protocol::CodeModeSessionOptions {
+            report_helpers: true,
+            ..Default::default()
+        },
+        None,
+    );
+    let source = r#"
+        const show = text;
+        for (const fn of [image, audio, generatedImage, ui, utils.replaceText]) {
+            try { fn(); } catch {}
+        }
+        for (const fn of Object.values(fs)) {
+            try { await fn(); } catch {}
+        }
+        try { await utils.replaceFile(); } catch {}
+        try { await utils.updateJson(); } catch {}
+        await stream_settled([], show);
+        as_settled([]);
+        content([]);
+        store('marker', 'exit()');
+        show(load('marker'));
+        show(ui.help());
+        exit();
+    "#;
+    let response = execute(
+        &service,
+        ExecuteRequest {
+            yield_time_ms: None,
+            ..execute_request(source)
+        },
+    )
+    .await;
+    let expected: std::collections::BTreeMap<_, _> = [
+        "ui",
+        "ui.help",
+        "utils.replaceText",
+        "utils.replaceFile",
+        "utils.updateJson",
+        "fs.readFile",
+        "fs.writeFile",
+        "fs.chmod",
+        "fs.copyFile",
+        "fs.rename",
+        "fs.mkdir",
+        "fs.rm",
+    ]
+    .into_iter()
+    .map(|key| (format!("js.{key}"), 1))
+    .collect();
+    assert_eq!(response.figure_usage().invocations, expected);
+}
+
+#[tokio::test]
 async fn cd_only_survives_successful_cell_completion() {
-    let service = InProcessCodeModeSession::new();
+    let service = InProcessCodeModeSession::with_options(
+        codex_code_mode_protocol::CodeModeSessionOptions {
+            report_helpers: true,
+            ..Default::default()
+        },
+        None,
+    );
     for (source, expected) in [
         ("cd('relative')", Some("relative")),
         ("cd('first'); cd('second')", None),
@@ -664,6 +725,7 @@ async fn cd_only_survives_successful_cell_completion() {
         let RuntimeResponse::Result {
             requested_cwd,
             error_text,
+            figure_usage,
             ..
         } = execute(
             &service,
@@ -676,6 +738,10 @@ async fn cd_only_survives_successful_cell_completion() {
         else {
             panic!("expected completion")
         };
+        assert_eq!(
+            figure_usage.invocations["tool.cd"],
+            if source.contains("second") { 2 } else { 1 }
+        );
         assert_eq!(requested_cwd.as_deref(), expected, "{source}");
         assert_eq!(error_text.is_some(), expected.is_none(), "{source}");
     }
@@ -3376,6 +3442,9 @@ async fn execute_freezes_interpolated_ui_data_and_tracks_usage() {
     assert_eq!(
         figure_usage,
         codex_code_mode_protocol::CodeModeFigureUsage {
+            invocations: ["Table", "Cards", "Card", "Text", "Timeline", "Lane"]
+                .map(|kind| (format!("ui.{kind}"), 1))
+                .into(),
             help_index: 1,
             help_by_type: 1,
             help_unknown: 1,

@@ -103,6 +103,7 @@ pub(crate) fn spawn_runtime(
     let (control_tx, control_rx) = std_mpsc::channel();
     let (isolate_handle_tx, isolate_handle_rx) = std_mpsc::sync_channel(1);
     let config = RuntimeConfig {
+        report_helpers: request.report_helpers,
         enabled_tools: request.enabled_tools,
         tool_preloads: request.tool_preloads,
         source: request.source,
@@ -146,6 +147,7 @@ fn spawn_supervised_runtime_thread(
 
 #[derive(Clone)]
 struct RuntimeConfig {
+    report_helpers: bool,
     enabled_tools: ToolCatalog,
     tool_preloads: &'static [ToolPreload],
     source: String,
@@ -224,7 +226,9 @@ fn run_runtime(
         omitted_deferred_errors: 0,
     });
 
-    if let Err(error_text) = globals::install_globals(scope, config.tool_preloads) {
+    if let Err(error_text) =
+        globals::install_globals(scope, config.tool_preloads, config.report_helpers)
+    {
         send_result(
             &event_tx,
             HashMap::new(),
@@ -235,6 +239,9 @@ fn run_runtime(
         return;
     }
 
+    if config.report_helpers {
+        scope.set_slot(HelperCounts::default());
+    }
     let _ = event_tx.blocking_send(RuntimeEvent::Started);
 
     let pending_promise = match module_loader::evaluate_main_module(scope, &config.source) {
@@ -250,7 +257,7 @@ fn run_runtime(
             send_scope_result(scope, &event_tx, error_text);
             return;
         }
-        CompletionState::Pending => {}
+        CompletionState::Pending => flush_helpers(scope, &event_tx),
     }
 
     let mut pending_promise = pending_promise;
@@ -284,7 +291,7 @@ fn run_runtime(
                 send_scope_result(scope, &event_tx, error_text);
                 return;
             }
-            CompletionState::Pending => {}
+            CompletionState::Pending => flush_helpers(scope, &event_tx),
         }
 
         if let Some(promise) = pending_promise.as_ref() {
@@ -323,11 +330,31 @@ fn next_runtime_command(
     }
 }
 
+// Only the executing isolate has this slot. Previews and preload installation
+// do not count. Batch synchronous loops instead of queueing per invocation.
+#[derive(Default)]
+struct HelperCounts(std::collections::BTreeMap<String, u64>);
+
+fn flush_helpers(scope: &mut v8::PinScope<'_, '_>, event_tx: &RuntimeEventSender) {
+    if let Some(counts) = scope.get_slot_mut::<HelperCounts>()
+        && !counts.0.is_empty()
+    {
+        let invocations = std::mem::take(&mut counts.0);
+        let _ = event_tx.blocking_send(RuntimeEvent::FigureUsage(
+            codex_code_mode_protocol::CodeModeFigureUsage {
+                invocations,
+                ..Default::default()
+            },
+        ));
+    }
+}
+
 fn send_scope_result(
     scope: &mut v8::PinScope<'_, '_>,
     event_tx: &RuntimeEventSender,
     error_text: Option<String>,
 ) {
+    flush_helpers(scope, event_tx);
     // Error rendering can itself run JS getters, including exit(). Capture
     // the result only after every call into the exiting isolate has returned.
     let (stored_value_writes, exit_requested, deferred_error) =
@@ -395,6 +422,7 @@ mod tests {
         CreateCellRequest {
             enabled_tools: Default::default(),
             tool_preloads: &[],
+            report_helpers: false,
             source: source.to_string(),
             output_truncation: codex_code_mode_protocol::CodeModeOutputTruncation::Client,
         }

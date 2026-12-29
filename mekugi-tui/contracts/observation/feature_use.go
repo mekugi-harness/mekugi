@@ -2,6 +2,8 @@ package observation
 
 // FeatureUse is a detached native snapshot, not a Go counter or retained ledger.
 type FeatureUse struct {
+	Invocations map[string]uint64 `json:"invocations,omitempty"`
+
 	OutputDeduplicationBytes  uint64 `json:"outputDeduplicationBytes"`
 	OutputDeduplicationTokens uint64 `json:"outputDeduplicationTokens"`
 	Compactions               uint64 `json:"compactions"`

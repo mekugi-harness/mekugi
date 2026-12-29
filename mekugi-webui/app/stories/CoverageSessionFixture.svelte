@@ -70,8 +70,24 @@
         if (state === "feature-error") throw new Error("Feature counts are unavailable.");
         return {
           threads: {
-            preview: { ...zeroFeatures, spawns: 1, messages: 2, outputDeduplicationBytes: 240 },
-            review: { ...zeroFeatures, waits: 1, finals: 1 },
+            preview: {
+              ...zeroFeatures,
+              spawns: 1,
+              messages: 2,
+              outputDeduplicationBytes: 240,
+              invocations: { "helper.mcat": 4, "tool.cd": 1, "ui.Badge": 2 },
+            },
+            review: {
+              ...zeroFeatures,
+              waits: 1,
+              finals: 1,
+              invocations: {
+                "js.utils.replaceText": 2,
+                "tool.repair": 1,
+                "tool.title": 1,
+                "ui.Badge": 1,
+              },
+            },
           },
         } as T;
       default:

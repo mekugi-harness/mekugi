@@ -11,6 +11,27 @@ use super::value::serialize_output_text;
 use super::value::throw_type_error;
 use super::value::v8_value_to_json;
 
+fn count_helper(scope: &mut v8::PinScope<'_, '_>, name: &str) {
+    if let Some(counts) = scope.get_slot_mut::<super::HelperCounts>() {
+        if let Some(n) = counts.0.get_mut(name) {
+            *n += 1;
+        } else {
+            counts.0.insert(name.to_owned(), 1);
+        }
+    }
+}
+
+// Captured only by the built-in scripts during installation. Their calls
+// pass literals, never an argument from the user script.
+pub(super) fn js_helper_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue<v8::Value>,
+) {
+    let name = args.get(0).to_rust_string_lossy(scope);
+    count_helper(scope, &name);
+}
+
 pub(super) fn tool_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -339,6 +360,7 @@ pub(super) fn ui_help_callback(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
+    count_helper(scope, "js.ui.help");
     let kind = if args.length() == 0 {
         None
     } else {
@@ -382,9 +404,11 @@ pub(super) fn ui_callback(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
+    count_helper(scope, "js.ui");
+    let mut invocations = Default::default();
     let json = match ui_source(scope, &args)
         .map_err(str::to_owned)
-        .and_then(|source| codex_code_mode_protocol::compile_ui(&source))
+        .and_then(|source| codex_code_mode_protocol::compile_ui_counted(&source, &mut invocations))
     {
         Ok(json) => json,
         Err(error_text) => {
@@ -403,6 +427,7 @@ pub(super) fn ui_callback(
         scope,
         codex_code_mode_protocol::CodeModeFigureUsage {
             valid: 1,
+            invocations,
             ..Default::default()
         },
     );
@@ -589,6 +614,7 @@ pub(super) fn cd_callback(
     args: v8::FunctionCallbackArguments,
     _retval: v8::ReturnValue<v8::Value>,
 ) {
+    count_helper(scope, "tool.cd");
     let path = args.get(0);
     if args.length() != 1 || !path.is_string() {
         throw_type_error(scope, "cd expects one directory string");

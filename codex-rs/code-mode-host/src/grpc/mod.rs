@@ -122,6 +122,7 @@ impl GrpcCodeModeHost {
             CodeModeSessionOptions {
                 cell_execution_limits: limits,
                 output_truncation,
+                report_helpers: request.report_helpers,
                 truncated_output_dir: request
                     .truncated_output_dir
                     .filter(|value| !value.is_empty())

@@ -144,6 +144,7 @@ pub(crate) struct UnifiedExecProcess {
     pub(super) terminate_notice_recorded: AtomicBool,
     // The shell may still need to replay this file after process startup returns.
     pub(crate) _shell_snapshot: Option<Arc<ShellSnapshotFile>>,
+    pub(crate) helper_receipt: StdMutex<Option<tempfile::NamedTempFile>>,
     pub(crate) skill_read_receipt: StdMutex<Option<SkillReadReceipt>>,
 }
 
@@ -214,6 +215,7 @@ impl UnifiedExecProcess {
             terminate_gate: Semaphore::new(1),
             terminate_notice_recorded: AtomicBool::new(false),
             _shell_snapshot: None,
+            helper_receipt: StdMutex::new(None),
             skill_read_receipt: StdMutex::new(None),
         }
     }
@@ -399,7 +401,39 @@ impl UnifiedExecProcess {
         self.output.cancellation_token.cancel();
     }
 
-    pub(super) fn record_skill_reads(&self) {
+    pub(super) fn record_shell_usage(
+        &self,
+        session: &crate::session::session::Session,
+        call_id: &str,
+    ) {
+        if let Some(receipt) = self
+            .helper_receipt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            // Only admit complete, catalogued helper names from the writable receipt.
+            if receipt
+                .as_file()
+                .take(1024 * 1024)
+                .read_to_end(&mut bytes)
+                .is_ok()
+            {
+                let mut counts = std::collections::BTreeMap::new();
+                for line in bytes.split_inclusive(|b| *b == b'\n') {
+                    if let Some(name) = line.strip_suffix(b"\n")
+                        && let Some((name, _)) = codex_tools::code_mode_mcp_contract::SHELL_HELPERS
+                            .iter()
+                            .find(|(known, _)| known.as_bytes() == name)
+                    {
+                        *counts.entry(format!("helper.{name}")).or_default() += 1;
+                    }
+                }
+                session.record_invocations("shell", call_id, counts);
+            }
+        }
         let receipt = self
             .skill_read_receipt
             .lock()

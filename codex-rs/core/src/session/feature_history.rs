@@ -22,7 +22,7 @@ pub(crate) struct FeatureHistory {
 
 #[derive(Default, Serialize)]
 struct Turn {
-    counts: BTreeMap<&'static str, u64>,
+    counts: BTreeMap<std::borrow::Cow<'static, str>, u64>,
     mcp: BTreeMap<String, BTreeMap<&'static str, u64>>,
     models: BTreeMap<String, Usage>,
     primary: Option<String>,
@@ -72,7 +72,7 @@ fn label(value: &str) -> String {
 
 impl Turn {
     fn count(&mut self, name: &'static str, n: u64) {
-        *self.counts.entry(name).or_default() += n;
+        *self.counts.entry(name.into()).or_default() += n;
     }
 
     fn response(&mut self, event: &RawResponseCompletedEvent) {
@@ -259,20 +259,35 @@ fn script_failure(error: &str) -> &'static str {
 }
 
 impl Session {
+    pub(crate) fn record_invocations(&self, source: &str, id: &str, counts: BTreeMap<String, u64>) {
+        if !counts.is_empty() {
+            self.services.local_agent_runtime.record_feature_use(
+                self.thread_id,
+                format!("{source}:{id}"),
+                codex_protocol::feature_use::FeatureUseEvent::Invocations { counts },
+            );
+        }
+    }
+
     pub(super) fn observe_features(
         &self,
         event: &Event,
     ) -> Option<impl Future<Output = ()> + Send + 'static> {
         let recorder = self.services.local_agent_runtime.feature_use.get()?;
         let (directory, client) = self.feature_history.destination.as_ref()?;
-        let (turn, outcome) = self.feature_history.observe(event)?;
+        let (mut turn, outcome) = self.feature_history.observe(event)?;
+        // Keep v1 snapshots readable by clients expecting flat numeric maps.
+        let mut native = (recorder.drain)(self.thread_id);
+        for (key, n) in std::mem::take(&mut native.invocations) {
+            turn.counts.insert(key.into(), n);
+        }
         let snapshot = Snapshot {
             at: crate::turn_timing::now_unix_timestamp_ms() / 1000,
             session: self.session_id().to_string(),
             thread: self.thread_id.to_string(),
             client: client.clone(),
             outcome,
-            native: (recorder.drain)(self.thread_id),
+            native,
             turn,
         };
         let directory = directory.join((snapshot.at / 86400).to_string());

@@ -45,6 +45,16 @@ export const FeatureCounts: Story = {
     await userEvent.click(canvas.getByText("Features", { exact: true }));
     await expect(await canvas.findByRole("columnheader", { name: "Descendants" })).toBeVisible();
     await expect(canvas.getByRole("row", { name: "Saved bytes 240 0" })).toBeVisible();
+    for (const name of [
+      "mcat 4 0",
+      "utils.replaceText 0 2",
+      "cd 1 0",
+      "repair 0 1",
+      "title 0 1",
+      "Badge 2 1",
+    ]) {
+      await expect(canvas.getByRole("row", { name })).toBeVisible();
+    }
   },
 };
 export const FeatureReadFailed: Story = {

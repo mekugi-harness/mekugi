@@ -212,6 +212,19 @@ outcomes separate approval decisions from tool and transport errors.
 Script failure counts use runtime results. Their categories are estimates
 based on diagnostics, not structured exception types.
 
+Invocation rows appear when used:
+
+- `helper.*` counts local [shell helpers](agent-tools.md#wrapped-session-helpers)
+  at command exit. Two runs of `mcat` in a loop count twice. A quoted name
+  or a skipped command doesn't count.
+- `js.*` counts `fs` and `utils` methods, `ui` and `ui.help`.
+- `tool.cd`, `tool.title`, `tool.repair` and `tool.schedule_wakeup` count
+  attempts, not successes. Repair means an `exec` with a parsed `recover`
+  directive. Resuming a scheduled turn does not count as another request.
+- `ui.*` counts each component tag in a valid UI block, including answers,
+  scripts, async messages and question previews. A mapped template counts
+  once per authored tag, not once per data row or screen update.
+
 Only new, settled, non-ephemeral turns are recorded, excluding internal
 sessions and private reviewers. The server writes one private snapshot per
 turn under `$CODEX_HOME/feature-use/v1` (default `~/.codex/feature-use/v1`).

@@ -43,6 +43,7 @@ impl CodeModeSessionProvider for LocalServerOutputProvider {
 
     fn default_session_options(&self) -> CodeModeSessionOptions {
         CodeModeSessionOptions {
+            report_helpers: true,
             output_truncation: CodeModeOutputTruncation::Server,
             ..CodeModeSessionOptions::default()
         }

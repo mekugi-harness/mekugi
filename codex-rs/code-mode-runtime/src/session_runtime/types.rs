@@ -99,6 +99,7 @@ pub(crate) type ToolCatalog = Arc<[Arc<codex_code_mode_protocol::EnabledToolMeta
 ///
 /// The owning session assigns the cell ID when it admits the request.
 pub(crate) struct CreateCellRequest {
+    pub(crate) report_helpers: bool,
     pub(crate) output_truncation: codex_code_mode_protocol::CodeModeOutputTruncation,
     pub(crate) enabled_tools: ToolCatalog,
     pub(crate) tool_preloads: &'static [crate::ToolPreload],

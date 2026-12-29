@@ -20,7 +20,7 @@ fn normalize_request_user_input_rejects_invalid(value: serde_json::Value, expect
 #[test]
 fn normalize_request_user_input_accepts_text_and_ui_previews() {
     let value = json!({"questions":[
-        {"question":"Describe it"},
+        {"question":"Describe it","body_ui":"<Row><Badge>marker</Badge></Row>"},
         {"question":"Which?", "options":[
             {"label":"A", "preview_ui":"<Metric label=\"Latency\" value={12} unit=\"ms\"/>"},
             {"label":"B","recommended":true,"preview":"diff"}
@@ -28,6 +28,15 @@ fn normalize_request_user_input_accepts_text_and_ui_previews() {
     ]});
     let args: RequestUserInputToolArgs = serde_json::from_value(value).unwrap();
     let normalized = normalize_request_user_input_tool_args(args).unwrap();
+    assert_eq!(
+        normalized.invocations,
+        [
+            ("ui.Metric".into(), 1),
+            ("ui.Row".into(), 1),
+            ("ui.Badge".into(), 1)
+        ]
+        .into()
+    );
     let options = normalized.questions[1].options.as_ref().unwrap();
     assert_eq!(options[0].label, "A");
     match &options[0].preview {

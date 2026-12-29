@@ -73,8 +73,27 @@ fn emit_arg_error(tool: &str, err: &str, exit_code: i32) -> i32 {
     exit_code
 }
 
+// A single append per process also covers loops, pipelines and nested mrun.
+// Missing or stale receipts must not affect the command.
+fn record_helper(name: &'static str) {
+    if let Some(path) = std::env::var_os("MEKUGI_HELPER_RECEIPT") {
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        if let Ok(mut file) = options.append(true).open(path)
+            && file.metadata().is_ok_and(|m| m.is_file())
+        {
+            let _ = file.write_all(format!("{name}\n").as_bytes());
+        }
+    }
+}
+
 /// Execute `mcat` with process arguments, streaming stdout directly and returning its exit code.
 pub fn run_mcat_main() -> i32 {
+    record_helper("mcat");
     let args = match cli_args() {
         Ok(args) => args,
         Err(err) => return emit_arg_error("mcat", &err, 1),
@@ -92,6 +111,7 @@ pub fn run_mcat_main() -> i32 {
 
 /// Execute `mfinspect` with process arguments, writing stdout/stderr and returning its exit code.
 pub fn run_mfinspect_main() -> i32 {
+    record_helper("mfinspect");
     let args = match cli_args() {
         Ok(args) => args,
         Err(err) => return emit_arg_error("mfinspect", &err, 1),
@@ -101,6 +121,7 @@ pub fn run_mfinspect_main() -> i32 {
 
 /// Execute `msymbol` with process arguments, writing stdout/stderr and returning its exit code.
 pub fn run_msymbol_main() -> i32 {
+    record_helper("msymbol");
     let args = match cli_args() {
         Ok(args) => args,
         Err(err) => return emit_arg_error("msymbol", &err, 1),
@@ -110,6 +131,7 @@ pub fn run_msymbol_main() -> i32 {
 
 /// Execute `mrun` with process arguments, writing stdout/stderr and returning its exit code.
 pub fn run_mrun_main() -> i32 {
+    record_helper("mrun");
     let args = match cli_args() {
         Ok(args) => args,
         Err(err) => return emit_arg_error("mrun", &err, 2),
@@ -119,6 +141,7 @@ pub fn run_mrun_main() -> i32 {
 
 /// Execute `mchanges` with process arguments, writing stdout/stderr and returning its exit code.
 pub fn run_mchanges_main() -> i32 {
+    record_helper("mchanges");
     let args = match cli_args() {
         Ok(args) => args,
         Err(err) => return emit_arg_error("mchanges", &err, 2),

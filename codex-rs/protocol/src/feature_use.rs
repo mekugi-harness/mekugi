@@ -20,6 +20,9 @@ pub enum FeatureUseEvent {
         bytes: u64,
         tokens: u64,
     },
+    Invocations {
+        counts: std::collections::BTreeMap<String, u64>,
+    },
     ResetCompleted,
     SelfResetRequested {
         #[serde(default)]
@@ -97,6 +100,8 @@ pub enum FeatureUseEvent {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct FeatureUseCounts {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub invocations: std::collections::BTreeMap<String, u64>,
     pub output_deduplication_bytes: u64,
     pub output_deduplication_tokens: u64,
     pub compactions: u64,

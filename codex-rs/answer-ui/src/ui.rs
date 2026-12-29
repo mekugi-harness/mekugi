@@ -33,6 +33,7 @@ const TEMPLATE_ROW: &str = "#row";
 // environment and all work allowances for the lifetime of the block.
 #[derive(Default)]
 struct Program {
+    invocations: BTreeMap<String, u64>,
     declared: BTreeSet<String>,
     setters: BTreeMap<String, String>,
     state: BTreeMap<String, Value>,
@@ -51,9 +52,21 @@ struct Compiler<'a> {
 /// Compile the contents of one mekugi-ui fence, without the fence delimiters.
 /// The returned JSON fits in the figure transport and a single Markdown line.
 pub fn compile_ui(source: &str) -> Result<String, String> {
+    compile_ui_counted(source, &mut BTreeMap::new())
+}
+
+/// Count authored components only after the complete block passes validation.
+pub fn compile_ui_counted(
+    source: &str,
+    counts: &mut BTreeMap<String, u64>,
+) -> Result<String, String> {
     let mut compiler = StreamingCompiler::default();
     compiler.ingest(source)?;
-    compiler.finish()
+    let view = compiler.finish()?;
+    for (key, n) in compiler.program.invocations {
+        *counts.entry(key).or_default() += n;
+    }
+    Ok(view)
 }
 
 /// Recover the last usable prefix of an interrupted or invalid block.

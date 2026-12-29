@@ -44,10 +44,11 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
                 )));
             };
             let args: SendMessageToUserAsyncArgs = parse_arguments(&arguments)?;
-            let message = args
-                .into_message()
+            let (message, counts) = args
+                .into_counted_message()
                 .map_err(FunctionCallError::RespondToModel)?;
 
+            session.record_invocations("async", &call_id, counts);
             let item = TurnItem::AgentMessage(AgentMessageItem {
                 moderation: None,
                 id: call_id,

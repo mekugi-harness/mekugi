@@ -64,6 +64,10 @@ impl CodeModeExecuteHandler {
             session,
             turn: Arc::clone(&step_context.turn),
         };
+        if args.recover.is_some() {
+            exec.session
+                .record_invocations("repair", &call_id, [("tool.repair".into(), 1)].into());
+        }
         let service = &exec.session.services.code_mode_service;
         let mut attempt = match service
             .recovery
