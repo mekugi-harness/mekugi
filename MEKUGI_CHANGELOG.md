@@ -333,7 +333,11 @@ git diff rust-v0.173.0 HEAD
   or custom serializers. It uses the existing v1 figure transport with
   type `ui`; older clients can still read surrounding text. Each source
   and compiled block is limited to 64 KiB. JSX includes mapped child
-  templates, composable cards and native data components. Timelines,
+  templates, composable cards and native data components. Conditional
+  children use inert `If` nodes. Clients must select the active branch
+  before rendering. Select and Tabs keep scalar options with optional
+  display labels. Code Mode resolves substitutions in JSX text and
+  quoted attributes as data, not markup. Timelines,
   diagrams, checks and measurements share the v1 display contracts.
   JSX `Metrics` defaults an omitted title to “Metrics” so existing v1
   consumers still receive a titled display.
