@@ -433,7 +433,7 @@ icon and sharing pin and unread state.
 - **External MCP and figures overrides**: pass `--acp-mcp-url URL` (with
   optional `--acp-mcp-token-file PATH`) to connect `agy` to an external
   `mekugi-mcp` server instead of the built-in helper, and `--acp-figure-dir PATH`
-  to override the local directory served by `/api/acp/figures/`.
+  to override the directory for receipts and historical figure files.
 
 ### Feature scope compared to native Codex
 

@@ -117,7 +117,7 @@ struct AppServerArgs {
     )]
     code_mode_mcp_listen: String,
 
-    /// Directory where `--code-mode-mcp` persists frozen UI JSON files.
+    /// Directory where `--code-mode-mcp` stores execution receipts.
     #[arg(long = "code-mode-mcp-figure-dir", value_name = "DIR", hide = true)]
     code_mode_mcp_figure_dir: Option<PathBuf>,
 

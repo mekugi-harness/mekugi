@@ -142,8 +142,6 @@ export interface AcpProjectionState {
   seq: number;
 }
 
-const STANDALONE_FIGURE_LINK_RE =
-  /^[ \t]*(?:[-*+][ \t]+)?\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
 const STANDALONE_FIGURE_TAG_RE = /^[ \t]*<MekugiFigure\s+([^>]*?)\/>[ \t]*\r?$/;
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -232,12 +230,6 @@ function parseStandaloneFigureLine(
   const lineEnd = nl === -1 ? source.length : nl + 1;
   const line = nl === -1 ? source.slice(lineStart) : source.slice(lineStart, nl);
 
-  const linkMatch = STANDALONE_FIGURE_LINK_RE.exec(line);
-  if (linkMatch) {
-    const label = linkMatch[1].trim() || undefined;
-    return { end: lineEnd, id: linkMatch[2], label };
-  }
-
   const tagMatch = STANDALONE_FIGURE_TAG_RE.exec(line);
   if (tagMatch) {
     const attrs = new Map<string, string>();
@@ -266,11 +258,7 @@ function isFigureFenceInfo(info: string): boolean {
 }
 
 export function parseAcpFigureSegments(source: string): AcpTextSegment[] {
-  if (
-    !source.includes("mekugi:figure/") &&
-    !source.includes("<MekugiFigure") &&
-    !source.includes("mekugi-figure")
-  ) {
+  if (!source.includes("<MekugiFigure") && !source.includes("mekugi-figure")) {
     return source.trim() ? [{ kind: "markdown", text: source }] : [];
   }
 
@@ -508,7 +496,6 @@ export function detectCodeModeCell(
   const stdout = parsedCodeModeOut.outputText;
   const stderr = parsedOut.stderr;
   const exitCode = parsedOut.exitCode;
-  const figures = parsedCodeModeOut.figures.length ? parsedCodeModeOut.figures : undefined;
 
   if (isWait) {
     const cellId =
@@ -534,7 +521,6 @@ export function detectCodeModeCell(
       durationMs: parsedCodeModeOut.durationMs,
       scriptFailed: parsedCodeModeOut.scriptFailed || undefined,
       errorText: parsedCodeModeOut.errorText,
-      figures,
       summary: cellId ? `wait(${cellId})` : title || "wait",
     };
   }
@@ -550,7 +536,6 @@ export function detectCodeModeCell(
     durationMs: parsedCodeModeOut.durationMs,
     scriptFailed: parsedCodeModeOut.scriptFailed || undefined,
     errorText: parsedCodeModeOut.errorText,
-    figures,
   };
 }
 
@@ -2154,11 +2139,6 @@ export function projectAcpTranscript(
           running,
           values: projected.values,
         });
-        for (const fig of item.codeMode.figures ?? []) {
-          if (embeddedFigureIds.has(fig.id)) continue;
-          embeddedFigureIds.add(fig.id);
-          pushFigureById(`${item.toolCallId}:fig:${fig.id}`, turnId, fig.id, fig.label);
-        }
         continue;
       }
 

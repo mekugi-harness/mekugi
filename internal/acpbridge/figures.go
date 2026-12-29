@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"html"
 	"io"
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"time"
+
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
 )
 
 const (
@@ -17,6 +22,44 @@ const (
 )
 
 var figureIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
+
+// Import only standalone links from persisted answers, not examples in
+// fenced code or ordinary inline links. Live replies never use this path.
+var savedFigureLine = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+][ \t]+)?(\[([^\]\r\n]*)\]\(mekugi:figure/([A-Za-z0-9_-]{4,64})\))[ \t]*\r?$`)
+
+func importFigureLinks(text string) string {
+	matches := savedFigureLine.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var out strings.Builder
+	start := 0
+	_ = ast.Walk(parser.New().Parse([]byte(text)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if _, ok := n.(*ast.Link); !entering || !ok {
+			return ast.WalkContinue, nil
+		}
+		for len(matches) > 0 && matches[0][2] < n.Pos() {
+			matches = matches[1:]
+		}
+		if len(matches) == 0 {
+			return ast.WalkStop, nil
+		}
+		if m := matches[0]; m[2] == n.Pos() {
+			label := html.EscapeString(text[m[4]:m[5]])
+			id := text[m[6]:m[7]]
+			out.WriteString(text[start:m[0]])
+			out.WriteString(`<MekugiFigure id="` + id + `" label="` + label + `" />`)
+			start = m[1]
+			matches = matches[1:]
+		}
+		return ast.WalkContinue, nil
+	})
+	if start == 0 {
+		return text
+	}
+	out.WriteString(text[start:])
+	return out.String()
+}
 
 // ServeFigure serves a validated Mekugi figure JSON payload from the local
 // FigureDir or, on miss, from the optional configured FigureUpstreamURL.

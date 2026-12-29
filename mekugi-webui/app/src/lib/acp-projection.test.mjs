@@ -32,28 +32,7 @@ afterEach(() => {
   globalThis.fetch = origFetch;
 });
 
-test("parseAcpFigureSegments extracts standalone mekugi:figure links and keeps surrounding markdown", () => {
-  const input = [
-    "Here is the benchmark comparison:",
-    "",
-    "[Figure: Build Latency](mekugi:figure/fig_abc-1234)",
-    "",
-    "And a second chart:",
-    "  [Throughput](mekugi:figure/tput_9999)  ",
-    "Done.",
-  ].join("\n");
-
-  const segments = parseAcpFigureSegments(input);
-  assert.deepEqual(segments, [
-    { kind: "markdown", text: "Here is the benchmark comparison:" },
-    { kind: "figure", id: "fig_abc-1234", label: "Figure: Build Latency" },
-    { kind: "markdown", text: "And a second chart:" },
-    { kind: "figure", id: "tput_9999", label: "Throughput" },
-    { kind: "markdown", text: "Done." },
-  ]);
-});
-
-test("parseAcpFigureSegments ignores figure links inside fenced code blocks and supports inline mekugi-figure fences", () => {
+test("parseAcpFigureSegments ignores figure tags inside fenced code blocks and supports inline mekugi-figure fences", () => {
   const figJson = JSON.stringify({
     version: 1,
     type: "bar",
@@ -63,7 +42,7 @@ test("parseAcpFigureSegments ignores figure links inside fenced code blocks and 
   const input = [
     "Example syntax:",
     "```markdown",
-    "[Figure: Ignored](mekugi:figure/ignore_1234)",
+    "<MekugiFigure id='ignore_1234' label='Figure: Ignored' />",
     "```",
     "```mekugi-figure",
     figJson,
@@ -136,7 +115,7 @@ test("applyAcpSessionUpdate projects thought, tool_call, tool_call_update, plan,
   });
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: "[Figure: Suite](mekugi:figure/suite_01)" },
+    content: { type: "text", text: "<MekugiFigure id='suite_01' label='Figure: Suite' />" },
   });
 
   state = applyAcpSessionUpdate(state, {
@@ -219,7 +198,7 @@ test("ACP recognizes ui.help but does not fold a view publication into help", ()
   }
 });
 
-test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell commands, patches, script failures, and emitted figures like Codex", () => {
+test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell commands, patches, and script failures like Codex", () => {
   let state = createAcpProjectionState();
   state = appendAcpUserMessage(state, "Check repo and visualize");
 
@@ -287,26 +266,7 @@ test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell 
       "Wall time: 0.0250 seconds\nScript failed:\nTypeError: fs.readText is not a function\n    at exec_main.mjs:1:4\nOutput:\nScript error:\nTypeError: fs.readText is not a function",
   });
 
-  // 6. Emitted figure not embedded in assistant reply -> inline figure entry fallback
-  state = applyAcpSessionUpdate(state, {
-    sessionUpdate: "tool_call",
-    toolCallId: "tc-fig",
-    title: "MCP Tool exec",
-    kind: "execute",
-    status: "completed",
-    rawInput: {
-      Arguments: { code: 'figure({ type: "bar", title: "Sizes", items: [] });' },
-      ServerName: "mekugi-devbox",
-      ToolName: "exec",
-    },
-    rawOutput:
-      "Wall time: 0.0800 seconds\nScript completed\nOutput:\n[figure: bar]\nFigure saved. Embed it in your reply on its own line as [Figure: Sizes](mekugi:figure/fig_abc12345).",
-  });
-
-  const figJson = '{"version":1,"type":"bar","title":"Sizes","items":[{"label":"A","value":1}]}';
-  const entries = projectAcpToEntries(state, {
-    fig_abc12345: { status: "ready", raw: figJson },
-  });
+  const entries = projectAcpToEntries(state, {});
 
   const listEntry = entries.find((e) => e.itemId === "tc-list");
   assert.equal(listEntry?.values?.[0]?.verb, "Call");
@@ -335,13 +295,6 @@ test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell 
   assert.equal(failEntry?.values?.[0]?.verb, "Error");
   assert.equal(failEntry?.values?.[0]?.label, "exec script failed");
   assert.ok(failEntry?.values?.[0]?.tail?.some((l) => l.includes("fs.readText")));
-
-  const figExecEntry = entries.find((e) => e.itemId === "tc-fig");
-  assert.equal(figExecEntry?.values?.[0]?.verb, "Run JavaScript");
-  assert.equal(figExecEntry?.values?.[0]?.label, undefined);
-  assert.equal(figExecEntry?.values?.[0]?.tail, undefined);
-  const inlineFig = entries.find((e) => e.kind === "figure");
-  assert.equal(inlineFig?.text, figJson);
 });
 
 test("projectAcpToEntries guards against false figure extraction, third-party exec tools, truncated script errors, and commented calls", () => {
@@ -361,7 +314,7 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
     rawOutput: "index.html",
   });
 
-  // 2) Arbitrary stdout mentioning `[Figure: ...](mekugi:figure/...)` must NOT emit inline figure cards.
+  // 2) Arbitrary stdout mentioning a figure tag must NOT emit inline figure cards.
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "tool_call",
     toolCallId: "tc-cat-fig",
@@ -373,7 +326,7 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
       Arguments: { code: 'await tools.exec_command({ cmd: "cat notes.md" });' },
     },
     rawOutput:
-      "Wall time: 0.02 seconds\nScript completed\nOutput:\nExample link: [Figure: Demo](mekugi:figure/fig_fake99)",
+      "Wall time: 0.02 seconds\nScript completed\nOutput:\nExample link: <MekugiFigure id='fig_fake99' label='Figure: Demo' />",
   });
 
   // 3) scriptFailed preserves errorText even when stdout has >12 lines.
@@ -779,7 +732,7 @@ test("projectAcpToEntries projects thoughts with first-line label, figures, code
     sessionUpdate: "agent_message_chunk",
     content: {
       type: "text",
-      text: "Done.\n\n[Figure: Latency](mekugi:figure/fig_1)\n\nStreaming tail...",
+      text: "Done.\n\n<MekugiFigure id='fig_1' label='Figure: Latency' />\n\nStreaming tail...",
     },
   });
 
@@ -1668,7 +1621,7 @@ test("projectAcpTranscript projects native mekugiItems through stream itemToEntr
     {
       kind: "assistant",
       id: "a-1",
-      text: "Here is the figure:\n\n[Figure: Dup](mekugi:figure/fig_embedded123456)",
+      text: "Here is the figure:\n\n<MekugiFigure id='fig_embedded123456' label='Figure: Dup' />",
     },
   ]);
 
@@ -2036,7 +1989,7 @@ test("ACP keeps a provisional view after a standalone figure and across tool upd
     generation: 1,
     sequence: 1,
     streaming: true,
-    content: { type: "text", text: "[Chart](mekugi:figure/fig_abcd1234)\n" },
+    content: { type: "text", text: "<MekugiFigure id='fig_abcd1234' label='Chart' />\n" },
     ui: { revision: 1, start: 0, remove: 0, insert: view },
   };
   let state = applyAcpSessionUpdate(createAcpProjectionState(), update);

@@ -336,33 +336,7 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
             .any(|b| b["type"] == "image" && b["mimeType"] == "image/png"),
         "expected MCP image content block in exec response: {content_blocks:?}"
     );
-    assert!(
-        text.contains(
-            "Figure saved. Embed it in your reply on its own line as [Figure](mekugi:figure/fig_"
-        ),
-        "missing saved figure link in output: {text}"
-    );
-
-    // Extract figure id and verify persisted JSON + GET /figures/{id}.
-    let fig_prefix = "mekugi:figure/";
-    let start = text.find(fig_prefix).unwrap() + fig_prefix.len();
-    let end = text[start..].find(')').unwrap() + start;
-    let fig_id = &text[start..end];
-    assert!(figure_dir.join(format!("{fig_id}.json")).is_file());
-
-    let fig_resp = client
-        .get(format!("{base_url}/figures/{fig_id}"))
-        .header("authorization", "Bearer secret-tok")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(fig_resp.status(), StatusCode::OK);
-    let fig_val: Value = fig_resp.json().await.unwrap();
-    assert_eq!(fig_val["type"], "ui");
-    assert_eq!(
-        fig_val["nodes"][0]["children"][0]["props"]["value"],
-        "Built-in Check"
-    );
+    assert_eq!(text.matches("[figure: ui]").count(), 1);
 
     // Verify POST /receipts/lookup auth, miss, and structured ops hit.
     let unauth_receipt = client
@@ -418,12 +392,15 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
             .any(|it| it["type"] == "imageView" && it["path"] == "dot.png"),
         "expected imageView for dot.png: {items:?}"
     );
-    let expected_fig_item_id = format!("code-mode-figure:{fig_id}");
-    assert!(
-        items.iter().any(|it| it["type"] == "functionCallOutput"
-            && it["id"] == expected_fig_item_id
-            && it["name"] == "figure"),
-        "expected figure functionCallOutput: {items:?}"
+    let figure = items
+        .iter()
+        .find(|it| it["type"] == "functionCallOutput" && it["name"] == "figure")
+        .unwrap();
+    let fig_val: Value = serde_json::from_str(figure["output"].as_str().unwrap()).unwrap();
+    assert_eq!(fig_val["type"], "ui");
+    assert_eq!(
+        fig_val["nodes"][0]["children"][0]["props"]["value"],
+        "Built-in Check"
     );
 
     let code = r#"
@@ -510,6 +487,25 @@ text(await tools.request_user_input_async({questions:[{question:"Deploy?"}]}));
     // A delivery failure must not strand a running cell or hide its output.
     std::fs::rename(figure_dir.join("receipts"), figure_dir.join("previous")).unwrap();
     std::fs::write(figure_dir.join("receipts"), "").unwrap();
+    let (_, _, view) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({"jsonrpc":"2.0","id":70,"method":"tools/call","params":{
+            "name":"exec","arguments":{"code":"ui`<Text>Delivery check</Text>`;"}
+        }}),
+    )
+    .await;
+    assert_eq!(view["result"]["isError"], true, "{view}");
+    assert!(
+        view["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Receipt delivery failed:"),
+        "{view}"
+    );
     let (_, _, body) = post_mcp(
         &client,
         &mcp_url,
