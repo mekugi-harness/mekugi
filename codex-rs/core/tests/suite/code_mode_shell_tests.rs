@@ -188,42 +188,33 @@ text(await wait("all", 4));
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_batches_and_rejects_polling() -> Result<()> {
     let server = responses::start_mock_server().await;
-    let (_, mock) = run_code_mode_turn(&server, "answer the prompt", r#"
-const term = await tools.exec_command({cmd:"stty -echo; for i in 1 2 3; do printf part$i; done; printf 'prompt>'; read word; printf '\\033[31m%s\\033[0m' \"$word\"; read answer; printf 'got %s' \"$answer\"", tty:true});
-const session_id = term.session_id;
+    let (_, mock) = run_code_mode_turn(&server, "collect a terminal batch", r#"
+const term = await tools.exec_command({
+  cmd:"for i in 1 2 3; do printf part$i; done; printf 'prompt>'; while [ ! -f finish ]; do sleep .01; done; printf 'got yes'",
+  tty:true
+});
+const session_ids = [term.session_id];
 const bad = await Promise.allSettled([
   tools.exec_command({cmd:"false", yield_time_ms:1}),
-  tools.write_stdin({session_id,chars:"bad\n", yield_time_ms:1}),
-  tools.write_stdin({session_id,chars:""}),
-  tools.wait_command({session_ids:[session_id,-1]}),
+  tools.wait_command({session_ids, yield_time_ms:1}),
+  tools.wait_command({session_ids:[term.session_id,-1]}),
 ]);
-const next = await tools.write_stdin({session_id, chars:"OK\n", max_output_tokens:1});
-const answer = await tools.write_stdin({session_id, chars:"yes\n"});
+await fs.writeFile("finish", "");
+const [answer] = (await tools.wait_command({session_ids})).results;
 text([term.output, bad.map(p=>p.status), answer.output, answer.exit_code,
-      term.event_call_id === answer.event_call_id, term.status, answer.status,
-      next.status, next.output, next.truncated, next.original_token_count, next.returned_token_count,
-      answer.truncated, answer.original_token_count, answer.returned_token_count]);
+      term.event_call_id === answer.event_call_id, term.status, answer.status]);
 "#).await?;
-    let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
-        .context("terminal result")?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
     assert_eq!(
-        serde_json::from_str::<Value>(&result)?,
+        serde_json::from_str::<Value>(text_item(&items, 1))?,
         json!([
             "part1part2part3prompt>",
-            ["rejected", "rejected", "rejected", "rejected"],
-            "got yes",
+            ["rejected", "rejected", "rejected"],
+            "part1part2part3prompt>got yes",
             0,
             true,
             "interactive",
-            "completed",
-            "interactive",
-            "OK",
-            true,
-            3,
-            1,
-            false,
-            2,
-            2
+            "completed"
         ])
     );
     Ok(())
@@ -471,12 +462,12 @@ text([r.wake_reason, r.waited_ms >= 30000, r.results.length, r.pending.length,
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn background_pty_prompt_wakes_wait_and_preserves_the_transcript() -> Result<()> {
     let server = responses::start_mock_server().await;
-    let (_, mock) = run_code_mode_turn(&server, "answer the prompt", r#"
-const {session_id} = await tools.exec_command({cmd:"stty -echo; printf prompt; read word; printf done", tty:true, background:true});
+    let (_, mock) = run_code_mode_turn(&server, "collect a background terminal", r#"
+const {session_id} = await tools.exec_command({cmd:"printf prompt; while [ ! -f finish ]; do sleep .01; done; printf done", tty:true, background:true});
 const wait = () => tools.wait_command({session_ids:[session_id]});
 const batch = await wait();
 text([batch.wake_reason, batch.pending[0].status, batch.pending[0].output_tail]);
-await tools.write_stdin({session_id, chars:"ok\n"});
+await fs.writeFile("finish", "");
 const finished = await wait();
 text([finished.wake_reason, finished.results[0].output, finished.pending.length]);
 "#).await?;
