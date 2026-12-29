@@ -43,6 +43,7 @@
     ondetails,
     onchanges,
     hasSavedChange,
+    responseCopy,
     onjump,
   }: {
     entry: Entry;
@@ -59,6 +60,7 @@
     ondetails?: () => unknown;
     onchanges?: (paths: string[]) => void;
     hasSavedChange?: (paths: string[]) => boolean;
+    responseCopy?: string;
     onjump?: (target: { turnId?: string; itemId?: string; seq: number }) => void;
   } = $props();
 
@@ -424,6 +426,7 @@
               ui={entry.ui}
               streaming={entry.running}
               codeHeaders={!activeTurn && !entry.running}
+              copyText={responseCopy}
             /></Message.Content
           >
         </Message.Root>

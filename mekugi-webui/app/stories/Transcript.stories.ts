@@ -85,7 +85,10 @@ export const Empty: Story = { args: { entries: [] } };
 export const Exchange: Story = {
   async play({ canvas }) {
     await expect(canvas.getByRole("button", { name: "Copy message" })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Copy response" })).toBeVisible();
+    const copyResponse = canvas.getByRole("button", { name: "Copy response" });
+    await expect(copyResponse).toBeVisible();
+    const lastItem = canvas.getByText(/Offline threads/).closest("li");
+    await expect(lastItem?.contains(copyResponse)).toBe(true);
     await expect(canvas.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
   },
 };
@@ -134,6 +137,11 @@ export const CodeBlock: Story = {
         text: "Keep the last successful list:\n\n```ts\nconst visible = current ?? previous;\n```",
       },
     ],
+  },
+  async play({ canvas }) {
+    const copyResponse = canvas.getByRole("button", { name: "Copy response" });
+    await expect(copyResponse).toBeVisible();
+    await expect(copyResponse.closest("pre")).toBeNull();
   },
 };
 export const Streaming: Story = {

@@ -1193,9 +1193,14 @@
       : undefined}
   {@const response =
     !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
+  {@const inlineResponseCopy =
+    !!response &&
+    !entry.traffic &&
+    (entry.kind === "text" || entry.kind === "final" || entry.kind === "assistant")}
+  {@const rowResponse = inlineResponseCopy ? "" : response}
   {@const userText = user && entry.text?.trim() ? entry.text : ""}
   {@const stamp = row.at && preferences.timestamps !== "off"}
-  {@const footer = !!response && !row.continues}
+  {@const footer = !!rowResponse && !row.continues}
   {@const inspect = openChanges
     ? () => onchanges?.(editPaths)
     : details
@@ -1262,6 +1267,7 @@
       {workspace}
       {onchanges}
       {hasSavedChange}
+      responseCopy={inlineResponseCopy ? response : undefined}
       ondetails={inspect}
       onjump={jumpToEntry}
     />
@@ -1270,7 +1276,7 @@
         <FollowUps group={entry.followUps} onsend={followUp.send} onedit={followUp.edit} />
       {/key}
     {/if}
-    {#if (!row.work && inspect) || response || userText || stamp}
+    {#if (!row.work && inspect) || rowResponse || userText || stamp}
       <div
         class={[
           "flex items-center gap-1",
@@ -1279,7 +1285,7 @@
           row.work && "self-center max-sm:col-[2/-1] max-sm:mt-0.5",
           footer
             ? ["col-span-full mt-1 flex-wrap", stamp ? "@min-[54rem]:-ml-2" : "-ml-2"]
-            : response
+            : rowResponse
               ? "ml-2 self-center has-[.text-negative]:col-span-full has-[.text-negative]:flex-wrap max-sm:col-span-full max-sm:mt-0.5 max-sm:ml-0 max-sm:flex-wrap"
               : !user &&
                 !row.work && [
@@ -1299,7 +1305,7 @@
             {row.at}
           </time>
         {/if}
-        {#if response}<ResponseCopy text={response} variant="inline" />{/if}
+        {#if rowResponse}<ResponseCopy text={rowResponse} variant="inline" />{/if}
         {#if userText}
           <ResponseCopy
             text={userText}

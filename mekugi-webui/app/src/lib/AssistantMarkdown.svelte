@@ -4,6 +4,7 @@
   import { createAssistantBlocksParser } from "./markdown";
   import Markdown from "./Markdown.svelte";
   import FigureView from "./FigureView.svelte";
+  import ResponseCopy from "./ResponseCopy.svelte";
 
   let {
     text,
@@ -13,6 +14,7 @@
     quiet,
     streaming,
     codeHeaders,
+    copyText,
     context,
   }: {
     text: string;
@@ -22,6 +24,7 @@
     quiet?: boolean;
     streaming?: boolean;
     codeHeaders?: boolean;
+    copyText?: string;
     context?: Env;
   } = $props();
   const parseBlocks = createAssistantBlocksParser();
@@ -34,6 +37,8 @@
 </script>
 
 {#if parts}
+  {@const lastPart = parts.at(-1)}
+  {@const endsWithView = !!lastPart && "view" in lastPart}
   <div class="grid min-w-0 grid-cols-1 gap-4">
     {#each parts as part, i (i)}
       {#if "view" in part}
@@ -45,12 +50,18 @@
           {itemId}
           {streaming}
           {codeHeaders}
+          copyText={i === parts.length - 1 ? copyText : undefined}
           {breaks}
           {quiet}
         />
       {/if}
     {/each}
   </div>
+  {#if copyText && endsWithView}
+    <div class="mt-1 -ml-2 flex items-center gap-1">
+      <ResponseCopy text={copyText} variant="inline" />
+    </div>
+  {/if}
 {:else}
-  <Markdown {text} {quiet} {breaks} {itemId} {streaming} {codeHeaders} {context} />
+  <Markdown {text} {quiet} {breaks} {itemId} {streaming} {codeHeaders} {copyText} {context} />
 {/if}

@@ -44,9 +44,12 @@ export const chip =
 export const followUpChip =
   "inline-flex min-h-9 max-w-full items-center gap-2 rounded-full bg-raised px-3.5 py-1.5 text-left text-sm font-medium text-ink outline-none transition-colors hover:enabled:bg-active focus-visible:bg-active aria-expanded:bg-active disabled:cursor-default disabled:text-muted pointer-coarse:min-h-11 max-sm:min-h-11";
 
+const actionSurface =
+  "size-7 shrink-0 items-center justify-center rounded-control outline-none transition-colors hover:bg-active hover:text-ink focus-visible:bg-active focus-visible:text-ink max-sm:size-11 pointer-coarse:size-11";
+
 // Transcript actions remain visible and directly reachable.
-export const rowAction =
-  "flex size-7 shrink-0 items-center justify-center rounded-control outline-none transition-colors hover:bg-active hover:text-ink focus-visible:bg-active focus-visible:text-ink max-sm:size-11 pointer-coarse:size-11";
+export const rowAction = `flex ${actionSurface}`;
+export const inlineRowAction = `inline-flex align-middle ${actionSurface}`;
 
 // Empty sections use quiet spacing rather than another frame.
 export const emptyBox = "py-2.5 text-muted";

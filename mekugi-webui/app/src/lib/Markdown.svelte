@@ -25,6 +25,7 @@
     breaks = false,
     userMessage = false,
     codeHeaders = false,
+    copyText,
     spans,
     context,
   }: {
@@ -36,6 +37,7 @@
     breaks?: boolean;
     userMessage?: boolean;
     codeHeaders?: boolean;
+    copyText?: string;
     spans?: import("./protocol").Entry["spans"];
     context?: import("markdown-it").Env;
   } = $props();
@@ -49,6 +51,7 @@
   const imageStream = getContext<(() => MarkdownImages) | undefined>(markdownImages);
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
   let linkError = $state<string>();
+  let inlineCopyAttached = $state(false);
   let selectedImage = $state<{ path: string; trigger: HTMLElement }>();
   function closeImage() {
     selectedImage?.trigger.focus({ preventScroll: true });
@@ -121,6 +124,94 @@
     });
     return () => {
       cleanup.forEach((remove) => remove());
+    };
+  };
+  const inlineBlockTags = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6"]);
+  const containerTags = new Set(["UL", "OL", "BLOCKQUOTE"]);
+  const blockTags = new Set([
+    "P",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "UL",
+    "OL",
+    "LI",
+    "BLOCKQUOTE",
+    "PRE",
+    "DIV",
+    "TABLE",
+    "HR",
+    "SECTION",
+    "ARTICLE",
+  ]);
+  function lastSignificantChild(el: Element): Node | null {
+    for (let child = el.lastChild; child; child = child.previousSibling) {
+      if (child.nodeType === Node.TEXT_NODE && !child.textContent?.trim()) continue;
+      if (child.nodeType === Node.COMMENT_NODE) continue;
+      return child;
+    }
+    return null;
+  }
+  function findTrailingInlineTarget(root: HTMLElement): HTMLElement | null {
+    let current: Element | null = root.lastElementChild;
+    while (current) {
+      const tag = current.tagName;
+      if (containerTags.has(tag)) {
+        current = current.lastElementChild;
+        continue;
+      }
+      if (tag === "LI") {
+        const last = lastSignificantChild(current);
+        if (!last) return null;
+        if (last.nodeType === Node.ELEMENT_NODE && blockTags.has((last as Element).tagName)) {
+          current = last as Element;
+          continue;
+        }
+        return current as HTMLElement;
+      }
+      if (inlineBlockTags.has(tag)) {
+        const last = lastSignificantChild(current);
+        if (!last) return null;
+        if (
+          last.nodeType === Node.ELEMENT_NODE &&
+          ((last as Element).hasAttribute("data-markdown-image") ||
+            (last as Element).hasAttribute("data-display") ||
+            (last as Element).tagName === "IMG")
+        ) {
+          return null;
+        }
+        return current as HTMLElement;
+      }
+      return null;
+    }
+    return null;
+  }
+  const trailingCopy = (rendered: string, textToCopy?: string) => (node: HTMLElement) => {
+    void rendered;
+    if (!textToCopy) {
+      inlineCopyAttached = false;
+      return;
+    }
+    const target = findTrailingInlineTarget(node);
+    if (!target) {
+      inlineCopyAttached = false;
+      return;
+    }
+    const holder = document.createElement("span");
+    holder.className = "ml-0.5 inline-flex items-center align-middle select-none";
+    target.append(holder);
+    const button = mount(ResponseCopy, {
+      target: holder,
+      props: { text: textToCopy, variant: "inline-end" },
+    });
+    inlineCopyAttached = true;
+    return () => {
+      void unmount(button);
+      holder.remove();
+      inlineCopyAttached = false;
     };
   };
   // File-shaped spans become links once the workspace confirms a regular
@@ -235,9 +326,15 @@
     {@attach images(html, itemId, streaming)}
     {@attach candidates(html)}
     {@attach links}
+    {@attach trailingCopy(html, copyText)}
   >
     {@html html}
   </div>
+  {#if copyText && !inlineCopyAttached}
+    <div class="mt-1 -ml-2 flex items-center gap-1">
+      <ResponseCopy text={copyText} variant="inline" />
+    </div>
+  {/if}
   {#if linkError}<p class="mt-2 text-small text-negative" role="alert">{linkError}</p>{/if}
 {/if}
 

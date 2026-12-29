@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import Icon from "./ui/Icon.svelte";
-  import { rowAction } from "./ui/styles";
+  import { inlineRowAction, rowAction } from "./ui/styles";
 
   let {
     text,
@@ -11,7 +11,7 @@
     resolveText,
   }: {
     text: string;
-    variant: "inline" | "code";
+    variant: "inline" | "inline-end" | "code";
     label?: string;
     copied?: string;
     resolveText?: () => Promise<string>;
@@ -49,18 +49,28 @@
 </script>
 
 {#snippet status()}
-  <p role="status" class={feedback === "failed" ? "text-small text-negative" : "sr-only"}>
+  <span
+    role="status"
+    class={feedback === "failed"
+      ? variant === "inline-end"
+        ? "ml-1.5 text-small text-negative"
+        : "text-small text-negative"
+      : "sr-only"}
+  >
     {feedback === "copied"
       ? (copiedMessage ?? (variant === "code" ? "Code copied." : "Response copied."))
       : feedback === "failed"
         ? "Could not copy. Select the text and copy it manually, or allow clipboard access and retry."
         : ""}
-  </p>
+  </span>
 {/snippet}
 
 <button
   type="button"
-  class={[rowAction, feedback === "failed" ? "text-negative" : "text-muted"]}
+  class={[
+    variant === "inline-end" ? inlineRowAction : rowAction,
+    feedback === "failed" ? "text-negative" : "text-muted",
+  ]}
   aria-label={label}
   title={label}
   onclick={copy}

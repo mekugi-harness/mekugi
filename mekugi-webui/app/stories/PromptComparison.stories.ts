@@ -76,7 +76,9 @@ export const GuardedShell: Story = {
   },
   async play({ canvas }) {
     await expect(canvas.getByText(guardKind, { exact: true })).toBeVisible();
-    await expect(await canvas.findByLabelText("Terminal frame output")).toHaveTextContent(guardKind);
+    await expect(await canvas.findByLabelText("Terminal frame output")).toHaveTextContent(
+      guardKind,
+    );
   },
 };
 export const FileChange: Story = {
