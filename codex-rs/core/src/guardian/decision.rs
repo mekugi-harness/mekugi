@@ -91,7 +91,6 @@ pub(crate) fn decide_approval(
             }
             Ok(
                 GuardianApprovalRequest::ExecCommand { .. }
-                | GuardianApprovalRequest::WriteStdin { .. }
                 | GuardianApprovalRequest::McpToolCall { .. }
                 | GuardianApprovalRequest::ExternalTreeRemoval { .. }
                 | GuardianApprovalRequest::NativeToolCall { .. }

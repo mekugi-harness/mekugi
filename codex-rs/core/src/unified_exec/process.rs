@@ -17,14 +17,11 @@ use tokio_util::sync::CancellationToken;
 use codex_exec_server::ExecOutputStream;
 use codex_exec_server::ExecProcess;
 use codex_exec_server::ExecProcessEvent;
-use codex_exec_server::ProcessSignal as ExecServerProcessSignal;
 use codex_exec_server::ReadResponse as ExecReadResponse;
 use codex_exec_server::StartedExecProcess;
-use codex_exec_server::WriteStatus;
 use codex_protocol::sandbox::SandboxType;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
 use codex_utils_pty::ExecCommandSession;
-use codex_utils_pty::ProcessSignal as PtyProcessSignal;
 use codex_utils_pty::SpawnedPty;
 
 use super::UNIFIED_EXEC_OUTPUT_MAX_BYTES;
@@ -274,30 +271,6 @@ impl UnifiedExecProcess {
         details
     }
 
-    pub(super) async fn write(&self, data: &[u8]) -> Result<(), UnifiedExecError> {
-        match &self.process_handle {
-            ProcessHandle::Local(process_handle) => process_handle
-                .writer_sender()
-                .send(data.to_vec())
-                .await
-                .map_err(|_| UnifiedExecError::WriteToStdin),
-            ProcessHandle::ExecServer(process_handle) => {
-                match process_handle.write(data.to_vec()).await {
-                    Ok(response) => match response.status {
-                        WriteStatus::Accepted => Ok(()),
-                        WriteStatus::UnknownProcess | WriteStatus::StdinClosed => {
-                            self.state_tx.send_modify(|state| state.has_exited = true);
-                            self.output.cancellation_token.cancel();
-                            Err(UnifiedExecError::WriteToStdin)
-                        }
-                        WriteStatus::Starting => Err(UnifiedExecError::WriteToStdin),
-                    },
-                    Err(err) => Err(UnifiedExecError::process_failed(err.to_string())),
-                }
-            }
-        }
-    }
-
     pub(super) fn output_handles(&self) -> &OutputHandles {
         &self.output
     }
@@ -521,18 +494,6 @@ impl UnifiedExecProcess {
         }
         self.finish_termination();
         Ok(())
-    }
-
-    pub(super) async fn interrupt(&self) -> Result<(), UnifiedExecError> {
-        match &self.process_handle {
-            ProcessHandle::Local(process_handle) => process_handle
-                .signal(PtyProcessSignal::Interrupt)
-                .map_err(|err| UnifiedExecError::process_failed(err.to_string())),
-            ProcessHandle::ExecServer(process_handle) => process_handle
-                .signal(ExecServerProcessSignal::Interrupt)
-                .await
-                .map_err(|err| UnifiedExecError::process_failed(err.to_string())),
-        }
     }
 
     pub(super) fn fail_and_terminate(&self, message: String) {

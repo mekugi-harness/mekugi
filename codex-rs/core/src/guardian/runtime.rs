@@ -71,12 +71,9 @@ pub(super) fn validate<'a>(
             .turn_environments()
             .any(|environment| environment.selection.environment_id == environment_id)
     {
-        let message = if matches!(request, GuardianApprovalRequest::WriteStdin { .. }) {
-            "automatic approval review cannot access the terminal's environment; select it before retrying"
-        } else {
-            "automatic approval review cannot access the request's environment"
-        };
-        return Err(ReviewDecision::denied(message));
+        return Err(ReviewDecision::denied(
+            "automatic approval review cannot access the request's environment",
+        ));
     }
     Ok(request)
 }

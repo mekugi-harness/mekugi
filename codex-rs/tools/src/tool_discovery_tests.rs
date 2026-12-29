@@ -7,11 +7,9 @@ fn discoverable_tool_enums_use_expected_wire_names() {
     assert_eq!(
         json!({
             "tool_type": DiscoverableToolType::Connector,
-            "action_type": DiscoverableToolAction::Install,
         }),
         json!({
             "tool_type": "connector",
-            "action_type": "install",
         })
     );
 }

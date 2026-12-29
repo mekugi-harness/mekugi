@@ -38,7 +38,6 @@ use codex_rollout::state_db;
 use codex_rollout_trace::ExecutionStatus;
 use codex_tools::FunctionsNamespaceFunctionPrefixes;
 use codex_tools::ToolName;
-use codex_tools::ToolSearchInfo;
 use codex_tools::ToolSpec;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
@@ -253,13 +252,6 @@ pub(super) fn with_updated_function_input(
                 )?;
             }
         }
-        ToolEnvironments::Terminal(terminal) => {
-            preserve_hook_selector(
-                &mut updated_input,
-                "session_id",
-                serde_json::json!(terminal.process_id),
-            )?;
-        }
         ToolEnvironments::All => {}
     }
     let arguments = serde_json::to_string(&updated_input).map_err(|err| {
@@ -455,20 +447,6 @@ pub struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    pub(crate) fn search_info(&self, tool: &RegisteredTool) -> Option<ToolSearchInfo> {
-        let info = tool.runtime.search_info()?;
-        // A runtime may advertise a different search schema or description. Preserve it,
-        // along with its ranking text and source, rather than substituting the normal spec.
-        match self
-            .functions_namespace_function_prefixes
-            .prepare(&tool.runtime.tool_name(), || {
-                info.entry.to_loadable_spec().into()
-            }) {
-            Some(spec) => ToolSearchInfo::from_spec(info.entry.search_text, spec, info.source_info),
-            None => Some(info),
-        }
-    }
-
     /// Prepare registered functions and the exec/wait wrappers added later in the plan.
     pub(crate) fn apply_functions_namespace_function_prefixes(
         &mut self,

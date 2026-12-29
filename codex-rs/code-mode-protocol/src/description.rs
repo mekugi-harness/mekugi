@@ -18,7 +18,6 @@ const DEFERRED_NESTED_TOOLS_GUIDANCE: &str = r#"Some deferred nested tools may b
 To find one, filter `ALL_TOOLS` by `name` and `description`.
 
 Tool availability can change between calls."#;
-pub const TOOL_SEARCH_GUIDANCE: &str = r#"Use `await tools.tool_search({query: "...", limit: 8})` for BM25-ranked discovery of deferred tools (up to `limit` matches; 8 by default). It returns `{tools: [{name, description}]}` with callable names and full TypeScript declarations. Print results with `text()` and inspect unfamiliar declarations before calling `tools[result.name](arguments)` in a later execution."#;
 const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Append a base64 `data:` image URL or MCP `ImageContent` block (`detail` overrides `_meta["codex/imageDetail"]`)."#;
 const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block."#;
 const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
@@ -40,10 +39,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
 - `figure(spec)`: prefer over Markdown/Mermaid for comparisons, plans and charts. Start with `text(figure.help())` or `text(figure.help("bar"))` for ranked values.
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
-- `notify(value)`: Inject an extra output item mid-call.
-- `setTimeout(callback: () => void, delayMs?: number)` / `clearTimeout(timeoutId?: number)`: Schedule or cancel a timer (await a promise to keep `exec` alive).
-{{ all_tools }}
-- `yield_control()`: Yield accumulated output immediately while the script continues."#;
+{{ all_tools }}"#;
 const LEGACY_ALL_TOOLS: &str =
     "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.";
 const SIGNATURE_ALL_TOOLS: &str = "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.";
@@ -285,22 +281,14 @@ pub enum ImageDetailVisibility {
     Hidden,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeferredToolDiscovery {
-    Catalog,
-    RankedSearch,
-}
-
 /// Builds the full description and optionally collects stable entries in one rendering pass.
 #[allow(clippy::too_many_arguments)]
 pub fn build_exec_tool_description_and_definitions(
     enabled_tools: &[ToolDefinition],
-    _deferred_tools: &[ToolDefinition],
+    deferred_tools: &[ToolDefinition],
     namespace_descriptions: &BTreeMap<String, ToolNamespaceDescription>,
     default_exec_yield_time_ms: u64,
-    code_mode_only: bool,
     image_detail_visibility: ImageDetailVisibility,
-    deferred_tool_discovery: DeferredToolDiscovery,
     incremental_exec_enabled: bool,
     catalog_format: crate::ToolCatalogFormat,
     messages: Option<&CodeModeToolMessages>,
@@ -338,32 +326,19 @@ pub fn build_exec_tool_description_and_definitions(
         }
     }
     let mut entries = Vec::new();
-    if code_mode_only {
-        sections.push(FS_DESCRIPTION.to_string());
-        if incremental_exec_enabled {
-            entries.push(ExecDefinition {
-                key: "Global: fs".to_string(),
-                description: FS_DESCRIPTION.to_string(),
-            });
-        }
+    sections.push(FS_DESCRIPTION.to_string());
+    if incremental_exec_enabled {
+        entries.push(ExecDefinition {
+            key: "Global: fs".to_string(),
+            description: FS_DESCRIPTION.to_string(),
+        });
     }
-    let default_guidance = match deferred_tool_discovery {
-        // In Code Mode Only, the enabled search tool's description is rendered below.
-        DeferredToolDiscovery::RankedSearch if !code_mode_only => {
-            format!("{DEFERRED_NESTED_TOOLS_GUIDANCE}\n\n{TOOL_SEARCH_GUIDANCE}")
-        }
-        DeferredToolDiscovery::Catalog | DeferredToolDiscovery::RankedSearch => {
-            DEFERRED_NESTED_TOOLS_GUIDANCE.to_string()
-        }
-    };
+    let default_guidance = DEFERRED_NESTED_TOOLS_GUIDANCE.to_string();
     let guidance = messages
         .and_then(|messages| messages.deferred_nested_tools_guidance.as_deref())
         .unwrap_or(&default_guidance);
     if !guidance.is_empty() {
         sections.push(guidance.to_string());
-    }
-    if !code_mode_only {
-        return (sections.join("\n\n"), entries);
     }
 
     let preamble = messages
@@ -445,7 +420,46 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(nested_tool_sections.join("\n\n"));
     }
 
+    if !deferred_tools.is_empty() {
+        let mut lines = Vec::with_capacity(deferred_tools.len() + 1);
+        lines.push("### Deferred tools".to_string());
+        for tool in deferred_tools {
+            let global_name = normalize_code_mode_identifier(tool.name.as_str());
+            let summary = deferred_tool_short_description(&tool.description);
+            if summary.is_empty() {
+                lines.push(format!("- `tools.{global_name}`"));
+            } else {
+                lines.push(format!("- `tools.{global_name}`: {summary}"));
+            }
+        }
+        let deferred_section = lines.join("\n");
+        if incremental_exec_enabled {
+            entries.push(ExecDefinition {
+                key: "Deferred tools".to_string(),
+                description: deferred_section.clone(),
+            });
+        }
+        sections.push(deferred_section);
+    }
+
     (sections.join("\n\n"), entries)
+}
+
+fn deferred_tool_short_description(description: &str) -> String {
+    const MAX_SUMMARY_CHARS: usize = 160;
+    let line = description
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .trim();
+    if line.chars().count() <= MAX_SUMMARY_CHARS {
+        return line.to_string();
+    }
+    let mut out: String = line.chars().take(MAX_SUMMARY_CHARS - 3).collect();
+    out.push_str("...");
+    out
 }
 
 pub fn build_wait_tool_description() -> &'static str {
@@ -633,7 +647,6 @@ mod description_override_tests;
 #[cfg(test)]
 mod tests {
     use super::CodeModeToolKind;
-    use super::DeferredToolDiscovery;
     use super::ImageDetailVisibility;
     use super::ParsedExecSource;
     use super::ToolDefinition;
@@ -848,9 +861,7 @@ mod tests {
             &[],
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
@@ -864,22 +875,23 @@ bar"
     }
 
     #[test]
-    fn exec_description_mentions_timeout_helpers() {
+    fn exec_description_omits_removed_runtime_helpers() {
         let (description, _) = build_exec_tool_description_and_definitions(
             &[],
             &[],
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ false,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
         assert!(description.contains("`audio(audioUrlOrItem:"));
-        assert!(description.contains("`setTimeout(callback: () => void, delayMs?: number)`"));
-        assert!(description.contains("`clearTimeout(timeoutId?: number)`"));
+        assert!(description.contains("`generatedImage(result:"));
+        assert!(!description.contains("setTimeout"));
+        assert!(!description.contains("clearTimeout"));
+        assert!(!description.contains("notify("));
+        assert!(!description.contains("yield_control("));
     }
 
     #[test]
@@ -938,9 +950,7 @@ bar"
             &[],
             &namespace_descriptions,
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ true,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
@@ -990,9 +1000,7 @@ bar"
             &[],
             &namespace_descriptions,
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ true,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
@@ -1039,9 +1047,7 @@ bar"
             &[],
             &namespace_descriptions,
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
@@ -1156,9 +1162,7 @@ bar"
             &[],
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
@@ -1200,9 +1204,7 @@ bar"
             &[deferred_tool],
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
-            /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
-            DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
             crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
@@ -1226,59 +1228,30 @@ bar"
             input_schema_max_bytes: None,
             output_schema: None,
         }];
-        let search_tool = ToolDefinition {
-            name: "tool_search".to_string(),
-            tool_name: ToolName::plain("tool_search"),
-            description: super::TOOL_SEARCH_GUIDANCE.to_string(),
-            kind: CodeModeToolKind::Function,
-            input_schema: None,
-            pauses_cell_deadline: false,
-            signature: None,
-            input_schema_max_bytes: None,
-            output_schema: None,
-        };
-        for code_mode_only in [false, true] {
-            for discovery in [
-                DeferredToolDiscovery::Catalog,
-                DeferredToolDiscovery::RankedSearch,
-            ] {
-                let enabled_tools = match discovery {
-                    DeferredToolDiscovery::Catalog => Vec::new(),
-                    DeferredToolDiscovery::RankedSearch => vec![search_tool.clone()],
-                };
-                let (description, _) = build_exec_tool_description_and_definitions(
-                    &enabled_tools,
-                    &deferred_tools,
-                    &BTreeMap::new(),
-                    crate::DEFAULT_EXEC_YIELD_TIME_MS,
-                    code_mode_only,
-                    ImageDetailVisibility::Visible,
-                    discovery,
-                    /*incremental_exec_enabled*/ false,
-                    crate::ToolCatalogFormat::Legacy,
-                    /*messages*/ None,
-                );
-                assert!(description.contains("Some deferred nested tools may be omitted"));
-                assert!(description.contains("filter `ALL_TOOLS` by `name` and `description`"));
-                assert_eq!(
-                    description.matches("await tools.tool_search(").count(),
-                    usize::from(discovery == DeferredToolDiscovery::RankedSearch),
-                );
-
-                let (empty_catalog_description, _) = build_exec_tool_description_and_definitions(
-                    &enabled_tools,
-                    &[],
-                    &BTreeMap::new(),
-                    crate::DEFAULT_EXEC_YIELD_TIME_MS,
-                    code_mode_only,
-                    ImageDetailVisibility::Visible,
-                    discovery,
-                    /*incremental_exec_enabled*/ false,
-                    crate::ToolCatalogFormat::Legacy,
-                    /*messages*/ None,
-                );
-                assert_eq!(description, empty_catalog_description);
-            }
-        }
+        let (description, _) = build_exec_tool_description_and_definitions(
+            &[],
+            &deferred_tools,
+            &BTreeMap::new(),
+            crate::DEFAULT_EXEC_YIELD_TIME_MS,
+            ImageDetailVisibility::Visible,
+            /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
+            /*messages*/ None,
+        );
+        assert!(description.contains("Some deferred nested tools may be omitted"));
+        assert!(description.contains("### Deferred tools"));
+        assert!(description.contains("- `tools.deferred_tool`: Deferred tool"));
+        assert!(!description.contains("declare const tools: { deferred_tool"));
+        let (empty_catalog_description, _) = build_exec_tool_description_and_definitions(
+            &[],
+            &[],
+            &BTreeMap::new(),
+            crate::DEFAULT_EXEC_YIELD_TIME_MS,
+            ImageDetailVisibility::Visible,
+            /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
+            /*messages*/ None,
+        );
+        assert!(!empty_catalog_description.contains("### Deferred tools"));
     }
 }

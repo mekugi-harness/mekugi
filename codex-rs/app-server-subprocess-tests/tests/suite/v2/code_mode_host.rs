@@ -85,7 +85,7 @@ async fn code_mode_model_output_uses_structured_host_timing(
         responses::ev_custom_tool_call(
             "timed-call",
             "exec",
-            "await new Promise(resolve => setTimeout(resolve, 100)); text('timed');",
+            "const end = Date.now() + 100; while (Date.now() < end) {} text('timed');",
         )
     } else {
         responses::ev_function_call("timed-call", "wait", r#"{"cell_id":"missing"}"#)

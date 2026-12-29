@@ -38,19 +38,6 @@ pub enum GuardianApprovalRequest {
         justification: Option<String>,
         tty: bool,
     },
-    WriteStdin {
-        id: String,
-        approval_id: String,
-        environment_id: String,
-        process_id: i32,
-        /// Command used to launch the receiving terminal, not its current state.
-        original_command: String,
-        input: String,
-        cwd: PathUri,
-        tty: bool,
-        sandbox_permissions: SandboxPermissions,
-        additional_permissions: Option<AdditionalPermissionProfile>,
-    },
     NetworkAccess {
         id: String,
         turn_id: String,
@@ -102,7 +89,6 @@ impl GuardianApprovalRequest {
         match self {
             Self::ExternalTreeRemoval { environment_id, .. }
             | Self::ExecCommand { environment_id, .. }
-            | Self::WriteStdin { environment_id, .. }
             | Self::RequestPermissions { environment_id, .. }
             | Self::NetworkAccess { environment_id, .. } => Some(environment_id),
             Self::McpToolCall { .. } | Self::NativeToolCall { .. } => None,
@@ -139,7 +125,7 @@ pub struct GuardianMcpAnnotations {
 impl GuardianApprovalRequest {
     pub fn guardian_scope(&self) -> GuardianScope {
         match self {
-            Self::ExecCommand { .. } | Self::WriteStdin { .. } => GuardianScope::Shell,
+            Self::ExecCommand { .. } => GuardianScope::Shell,
             Self::McpToolCall { server, .. } => GuardianScope::for_mcp_server(server),
             Self::NetworkAccess { .. } => GuardianScope::Network,
             Self::RequestPermissions { .. } => GuardianScope::Permissions,
@@ -173,18 +159,6 @@ pub fn guardian_assessment_action(
             guardian_cwd,
             ..
         } => command_assessment_action(GuardianCommandSource::UnifiedExec, command, guardian_cwd),
-        GuardianApprovalRequest::WriteStdin {
-            approval_id,
-            process_id,
-            input,
-            cwd,
-            ..
-        } => GuardianAssessmentAction::WriteStdin {
-            approval_id: approval_id.clone(),
-            process_id: process_id.to_string(),
-            stdin: input.clone(),
-            cwd: cwd.clone(),
-        },
         GuardianApprovalRequest::NetworkAccess {
             id: _id,
             turn_id: _turn_id,
@@ -241,9 +215,6 @@ pub fn guardian_reviewed_action(request: &GuardianApprovalRequest) -> GuardianRe
             additional_permissions: additional_permissions.as_ref().map(Into::into),
             tty: *tty,
         },
-        GuardianApprovalRequest::WriteStdin { tty, .. } => {
-            GuardianReviewedAction::WriteStdin { tty: *tty }
-        }
         GuardianApprovalRequest::NetworkAccess { protocol, port, .. } => {
             GuardianReviewedAction::NetworkAccess {
                 protocol: *protocol,
@@ -273,7 +244,6 @@ pub fn guardian_reviewed_action(request: &GuardianApprovalRequest) -> GuardianRe
 pub fn guardian_request_target_item_id(request: &GuardianApprovalRequest) -> Option<&str> {
     match request {
         GuardianApprovalRequest::ExecCommand { id, .. }
-        | GuardianApprovalRequest::WriteStdin { id, .. }
         | GuardianApprovalRequest::McpToolCall { id, .. }
         | GuardianApprovalRequest::RequestPermissions { id, .. }
         | GuardianApprovalRequest::ExternalTreeRemoval { id, .. }
@@ -290,7 +260,6 @@ pub fn guardian_request_turn_id<'a>(
         GuardianApprovalRequest::NetworkAccess { turn_id, .. }
         | GuardianApprovalRequest::RequestPermissions { turn_id, .. } => turn_id,
         GuardianApprovalRequest::ExecCommand { .. }
-        | GuardianApprovalRequest::WriteStdin { .. }
         | GuardianApprovalRequest::McpToolCall { .. }
         | GuardianApprovalRequest::ExternalTreeRemoval { .. }
         | GuardianApprovalRequest::NativeToolCall { .. } => default_turn_id,

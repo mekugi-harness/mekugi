@@ -29,15 +29,6 @@ impl CellHost for PanickingCallbackHost {
         panic!("tool callback panic probe");
     }
 
-    async fn notify(
-        &self,
-        _call_id: String,
-        _text: String,
-        _cancellation_token: CancellationToken,
-    ) -> Result<(), String> {
-        panic!("notification callback panic probe");
-    }
-
     async fn commit_completion(
         &self,
         _stored_value_writes: HashMap<String, Arc<JsonValue>>,
@@ -88,30 +79,6 @@ async fn tool_callback_panic_rejects_the_js_promise_and_reports_failure() {
     assert_eq!(id, "tool-1");
     assert_eq!(error_text, "code mode tool task panicked");
     assert_eq!(failure_rx.recv().await, Some(error_text));
-}
-
-#[tokio::test]
-async fn notification_callback_panic_reports_failure() {
-    let mut tasks = JoinSet::new();
-    let (failure_tx, mut failure_rx) = mpsc::unbounded_channel();
-    spawn_notification(
-        &mut tasks,
-        Arc::new(PanickingCallbackHost),
-        "notify-1".to_string(),
-        "hello".to_string(),
-        CancellationToken::new(),
-        Some(Arc::new(move |reason| {
-            let _ = failure_tx.send(reason);
-        })),
-    );
-
-    tasks
-        .join_next()
-        .await
-        .expect("notification callback task")
-        .expect("notification callback wrapper");
-    let failure_reason = failure_rx.recv().await.expect("notification failure");
-    assert_eq!(failure_reason, "code mode notification task panicked");
 }
 
 #[tokio::test]

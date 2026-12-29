@@ -6,7 +6,6 @@ mod json_equality;
 mod mcp_result;
 mod module_loader;
 mod replay;
-mod timers;
 mod value;
 
 use std::collections::HashMap;
@@ -43,9 +42,6 @@ pub(crate) enum RuntimeCommand {
         id: String,
         error_text: String,
     },
-    TimeoutFired {
-        id: u64,
-    },
     ObservePendingFrontier,
     Terminate,
 }
@@ -70,17 +66,12 @@ pub(crate) enum RuntimeEvent {
     Pending,
     ContentItem(OutputItem),
     FigureUsage(codex_code_mode_protocol::CodeModeFigureUsage),
-    YieldRequested,
     ToolCall {
         id: String,
         name: ToolName,
         kind: CodeModeToolKind,
         input: Option<JsonValue>,
         pauses_cell_deadline: bool,
-    },
-    Notify {
-        call_id: String,
-        text: String,
     },
     Result {
         fs_disposition: codex_code_mode_protocol::FsDisposition,
@@ -109,10 +100,8 @@ pub(crate) fn spawn_runtime(
 
     let (command_tx, command_rx) = std_mpsc::channel();
     let (control_tx, control_rx) = std_mpsc::channel();
-    let runtime_command_tx = command_tx.clone();
     let (isolate_handle_tx, isolate_handle_rx) = std_mpsc::sync_channel(1);
     let config = RuntimeConfig {
-        tool_call_id: request.tool_call_id,
         enabled_tools: request.enabled_tools,
         tool_preloads: request.tool_preloads,
         source: request.source,
@@ -129,7 +118,6 @@ pub(crate) fn spawn_runtime(
             control_rx,
             pending_mode,
             isolate_handle_tx,
-            runtime_command_tx,
         );
     });
 
@@ -157,7 +145,6 @@ fn spawn_supervised_runtime_thread(
 
 #[derive(Clone)]
 struct RuntimeConfig {
-    tool_call_id: String,
     enabled_tools: ToolCatalog,
     tool_preloads: &'static [ToolPreload],
     source: String,
@@ -167,14 +154,10 @@ struct RuntimeConfig {
 pub(super) struct RuntimeState {
     event_tx: RuntimeEventSender,
     pending_tool_calls: HashMap<String, v8::Global<v8::PromiseResolver>>,
-    pending_timeouts: HashMap<u64, timers::ScheduledTimeout>,
     stored_values: HashMap<String, Arc<JsonValue>>,
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     enabled_tools: ToolCatalog,
     next_tool_call_id: u64,
-    next_timeout_id: u64,
-    tool_call_id: String,
-    runtime_command_tx: std_mpsc::Sender<RuntimeCommand>,
     exit_requested: bool,
     deferred_errors: Vec<String>,
     omitted_deferred_errors: usize,
@@ -214,7 +197,6 @@ fn run_runtime(
     control_rx: std_mpsc::Receiver<RuntimeControlCommand>,
     pending_mode: PendingRuntimeMode,
     isolate_handle_tx: std_mpsc::SyncSender<v8::IsolateHandle>,
-    runtime_command_tx: std_mpsc::Sender<RuntimeCommand>,
 ) {
     let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
     let isolate_handle = isolate.thread_safe_handle();
@@ -230,14 +212,10 @@ fn run_runtime(
     scope.set_slot(RuntimeState {
         event_tx: event_tx.clone(),
         pending_tool_calls: HashMap::new(),
-        pending_timeouts: HashMap::new(),
         stored_values: config.stored_values,
         stored_value_writes: HashMap::new(),
         enabled_tools: config.enabled_tools,
         next_tool_call_id: 1,
-        next_timeout_id: 1,
-        tool_call_id: config.tool_call_id,
-        runtime_command_tx,
         exit_requested: false,
         deferred_errors: Vec::new(),
         omitted_deferred_errors: 0,
@@ -289,12 +267,6 @@ fn run_runtime(
                 if let Err(runtime_error) =
                     module_loader::resolve_tool_response(scope, &id, Err(error_text))
                 {
-                    send_scope_result(scope, &event_tx, Some(runtime_error));
-                    return;
-                }
-            }
-            RuntimeCommand::TimeoutFired { id } => {
-                if let Err(runtime_error) = timers::invoke_timeout_callback(scope, id) {
                     send_scope_result(scope, &event_tx, Some(runtime_error));
                     return;
                 }
@@ -406,16 +378,12 @@ mod tests {
 
     use super::CreateCellRequest;
     use super::PendingRuntimeMode;
-    use super::RuntimeCommand;
-    use super::RuntimeControlCommand;
     use super::RuntimeEvent;
     use super::spawn_runtime;
     use super::spawn_supervised_runtime_thread;
-    use crate::session_runtime::OutputItem;
 
     fn execute_request(source: &str) -> CreateCellRequest {
         CreateCellRequest {
-            tool_call_id: "call_1".to_string(),
             enabled_tools: Default::default(),
             tool_preloads: &[],
             source: source.to_string(),
@@ -478,14 +446,14 @@ mod tests {
     #[tokio::test]
     async fn terminate_execution_stops_javascript() {
         for source in [
-            r#"notify("started"); while (true) {}"#,
+            r#"text("started"); while (true) {}"#,
             // The failed first read enters JSON fallback, whose TryCatch must preserve termination.
             r#"
 let reads = 0;
 const value = {
     get image_url() {
         if (++reads === 1) throw new Error("enter fallback");
-        notify("started");
+        text("started");
         while (true) {}
     }
 };
@@ -514,7 +482,7 @@ text("continued after cancellation");
                 tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
                     .await
                     .unwrap(),
-                Some(RuntimeEvent::Notify { .. })
+                Some(RuntimeEvent::ContentItem(_))
             ));
             assert!(runtime_terminate_handle.terminate_execution());
 
@@ -534,138 +502,5 @@ text("continued after cancellation");
                     .is_none()
             );
         }
-    }
-
-    #[tokio::test]
-    async fn pending_mode_freezes_runtime_commands_until_resume() {
-        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let (runtime_tx, runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
-            HashMap::new(),
-            execute_request(
-                r#"
-await new Promise((resolve) => setTimeout(resolve, 60_000));
-text("after");
-await new Promise(() => {});
-"#,
-            ),
-            event_tx,
-            PendingRuntimeMode::PauseUntilResumed,
-            /*task_failure_handler*/ None,
-        )
-        .unwrap();
-
-        assert!(matches!(
-            tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-                .await
-                .unwrap()
-                .unwrap(),
-            RuntimeEvent::Started
-        ));
-        assert!(matches!(
-            tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-                .await
-                .unwrap()
-                .unwrap(),
-            RuntimeEvent::Pending
-        ));
-
-        runtime_tx
-            .send(RuntimeCommand::TimeoutFired { id: 1 })
-            .unwrap();
-        assert!(
-            tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-                .await
-                .is_err()
-        );
-
-        runtime_control_tx
-            .send(RuntimeControlCommand::Resume)
-            .unwrap();
-
-        let content_event = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        let RuntimeEvent::ContentItem(OutputItem::InputText { text }) = content_event else {
-            panic!("expected resumed runtime output");
-        };
-        assert_eq!(text, "after");
-        assert!(matches!(
-            tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-                .await
-                .unwrap()
-                .unwrap(),
-            RuntimeEvent::Pending
-        ));
-
-        runtime_control_tx
-            .send(RuntimeControlCommand::Terminate)
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn timers_release_tasks_when_cleared_or_the_cell_finishes() {
-        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let (_runtime_tx, _runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
-            HashMap::new(),
-            execute_request(
-                r#"
-clearTimeout(setTimeout(() => text("cancelled"), 3_600_000));
-await new Promise((resolve) => setTimeout(resolve, 3_600_000));
-text("done");
-setTimeout(() => text("late"), 3_600_000);
-"#,
-            ),
-            event_tx,
-            PendingRuntimeMode::Continue,
-            /*task_failure_handler*/ None,
-        )
-        .unwrap();
-
-        loop {
-            match tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-                .await
-                .unwrap()
-            {
-                Some(RuntimeEvent::Pending) => break,
-                Some(_) => {}
-                None => panic!("runtime closed before the timer was pending"),
-            }
-        }
-        tokio::task::yield_now().await;
-        assert_eq!(
-            tokio::runtime::Handle::current()
-                .metrics()
-                .num_alive_tasks(),
-            1
-        );
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(3_600)).await;
-        tokio::time::resume();
-
-        let mut output = Vec::new();
-        while let Some(event) = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-            .await
-            .expect("timer runtime should finish")
-        {
-            match event {
-                RuntimeEvent::ContentItem(item) => output.push(item),
-                RuntimeEvent::Result { error_text, .. } => assert_eq!(error_text, None),
-                _ => {}
-            }
-        }
-        assert_eq!(
-            output,
-            vec![OutputItem::InputText {
-                text: "done".to_string()
-            }]
-        );
-        tokio::task::yield_now().await;
-        assert_eq!(
-            tokio::runtime::Handle::current()
-                .metrics()
-                .num_alive_tasks(),
-            0
-        );
     }
 }

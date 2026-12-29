@@ -27,19 +27,6 @@ struct CommandApprovalAction<'a> {
 }
 
 #[derive(Serialize)]
-struct WriteStdinApprovalAction<'a> {
-    tool: &'static str,
-    session_id: i32,
-    original_command: &'a str,
-    chars: &'a str,
-    cwd: LegacyAppPathString,
-    sandbox_permissions: SandboxPermissions,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    additional_permissions: Option<&'a AdditionalPermissionProfile>,
-    tty: bool,
-}
-
-#[derive(Serialize)]
 struct McpToolCallApprovalAction<'a> {
     tool: &'static str,
     server: &'a str,
@@ -138,25 +125,6 @@ pub fn guardian_approval_request_to_json(
             justification.as_ref(),
             Some(*tty),
         ),
-        GuardianApprovalRequest::WriteStdin {
-            process_id,
-            original_command,
-            input,
-            cwd,
-            tty,
-            sandbox_permissions,
-            additional_permissions,
-            ..
-        } => serialize_guardian_action(WriteStdinApprovalAction {
-            tool: "write_stdin",
-            session_id: *process_id,
-            original_command,
-            chars: input,
-            cwd: cwd.clone().into(),
-            sandbox_permissions: *sandbox_permissions,
-            additional_permissions: additional_permissions.as_ref(),
-            tty: *tty,
-        }),
         GuardianApprovalRequest::NetworkAccess {
             id: _,
             turn_id: _,

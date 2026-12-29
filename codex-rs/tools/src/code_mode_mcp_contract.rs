@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use chrono::DateTime;
 use chrono::TimeDelta;
 use chrono::Utc;
-use codex_code_mode::DeferredToolDiscovery;
 use codex_code_mode::ImageDetailVisibility;
 use codex_code_mode::PUBLIC_TOOL_NAME;
 use codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME;
@@ -260,43 +259,6 @@ pub fn create_wait_command_tool() -> ToolSpec {
             "required": ["wake_reason", "waited_ms", "results", "pending"]
         }).into()),
     })
-}
-
-pub fn create_request_permissions_tool(description: String) -> ToolSpec {
-    let properties = BTreeMap::from([
-        (
-            "reason".to_string(),
-            JsonSchema::string(Some(
-                "Optional short explanation for why additional permissions are needed.".to_string(),
-            )),
-        ),
-        (
-            "environment_id".to_string(),
-            JsonSchema::string(Some(
-                "Environment id from <environment_context>. Omit to use the primary environment."
-                    .to_string(),
-            )),
-        ),
-        ("permissions".to_string(), permission_profile_schema()),
-    ]);
-
-    ToolSpec::Function(ResponsesApiTool {
-        name: "request_permissions".to_string(),
-        description,
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::object(
-            properties,
-            Some(vec!["permissions".to_string()]),
-            Some(false.into()),
-        ),
-        output_schema: None,
-    })
-}
-
-pub fn request_permissions_tool_description() -> String {
-    "Request additional filesystem or network permissions from the user and wait for the client to grant a subset of the requested permission profile. Use environment_id to target a specific attached environment; omit it to use the primary environment. Relative filesystem paths resolve against the selected environment cwd. Granted permissions apply automatically to later shell-like commands in the current turn, or for the rest of the session if the client approves them at session scope."
-        .to_string()
 }
 
 pub fn create_wait_tool(
@@ -585,9 +547,7 @@ pub fn build_mcp_exec_tool_description(
         &[],
         &BTreeMap::new(),
         default_exec_yield_time_ms,
-        /*code_mode_only*/ true,
         ImageDetailVisibility::Hidden,
-        DeferredToolDiscovery::Catalog,
         /*incremental_exec_enabled*/ false,
         ToolCatalogFormat::Structured,
         /*messages*/ None,

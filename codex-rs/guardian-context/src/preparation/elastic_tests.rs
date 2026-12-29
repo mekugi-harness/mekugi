@@ -146,7 +146,6 @@ fn exact_actions_and_permissions_stay_whole_while_supporting_context_is_capped()
         );
     for kind in [
         crate::PlannedActionKind::Command { json: json.clone() },
-        crate::PlannedActionKind::TerminalInput { json: json.clone() },
         crate::PlannedActionKind::Network {
             json: json.clone(),
             has_trigger: true,

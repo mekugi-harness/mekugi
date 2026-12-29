@@ -6,16 +6,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use codex_exec_server::EnvironmentAccessKey;
 use codex_extension_api::CatalogRefreshBackoff;
 use codex_extension_api::ExtensionMetrics;
 use codex_mcp::McpResourceClient;
 
 use crate::SkillsExtensionConfig;
 use crate::aliases::SkillAliasState;
-use crate::catalog::SkillAuthority;
 use crate::catalog::SkillCatalog;
-use crate::catalog::SkillPackageId;
 use crate::catalog::SkillProviderError;
 use crate::catalog::SkillProviderResult;
 use crate::catalog::SkillReadResult;
@@ -51,7 +48,6 @@ pub struct SkillsThreadState {
     catalog_state: Mutex<SkillCatalogState>,
     extension_metrics: Option<Arc<dyn ExtensionMetrics>>,
     aliases: SkillAliasState,
-    pub(crate) executor_read_snapshot: Mutex<Option<ExecutorReadSnapshot>>,
     skill_usage: Mutex<SkillUsage>,
 }
 
@@ -80,7 +76,6 @@ impl SkillsThreadState {
             catalog_state: Mutex::new(SkillCatalogState::default()),
             extension_metrics,
             aliases: SkillAliasState::default(),
-            executor_read_snapshot: Mutex::new(None),
             skill_usage: Mutex::new(SkillUsage::default()),
         }
     }
@@ -533,16 +528,6 @@ impl SkillsThreadState {
         }
         Ok(catalogs.cloud_resources.insert(cache_key, result))
     }
-}
-
-/// One bounded executor resource, retained for continuations until replacement or thread drop.
-/// Interleaved resources may evict it; misses reread and validate the content-bound cursor.
-pub(crate) struct ExecutorReadSnapshot {
-    pub(crate) authority: SkillAuthority,
-    pub(crate) package: SkillPackageId,
-    // The key binds cached contents to their source filesystem and callback permissions.
-    pub(crate) access: EnvironmentAccessKey,
-    pub(crate) result: Arc<SkillReadResult>,
 }
 
 #[derive(Default)]

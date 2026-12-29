@@ -11,7 +11,6 @@ use codex_config::ConfigRequirements;
 use codex_config::ConfigRequirementsToml;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
-use codex_core::WaitForEnvironmentToolConfig;
 use codex_core::config::Config;
 use codex_core::config::Constrained;
 use codex_exec_server::CreateDirectoryOptions;
@@ -3546,11 +3545,7 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
         workspace_roots: vec![PathUri::from_abs_path(&test.config.cwd)],
         config: EnvironmentConfigState::Pending,
     };
-    let mut thread_extension_init = ExtensionDataInit::default();
-    thread_extension_init.insert(WaitForEnvironmentToolConfig {
-        tool_description: "Wait for the selected environment.".to_string(),
-        environment_id_description: "Selected environment ID.".to_string(),
-    });
+    let thread_extension_init = ExtensionDataInit::default();
     let cloud_thread = test
         .thread_manager
         .start_thread(StartThreadOptions {

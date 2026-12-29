@@ -7,25 +7,8 @@ use serde_json::Value;
 
 use crate::function_tool::FunctionCallError;
 use crate::session::turn_context::TurnEnvironment;
-use crate::tools::context::FunctionToolOutput;
-use crate::tools::context::ToolEnvironments;
-use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
-use crate::tools::context::boxed_tool_output;
-use crate::tools::handlers::function_tool_environment;
 use crate::tools::handlers::parse_arguments;
-use crate::tools::handlers::selected_executor;
-use crate::tools::handlers::shell_spec::create_request_permissions_tool;
-use crate::tools::handlers::shell_spec::request_permissions_tool_description;
-use crate::tools::registry::CoreToolRuntime;
-use crate::tools::registry::ToolExecutor;
-use crate::tools::registry::with_updated_function_input;
 use crate::tools::sandboxing::ApprovalAction;
-use codex_tools::ToolName;
-use codex_tools::ToolSpec;
-use serde::Deserialize;
-
-pub struct RequestPermissionsHandler;
 
 /// Literal paths are resolved in the selected environment. Entries such as
 /// `project_roots` stay symbolic until the grant is applied.
@@ -76,110 +59,6 @@ impl PreparedPermissionRequest {
             reason: self.reason.clone(),
             permissions: self.permissions.clone(),
         }
-    }
-}
-
-#[derive(Deserialize)]
-struct RequestPermissionsEnvironmentArgs {
-    #[serde(alias = "environmentId")]
-    environment_id: Option<String>,
-}
-
-impl ToolExecutor<ToolInvocation> for RequestPermissionsHandler {
-    fn tool_name(&self) -> ToolName {
-        ToolName::plain("request_permissions")
-    }
-
-    fn spec(&self) -> ToolSpec {
-        create_request_permissions_tool(request_permissions_tool_description())
-    }
-
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
-        Box::pin(self.handle_call(invocation))
-    }
-}
-
-impl RequestPermissionsHandler {
-    async fn handle_call(
-        &self,
-        invocation: ToolInvocation,
-    ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
-        let ToolInvocation {
-            environments,
-            session,
-            step_context,
-            cancellation_token,
-            call_id,
-            payload,
-            ..
-        } = invocation;
-
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "request_permissions handler received unsupported payload".to_string(),
-                ));
-            }
-        };
-
-        let turn_environment = selected_executor(&environments, &step_context.environments)?;
-        let request = PreparedPermissionRequest::parse(&arguments, turn_environment)?;
-        let response = session
-            .request_permissions_for_environment(
-                &step_context,
-                call_id,
-                request,
-                cancellation_token,
-            )
-            .await
-            .ok_or_else(|| {
-                FunctionCallError::RespondToModel(
-                    "request_permissions was cancelled before receiving a response".to_string(),
-                )
-            })?;
-
-        let content = serde_json::to_string(&response).map_err(|err| {
-            FunctionCallError::Fatal(format!(
-                "failed to serialize request_permissions response: {err}"
-            ))
-        })?;
-
-        Ok(boxed_tool_output(FunctionToolOutput::from_text(
-            content,
-            Some(true),
-        )))
-    }
-}
-
-impl CoreToolRuntime for RequestPermissionsHandler {
-    fn environments_for_input(
-        &self,
-        invocation: &ToolInvocation,
-    ) -> Result<ToolEnvironments, FunctionCallError> {
-        function_tool_environment(invocation, |args: RequestPermissionsEnvironmentArgs| {
-            args.environment_id
-        })
-    }
-
-    fn with_updated_hook_input(
-        &self,
-        invocation: ToolInvocation,
-        mut updated_input: Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
-        // The public permission tool accepts either spelling of this selector.
-        if let Some(args) = updated_input.as_object_mut()
-            && let Some(alias) = args.remove("environmentId")
-            && args.insert("environment_id".to_string(), alias).is_some()
-        {
-            return Err(FunctionCallError::RespondToModel(
-                "duplicate field `environment_id`".to_string(),
-            ));
-        }
-        with_updated_function_input(invocation, updated_input)
     }
 }
 

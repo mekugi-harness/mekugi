@@ -268,10 +268,11 @@ async fn call_tool_with_budget(
             turn_item_emitter: Arc::new(NoopTurnItemEmitter),
             attachment_store: Arc::new(InlineAttachmentStore),
             ephemeral: false,
-            environments: ["env-1", "env-2", "env-3"]
-                .into_iter()
-                .map(|id| ToolEnvironment::new(id.to_string(), cwd.clone(), &access))
-                .collect(),
+            environments: vec![
+                ToolEnvironment::new(cwd.clone(), &access),
+                ToolEnvironment::new(cwd.clone(), &access),
+                ToolEnvironment::new(cwd.clone(), &access),
+            ],
             payload: payload.clone(),
         })
         .await?;

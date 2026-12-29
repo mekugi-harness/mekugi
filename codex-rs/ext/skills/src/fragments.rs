@@ -10,7 +10,7 @@ use codex_protocol::protocol::SKILLS_INSTRUCTIONS_OPEN_TAG;
 
 use crate::catalog_prompt::SkillPrompt;
 use crate::catalog_prompt::render_available_skills_body;
-use crate::tools::SkillToolAuthority;
+use crate::step_state::SkillToolAuthority;
 
 pub const SELECTED_SKILL_PROMPT_KIND: &str = "skills.selected_skill_instructions";
 

@@ -46,13 +46,6 @@ pub(crate) trait CellHost: Send + Sync + 'static {
         cancellation_token: CancellationToken,
     ) -> impl Future<Output = Result<CodeModeToolResult, String>> + Send;
 
-    fn notify(
-        &self,
-        call_id: String,
-        text: String,
-        cancellation_token: CancellationToken,
-    ) -> impl Future<Output = Result<(), String>> + Send;
-
     fn commit_completion(
         &self,
         stored_value_writes: HashMap<String, Arc<JsonValue>>,

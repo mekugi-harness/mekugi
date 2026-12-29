@@ -660,22 +660,7 @@ async fn approval_permissions_use_the_owning_environment() -> anyhow::Result<()>
             Some(codex_exec_server::LOCAL_ENVIRONMENT_ID),
         )?,
     );
-    let requests = [
-        network_request("secondary"),
-        network_request("windows"),
-        GuardianApprovalRequest::WriteStdin {
-            id: "exec-secondary".to_string(),
-            approval_id: "stdin-secondary".to_string(),
-            environment_id: "secondary".to_string(),
-            process_id: 42,
-            original_command: "bash".to_string(),
-            input: "cat private/secret.txt\n".to_string(),
-            cwd: cwd.clone().into(),
-            tty: true,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            additional_permissions: None,
-        },
-    ];
+    let requests = [network_request("secondary"), network_request("windows")];
     let mut missing_context = context.clone();
     missing_context.environments.environments.truncate(1);
     for request in requests {

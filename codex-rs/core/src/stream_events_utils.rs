@@ -16,11 +16,8 @@ use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::call_trace;
 use crate::tools::parallel::ToolCallRuntime;
-use codex_memories_read::citations::parse_memory_citation;
-use codex_memories_read::citations::thread_ids_from_memory_citation;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
-use codex_protocol::memory_citation::MemoryCitation;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::McpOutputMode;
@@ -44,8 +41,8 @@ fn strip_hidden_assistant_markup_and_parse_memory_citation(
     String,
     Option<codex_protocol::memory_citation::MemoryCitation>,
 ) {
-    let (without_citations, citations) = strip_citations(text);
-    (without_citations, parse_memory_citation(citations))
+    let (without_citations, _) = strip_citations(text);
+    (without_citations, None)
 }
 
 pub(crate) fn raw_assistant_output_text_from_item(item: &ResponseItem) -> Option<String> {
@@ -109,21 +106,8 @@ pub(crate) async fn record_completed_response_item_with_finalized_facts(
             .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &turn_context.sub_id)
             .await;
     }
+    let _ = finalized_facts;
     mark_thread_memory_mode_polluted_if_external_context(sess, turn_context, item).await;
-    let memory_usage_db = match sess.services.state_db.as_ref() {
-        Some(db) => db
-            .memories_for_version(turn_context.config.memories.version)
-            .await
-            .ok(),
-        None => None,
-    };
-    if let Some(memory_citation) = finalized_facts.and_then(|facts| facts.memory_citation.as_ref())
-    {
-        record_stage1_output_usage_for_memory_citation(memory_usage_db.as_ref(), memory_citation)
-            .await;
-    } else {
-        record_stage1_output_usage_and_detect_memory_citation(memory_usage_db.as_ref(), item).await;
-    }
 }
 
 fn response_item_may_include_external_context(item: &ResponseItem) -> bool {
@@ -152,36 +136,6 @@ pub(crate) async fn mark_thread_memory_mode_polluted_if_external_context(
         "record_completed_response_item",
     )
     .await;
-}
-
-async fn record_stage1_output_usage_and_detect_memory_citation(
-    state_db_ctx: Option<&codex_state::MemoryStore>,
-    item: &ResponseItem,
-) -> bool {
-    let Some(raw_text) = raw_assistant_output_text_from_item(item) else {
-        return false;
-    };
-
-    let (_, citations) = strip_citations(&raw_text);
-    let Some(memory_citation) = parse_memory_citation(citations) else {
-        return false;
-    };
-    record_stage1_output_usage_for_memory_citation(state_db_ctx, &memory_citation).await
-}
-
-async fn record_stage1_output_usage_for_memory_citation(
-    state_db_ctx: Option<&codex_state::MemoryStore>,
-    memory_citation: &MemoryCitation,
-) -> bool {
-    let thread_ids = thread_ids_from_memory_citation(memory_citation);
-    if thread_ids.is_empty() {
-        return true;
-    }
-
-    if let Some(db) = state_db_ctx {
-        let _ = db.record_stage1_output_usage(&thread_ids).await;
-    }
-    true
 }
 
 pub(crate) type InFlightFuture<'f> =
@@ -238,7 +192,6 @@ pub(crate) struct FinalizedTurnItem {
 
 #[derive(Clone, Default)]
 pub(crate) struct FinalizedTurnItemFacts {
-    pub(crate) memory_citation: Option<MemoryCitation>,
     pub(crate) last_agent_message: Option<AssistantText>,
     pub(crate) defers_mailbox_delivery_to_next_turn: bool,
 }
@@ -249,30 +202,28 @@ pub(crate) async fn finalize_non_tool_response_item(
     item: &ResponseItem,
 ) -> Option<FinalizedTurnItem> {
     let turn_item = handle_non_tool_response_item(sess, contributor_policy, item).await?;
-    let (memory_citation, last_agent_message, defers_mailbox_delivery_to_next_turn) =
-        match &turn_item {
-            TurnItem::AgentMessage(agent_message) => {
-                let combined = agent_message
-                    .content
-                    .iter()
-                    .map(|entry| match entry {
-                        codex_protocol::items::AgentMessageContent::Text { text } => text.as_str(),
-                    })
-                    .collect::<String>();
-                let has_text = !combined.trim().is_empty();
-                let is_final_answer =
-                    assistant_message_is_final(agent_message.phase.as_ref(), || has_text);
-                (
-                    agent_message.memory_citation.clone(),
-                    has_text.then_some(AssistantText {
-                        text: combined,
-                        is_final_answer,
-                    }),
+    let (last_agent_message, defers_mailbox_delivery_to_next_turn) = match &turn_item {
+        TurnItem::AgentMessage(agent_message) => {
+            let combined = agent_message
+                .content
+                .iter()
+                .map(|entry| match entry {
+                    codex_protocol::items::AgentMessageContent::Text { text } => text.as_str(),
+                })
+                .collect::<String>();
+            let has_text = !combined.trim().is_empty();
+            let is_final_answer =
+                assistant_message_is_final(agent_message.phase.as_ref(), || has_text);
+            (
+                has_text.then_some(AssistantText {
+                    text: combined,
                     is_final_answer,
-                )
-            }
-            _ => (None, None, false),
-        };
+                }),
+                is_final_answer,
+            )
+        }
+        _ => (None, false),
+    };
     Some(FinalizedTurnItem {
         content_token_count: match item {
             ResponseItem::Message {
@@ -286,7 +237,6 @@ pub(crate) async fn finalize_non_tool_response_item(
         },
         turn_item,
         facts: FinalizedTurnItemFacts {
-            memory_citation,
             last_agent_message,
             defers_mailbox_delivery_to_next_turn,
         },

@@ -1,4 +1,4 @@
-Tool for accessing the internet.
+Search the web (text/images/literature) and browse pages (open, click, find, screenshot).
 
 ## Examples
 

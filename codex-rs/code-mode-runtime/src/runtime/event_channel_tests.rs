@@ -61,7 +61,7 @@ async fn content_and_control_are_received_in_send_order() {
             detail: None,
         }))
         .unwrap();
-        tx.blocking_send(RuntimeEvent::YieldRequested).unwrap();
+        tx.blocking_send(RuntimeEvent::Pending).unwrap();
         tx.blocking_send(RuntimeEvent::ContentItem(OutputItem::InputText {
             text: "after yield".to_owned(),
         }))
@@ -71,10 +71,7 @@ async fn content_and_control_are_received_in_send_order() {
         rx.recv().await,
         Some(RuntimeEvent::ContentItem(OutputItem::InputImage { .. }))
     ));
-    assert!(matches!(
-        rx.recv().await,
-        Some(RuntimeEvent::YieldRequested)
-    ));
+    assert!(matches!(rx.recv().await, Some(RuntimeEvent::Pending)));
     assert!(matches!(
         rx.recv().await,
         Some(RuntimeEvent::ContentItem(OutputItem::InputText { text }))
@@ -97,7 +94,7 @@ async fn full_channel_blocks_the_producer_and_receiver_drop_releases_it() {
     let producer = tokio::spawn(async move {
         // Tokio's blocking_send runs this same send future. Polling it first
         // proves the full channel has registered this producer as a waiter.
-        let mut send = std::pin::pin!(tx.send(RuntimeEvent::YieldRequested));
+        let mut send = std::pin::pin!(tx.send(RuntimeEvent::Pending));
         assert!(futures::poll!(send.as_mut()).is_pending());
         ready_tx.send(()).unwrap();
         send.await
@@ -112,7 +109,7 @@ async fn full_channel_blocks_the_producer_and_receiver_drop_releases_it() {
         .expect("producer task");
     assert!(matches!(
         result,
-        Err(mpsc::error::SendError(RuntimeEvent::YieldRequested))
+        Err(mpsc::error::SendError(RuntimeEvent::Pending))
     ));
 }
 

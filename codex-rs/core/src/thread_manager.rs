@@ -1160,10 +1160,6 @@ impl ThreadManager {
         )
     }
 
-    pub(crate) fn git_root_discovery(&self) -> Arc<GitRootDiscovery> {
-        Arc::clone(&self.state.git_root_discovery)
-    }
-
     /// Finds the Git root using the shared, bounded background discovery service.
     pub async fn discover_git_root(&self, cwd: AbsolutePathBuf) -> Option<PathBuf> {
         self.state.git_root_discovery.discover(cwd).await

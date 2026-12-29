@@ -174,7 +174,6 @@ async fn strict_finalization_cannot_resurrect_hidden_or_policy_denied_tools() {
         turn.model_info(),
         registry,
         hosted,
-        &Default::default(),
     ));
     plan.assert_registered_lacks(&[
         &ToolName::namespaced("mcp__denied", "lookup").to_string(),

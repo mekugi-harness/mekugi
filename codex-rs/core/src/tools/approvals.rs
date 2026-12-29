@@ -82,20 +82,6 @@ pub(crate) enum ApprovalAction {
         tty: bool,
         proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
     },
-    WriteStdin {
-        id: String,
-        approval_id: String,
-        environment_id: String,
-        process_id: i32,
-        original_command: String,
-        input: String,
-        cwd: PathUri,
-        tty: bool,
-        sandbox_permissions: SandboxPermissions,
-        additional_permissions: Option<AdditionalPermissionProfile>,
-        #[serde(skip)]
-        additional_permissions_preapproved: bool,
-    },
     McpToolCall {
         id: String,
         environment_id: String,
@@ -134,7 +120,6 @@ impl ApprovalAction {
     fn hook_environment_id(&self) -> &str {
         match self {
             Self::ExecCommand { environment_id, .. }
-            | Self::WriteStdin { environment_id, .. }
             | Self::McpToolCall { environment_id, .. }
             | Self::RequestPermissions { environment_id, .. } => environment_id,
         }
@@ -152,33 +137,6 @@ impl ApprovalAction {
                 justification.clone(),
                 cwd.clone(),
             ),
-            Self::WriteStdin {
-                id,
-                approval_id,
-                environment_id,
-                process_id,
-                original_command: _,
-                input,
-                cwd,
-                tty,
-                sandbox_permissions,
-                additional_permissions,
-                additional_permissions_preapproved: _,
-            } => PermissionRequestPayload {
-                tool_name: HookToolName::new("write_stdin"),
-                tool_cwd: Some(cwd.clone()),
-                tool_input: serde_json::json!({
-                    "session_id": process_id,
-                    "chars": input,
-                    "parent_call_id": id,
-                    "approval_id": approval_id,
-                    "environment_id": environment_id,
-                    "cwd": cwd,
-                    "tty": tty,
-                    "sandbox_permissions": sandbox_permissions,
-                    "additional_permissions": additional_permissions,
-                }),
-            },
             Self::McpToolCall {
                 hook_tool_name,
                 arguments,
@@ -208,7 +166,6 @@ impl ApprovalAction {
         if matches!(
             self,
             Self::ExecCommand { environment_id, .. }
-                | Self::WriteStdin { environment_id, .. }
                 if environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
         ) {
             payload.tool_cwd = None;
@@ -247,30 +204,6 @@ impl ApprovalAction {
                 additional_permissions,
                 justification,
                 tty,
-            },
-            Self::WriteStdin {
-                id,
-                approval_id,
-                environment_id,
-                process_id,
-                original_command,
-                input,
-                cwd,
-                tty,
-                sandbox_permissions,
-                additional_permissions,
-                additional_permissions_preapproved: _,
-            } => crate::guardian::GuardianApprovalRequest::WriteStdin {
-                id,
-                approval_id,
-                environment_id,
-                process_id,
-                original_command,
-                input,
-                cwd,
-                tty,
-                sandbox_permissions,
-                additional_permissions,
             },
             Self::McpToolCall {
                 id,
@@ -433,23 +366,6 @@ impl Session {
             return ApprovalResult {
                 command_rejection: None,
                 result: Err(err),
-                source: None,
-                cancellation_reason: None,
-            };
-        }
-        // Retained authority outside current grants needs a new sandbox approval.
-        // Current grants permit review of the input; they never approve the input itself.
-        let policy = ctx.review_context.turn().approval_policy();
-        if matches!(action, ApprovalAction::WriteStdin { sandbox_permissions, additional_permissions_preapproved, .. }
-            if sandbox_permissions.requests_sandbox_override()
-                && (!additional_permissions_preapproved || matches!(policy, AskForApproval::Never)))
-            && !(ctx.strict_auto_review && matches!(policy, AskForApproval::Never))
-            && let Some(reason) =
-                prompt_is_rejected_by_policy(policy, /*prompt_is_rule*/ false)
-        {
-            return ApprovalResult {
-                command_rejection: None,
-                result: Err(ToolError::Rejected(reason.to_string())),
                 source: None,
                 cancellation_reason: None,
             };
@@ -709,40 +625,6 @@ impl Session {
                     };
                     with_cached_approval(&self.services, (key, &policy_fingerprint), request).await
                 }
-            }
-            ApprovalAction::WriteStdin {
-                id,
-                approval_id,
-                environment_id,
-                process_id,
-                input,
-                cwd,
-                additional_permissions,
-                ..
-            } => {
-                self.request_command_approval(
-                    ctx.review_context.turn(),
-                    ExecApprovalKind::WriteStdin,
-                    ctx.review_context.model_context(),
-                    id.clone(),
-                    Some(&ctx.call_id),
-                    Some(approval_id.clone()),
-                    Some(environment_id.clone()),
-                    vec![
-                        "write_stdin".to_string(),
-                        "--session-id".to_string(),
-                        process_id.to_string(),
-                        input.clone(),
-                    ],
-                    cwd.clone(),
-                    ctx.approval_reason.clone(),
-                    /*network_approval*/ None,
-                    /*proposed_execpolicy_amendment*/ None,
-                    additional_permissions.clone(),
-                    Some(vec![ReviewDecision::Approved, ReviewDecision::Abort]),
-                    /*plugin_attribution_override*/ None,
-                )
-                .await
             }
             ApprovalAction::McpToolCall { .. } => {
                 return request_mcp_tool_user_approval(

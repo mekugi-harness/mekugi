@@ -9,21 +9,11 @@ use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
 use crate::tools::handlers::GetContextRemainingHandler;
-use crate::tools::handlers::ListAvailablePluginsToInstallHandler;
-use crate::tools::handlers::ListMcpResourceTemplatesHandler;
-use crate::tools::handlers::ListMcpResourcesHandler;
 use crate::tools::handlers::NewContextWindowHandler;
-use crate::tools::handlers::ReadMcpResourceHandler;
-use crate::tools::handlers::RequestPermissionsHandler;
-use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
-use crate::tools::handlers::TestSyncHandler;
-use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitCommandHandler;
-use crate::tools::handlers::WaitForEnvironmentHandler;
-use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
@@ -34,7 +24,6 @@ use crate::tools::handlers::multi_agents_v2::ListAgentsHandler as ListAgentsHand
 use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
 use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
-use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::hosted_spec::WebSearchToolOptions;
 use crate::tools::hosted_spec::create_web_search_tool;
@@ -72,7 +61,6 @@ use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_tools::can_request_original_image_detail;
 use codex_tools::collect_code_mode_exec_prompt_tool_definitions;
-use codex_tools::collect_request_plugin_install_entries;
 use codex_tools::default_namespace_description;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -91,9 +79,6 @@ struct CoreToolPlanContext<'a> {
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
     environments: &'a TurnEnvironmentSnapshot,
-    mcp: &'a codex_mcp::McpBinding,
-    tool_suggest_candidates: Option<&'a crate::tools::router::ToolSuggestCandidates>,
-    wait_for_environment_tool_config: Option<&'a Arc<crate::WaitForEnvironmentToolConfig>>,
     default_agent_type_description: &'a str,
     wait_agent_timeouts: WaitAgentTimeoutOptions,
 }
@@ -107,15 +92,10 @@ pub(crate) fn build_tool_router(
     environments: &TurnEnvironmentSnapshot,
     mcp: &Arc<codex_mcp::McpBinding>,
     step_store: &ExtensionData,
-    tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
     dynamic_tools: &[DynamicToolSpec],
 ) -> CodexResult<ToolRouter> {
     let default_agent_type_description =
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
-    let wait_for_environment_tool_config = session
-        .services
-        .thread_extension_data
-        .get::<crate::WaitForEnvironmentToolConfig>();
     let context = CoreToolPlanContext {
         tool_policy: &session.tool_policy,
         wakeups_enabled: !turn_context.session_source.is_non_root_agent()
@@ -123,9 +103,6 @@ pub(crate) fn build_tool_router(
         turn_context,
         model_info,
         environments,
-        mcp,
-        tool_suggest_candidates,
-        wait_for_environment_tool_config: wait_for_environment_tool_config.as_ref(),
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
     };
@@ -135,17 +112,11 @@ pub(crate) fn build_tool_router(
     let registered_mcp_tools = session.services.mcp_handler_cache.append_mcp_tools(
         mcp,
         &mcp.config().mcp_server_catalog,
-        model_info.supports_search_tool,
+        /*search_tool_enabled*/ true,
         session.services.mcp_manager.shared_definitions(),
         &mut registry,
     );
-    apply_mcp_tool_exposure_policy(
-        turn_context,
-        model_info,
-        mcp,
-        &registered_mcp_tools,
-        &mut registry,
-    );
+    apply_mcp_tool_exposure_policy(turn_context, mcp, &registered_mcp_tools, &mut registry);
     let standalone_web_search_tool = append_extension_tool_executors(
         turn_context,
         model_info,
@@ -159,13 +130,7 @@ pub(crate) fn build_tool_router(
         standalone_web_search_tool.as_slice(),
     );
 
-    let router = finalize_tool_router(
-        turn_context,
-        model_info,
-        registry,
-        hosted_specs,
-        &session.services.tool_search_handler_cache,
-    )?;
+    let router = finalize_tool_router(turn_context, model_info, registry, hosted_specs)?;
     if crate::skills::pathless_host_skills_enabled(turn_context, model_info)
         && router.exposes_tool(&ToolName::namespaced("skills", "read"))
     {
@@ -183,7 +148,6 @@ fn code_mode_only_strict_3p_tools(turn_context: &TurnContext) -> bool {
 
 fn apply_mcp_tool_exposure_policy(
     turn_context: &TurnContext,
-    model_info: &ModelInfo,
     mcp: &codex_mcp::McpBinding,
     registered_mcp_tools: &HashSet<ToolName>,
     registry: &mut ToolRegistry,
@@ -241,8 +205,7 @@ fn apply_mcp_tool_exposure_policy(
             exposures = exposures.difference(ToolExposures::DEFERRED | ToolExposures::CODE_MODE);
         }
 
-        exposures = if model_info.supports_search_tool
-            && exposures.contains(ToolExposures::DEFERRED)
+        exposures = if exposures.contains(ToolExposures::DEFERRED)
             && exposures.contains(ToolExposures::CODE_MODE)
         {
             exposures.difference(ToolExposures::DIRECT)
@@ -272,9 +235,6 @@ pub(crate) fn build_core_tool_registry(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
     environments: &TurnEnvironmentSnapshot,
-    mcp: &codex_mcp::McpBinding,
-    tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
-    wait_for_environment_tool_config: Option<&Arc<crate::WaitForEnvironmentToolConfig>>,
 ) -> ToolRegistry {
     let default_agent_type_description =
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
@@ -284,9 +244,6 @@ pub(crate) fn build_core_tool_registry(
         turn_context,
         model_info,
         environments,
-        mcp,
-        tool_suggest_candidates,
-        wait_for_environment_tool_config,
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
     };
@@ -349,7 +306,6 @@ pub(crate) fn finalize_tool_router(
     model_info: &ModelInfo,
     mut registry: ToolRegistry,
     mut hosted_specs: Vec<ToolSpec>,
-    tool_search_handler_cache: &ToolSearchHandlerCache,
 ) -> CodexResult<ToolRouter> {
     let model_messages = ResolvedModelMessages::from_model(model_info);
     model_messages
@@ -367,72 +323,9 @@ pub(crate) fn finalize_tool_router(
             registry.record_collision(tool_name);
         }
     }
-    let tool_search_name = ToolName::plain(TOOL_SEARCH_TOOL_NAME);
-    let search_exposure = if tool_search_enabled(model_info, &registry)
-        && registry.entries().any(|tool| {
-            tool.runtime.tool_name() != tool_search_name
-                && tool.exposure.is_deferred()
-                && tool.runtime.search_info().is_some()
-        }) {
-        Some(
-            if turn_context
-                .config
-                .features
-                .enabled(Feature::CodeModeToolSearch)
-            {
-                tool_exposure_with_namespace_override(
-                    turn_context,
-                    tool_search_name.clone(),
-                    ToolExposure::Direct,
-                )
-            } else {
-                ToolExposure::Direct
-            },
-        )
-    } else {
-        None
-    };
-    if search_exposure.is_some() {
-        if registry.remove(&tool_search_name).is_some() {
-            registry.record_collision(tool_search_name.clone());
-        }
-        // Special model tools own the namespace matching their wire identity, so
-        // regular namespace tools cannot advertise that same model-visible surface.
-        let conflicting_tool_names = registry
-            .entries()
-            .filter_map(|tool| {
-                let owned_spec;
-                let spec = if let Some(spec) = tool.runtime.immutable_spec() {
-                    spec.as_ref()
-                } else {
-                    owned_spec = tool.runtime.spec();
-                    &owned_spec
-                };
-                let ToolSpec::Namespace(namespace) = spec else {
-                    return None;
-                };
-                (namespace.name == tool_search_name.name).then(|| tool.runtime.tool_name())
-            })
-            .collect::<Vec<_>>();
-        for tool_name in conflicting_tool_names {
-            if registry.remove(&tool_name).is_some() {
-                registry.record_collision(tool_name);
-            }
-        }
-    }
-
     registry.apply_functions_namespace_function_prefixes(
         model_messages.functions_namespace_functions_description_prefixes(),
     );
-
-    if let Some(exposure) = search_exposure {
-        append_tool_search_executor(
-            turn_context,
-            &mut registry,
-            tool_search_handler_cache,
-            exposure,
-        );
-    }
 
     let indirect_prefixes = registry
         .indirect_namespace_prefixes(model_messages.indirect_description_prefixes())
@@ -820,20 +713,13 @@ fn exec_enabled(registry: &ToolRegistry) -> bool {
         .allows(&ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME))
 }
 
-fn tool_search_enabled(model: &ModelInfo, registry: &ToolRegistry) -> bool {
-    model.supports_search_tool
-        && registry
-            .tool_policy
-            .allows(&ToolName::plain(TOOL_SEARCH_TOOL_NAME))
-}
-
 fn code_mode_tools<'a>(
     turn_context: &'a TurnContext,
     registry: &'a ToolRegistry,
 ) -> impl Iterator<Item = (String, Arc<ToolSpec>, &'a RegisteredTool)> {
     let enabled = exec_enabled(registry);
     let mut seen = HashSet::new();
-    registry.entries().filter_map(move |tool| {
+    registry.entries().filter_map(move |tool: &RegisteredTool| {
         if !enabled || !tool.exposure.is_available_in_code_mode() {
             return None;
         }
@@ -853,14 +739,6 @@ fn code_mode_tools<'a>(
                 codex_tools::code_mode_name_for_tool_name(&tool_name)
             }
             ToolSpec::Namespace(namespace) if !namespace.tools.is_empty() => {
-                codex_tools::code_mode_name_for_tool_name(&tool_name)
-            }
-            ToolSpec::ToolSearch { .. }
-                if turn_context
-                    .config
-                    .features
-                    .enabled(Feature::CodeModeToolSearch) =>
-            {
                 codex_tools::code_mode_name_for_tool_name(&tool_name)
             }
             ToolSpec::Namespace(_) | ToolSpec::ToolSearch { .. } | ToolSpec::WebSearch { .. } => {
@@ -896,22 +774,13 @@ fn register_code_mode_executors(
     let mut code_mode_nested_tool_specs = Vec::new();
     let mut exec_prompt_tool_specs = Vec::new();
     let mut deferred_exec_prompt_tool_specs = Vec::new();
-    let mut included_deferred_mcp_output_schema = false;
-    let deferred_tools_guidance_enabled = model_info.supports_search_tool;
     for (name, spec, tool) in code_mode_tools(turn_context, registry) {
         code_mode_tool_names.insert(name, tool.runtime.tool_name());
         let exposure = tool.exposure;
         let cached_runtime = tool.cached_runtime().cloned();
 
         if exposure == ToolExposure::Deferred {
-            if deferred_tools_guidance_enabled
-                && (cached_runtime.is_none() || !included_deferred_mcp_output_schema)
-            {
-                if cached_runtime.is_some() {
-                    included_deferred_mcp_output_schema = true;
-                }
-                deferred_exec_prompt_tool_specs.push(Arc::clone(&spec));
-            }
+            deferred_exec_prompt_tool_specs.push(Arc::clone(&spec));
         } else {
             exec_prompt_tool_specs.push(spec.as_ref().clone());
         }
@@ -922,14 +791,6 @@ fn register_code_mode_executors(
         ));
     }
 
-    let deferred_tool_discovery = if exec_prompt_tool_specs
-        .iter()
-        .any(|spec| matches!(spec, ToolSpec::ToolSearch { .. }))
-    {
-        codex_code_mode::DeferredToolDiscovery::RankedSearch
-    } else {
-        codex_code_mode::DeferredToolDiscovery::Catalog
-    };
     let mut namespace_descriptions = code_mode_namespace_descriptions(&exec_prompt_tool_specs);
     let code_mode_input_schema_max_bytes =
         turn_context.config.code_mode.tool_input_schema_max_bytes;
@@ -937,10 +798,11 @@ fn register_code_mode_executors(
         exec_prompt_tool_specs.iter(),
         code_mode_input_schema_max_bytes,
     );
-    let deferred_tools = collect_code_mode_exec_prompt_tool_definitions(
+    let mut deferred_tools = collect_code_mode_exec_prompt_tool_definitions(
         deferred_exec_prompt_tool_specs.iter().map(Arc::as_ref),
         code_mode_input_schema_max_bytes,
     );
+    deferred_tools.sort_by(|left, right| left.name.cmp(&right.name));
     let model_messages = ResolvedModelMessages::from_model(model_info);
     indirect_prefixes.apply_exec_prompt(&mut enabled_tools, &mut namespace_descriptions);
     enabled_tools
@@ -955,10 +817,9 @@ fn register_code_mode_executors(
     let incremental_exec_enabled = model_info.use_responses_lite
         && features.enabled(Feature::IncrementalTools)
         && features.enabled(Feature::IncrementalExecTools);
-    let has_mcp_surface = registry.entries().any(|tool| {
-        tool.runtime.mcp_server_name().is_some()
-            || tool.runtime.tool_name() == ToolName::plain("list_mcp_resources")
-    });
+    let has_mcp_surface = registry
+        .entries()
+        .any(|tool| tool.runtime.mcp_server_name().is_some());
     let suppressed_mcp_preamble_messages = (!has_mcp_surface).then(|| {
         let mut messages = model_messages.code_mode().cloned().unwrap_or_default();
         messages.mcp_typescript_preamble = Some(String::new());
@@ -978,9 +839,7 @@ fn register_code_mode_executors(
             &deferred_tools,
             &namespace_descriptions,
             turn_context.config.code_mode.default_exec_yield_time_ms,
-            /*code_mode_only*/ true,
             image_detail_visibility,
-            deferred_tool_discovery,
             incremental_exec_enabled,
             catalog_format,
             code_mode_messages,
@@ -1096,7 +955,6 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
     }
 
     add_shell_tools(context, registry);
-    add_mcp_resource_tools(context, registry);
     add_core_utility_tools(context, registry);
     add_collaboration_tools(context, registry);
 }
@@ -1202,30 +1060,7 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
     registry.add(command.with_helper_guidance(helper_guidance));
     if unified_exec {
         registry.add(WaitCommandHandler);
-        registry.add(WriteStdinHandler);
     }
-}
-
-#[instrument(level = "trace", skip_all)]
-fn add_mcp_resource_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
-    if !context.mcp.has_servers() {
-        return;
-    }
-    let messages = ResolvedModelMessages::from_model(context.model_info).mcp_resources();
-    let include_environment_id = context.mcp.config().mcp_server_catalog.exposure()
-        == codex_mcp::McpServerExposure::EnvironmentQualified;
-    registry.add(ListMcpResourcesHandler::new(
-        messages.and_then(|messages| messages.list_mcp_resources.as_ref()),
-        include_environment_id,
-    ));
-    registry.add(ListMcpResourceTemplatesHandler::new(
-        messages.and_then(|messages| messages.list_mcp_resource_templates.as_ref()),
-        include_environment_id,
-    ));
-    registry.add(ReadMcpResourceHandler::new(
-        messages.and_then(|messages| messages.read_mcp_resource.as_ref()),
-        include_environment_id,
-    ));
 }
 
 #[instrument(level = "trace", skip_all)]
@@ -1233,18 +1068,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
     let turn_context = context.turn_context;
     let features = turn_context.config.features.get();
     let environment_mode = tool_environment_mode(context.environments);
-
-    if features.enabled(Feature::DeferredExecutor) {
-        registry.add(
-            context
-                .wait_for_environment_tool_config
-                .map(Arc::as_ref)
-                .map_or_else(
-                    WaitForEnvironmentHandler::default,
-                    WaitForEnvironmentHandler::new,
-                ),
-        );
-    }
 
     if turn_context.config.experimental_request_user_input_enabled
         && !turn_context.root_capabilities_restricted
@@ -1265,10 +1088,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
             .any(|tool| tool == "send_message_to_user_async")
     {
         registry.add(SendMessageToUserAsyncHandler);
-    }
-
-    if features.enabled(Feature::RequestPermissionsTool) {
-        registry.add(RequestPermissionsHandler);
     }
 
     if features.enabled(Feature::TokenBudget) {
@@ -1294,29 +1113,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
 
     if context.wakeups_enabled && exec_enabled(registry) {
         registry.add(crate::tools::handlers::ScheduleWakeup);
-    }
-
-    if tool_suggest_enabled(turn_context)
-        && let Some(candidates) = context
-            .tool_suggest_candidates
-            .filter(|candidates| !candidates.tools.is_empty())
-    {
-        registry.add(ListAvailablePluginsToInstallHandler::new(
-            collect_request_plugin_install_entries(&candidates.tools),
-        ));
-        registry.add(RequestPluginInstallHandler::new(
-            candidates.tools.clone(),
-            candidates.presentation,
-        ));
-    }
-
-    if context
-        .model_info
-        .experimental_supported_tools
-        .iter()
-        .any(|tool| tool == "test_sync_tool")
-    {
-        registry.add(TestSyncHandler);
     }
 
     if features.enabled(Feature::ViewImage) {
@@ -1473,26 +1269,6 @@ fn append_dynamic_tool_runtimes(dynamic_tools: &[DynamicToolSpec], registry: &mu
             }
         }
     }
-}
-
-#[instrument(level = "trace", skip_all)]
-fn append_tool_search_executor(
-    turn_context: &TurnContext,
-    registry: &mut ToolRegistry,
-    tool_search_handler_cache: &ToolSearchHandlerCache,
-    exposure: ToolExposure,
-) {
-    let source_listing = if turn_context
-        .config
-        .features
-        .enabled(Feature::DeferredToolWorldState)
-    {
-        ToolSearchSourceListing::Omit
-    } else {
-        ToolSearchSourceListing::Include
-    };
-    let handler = tool_search_handler_cache.get_or_build(registry, source_listing);
-    registry.register_trusted_with_exposure(handler, exposure);
 }
 
 fn append_extension_tool_executors(

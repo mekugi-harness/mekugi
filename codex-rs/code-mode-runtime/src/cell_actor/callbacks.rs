@@ -12,36 +12,6 @@ use super::CellToolCall;
 use crate::TaskFailureHandler;
 use crate::runtime::RuntimeCommand;
 
-#[derive(Clone, Copy)]
-pub(super) enum CallbackCompletion {
-    DrainNotifications,
-    Cancel,
-}
-
-pub(super) fn spawn_notification<H: CellHost>(
-    tasks: &mut JoinSet<()>,
-    host: Arc<H>,
-    call_id: String,
-    text: String,
-    cancellation_token: CancellationToken,
-    task_failure_handler: Option<TaskFailureHandler>,
-) {
-    tasks.spawn(async move {
-        let callback =
-            AssertUnwindSafe(async move { host.notify(call_id, text, cancellation_token).await })
-                .catch_unwind()
-                .await;
-        match callback {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => warn!("failed to deliver code mode notification: {err}"),
-            Err(_) => report_task_failure(
-                task_failure_handler.as_ref(),
-                "code mode notification task panicked".to_string(),
-            ),
-        }
-    });
-}
-
 pub(super) fn spawn_tool<H: CellHost>(
     tasks: &mut JoinSet<()>,
     host: Arc<H>,
@@ -79,15 +49,9 @@ pub(super) fn spawn_tool<H: CellHost>(
 
 pub(super) async fn finish_callbacks(
     cancellation_token: &CancellationToken,
-    notification_tasks: &mut JoinSet<()>,
     tool_tasks: &mut JoinSet<()>,
-    completion: CallbackCompletion,
     task_failure_handler: Option<&TaskFailureHandler>,
 ) {
-    if matches!(completion, CallbackCompletion::Cancel) {
-        cancellation_token.cancel();
-    }
-    drain_tasks(notification_tasks, "notification", task_failure_handler).await;
     cancellation_token.cancel();
     drain_tasks(tool_tasks, "tool", task_failure_handler).await;
 }

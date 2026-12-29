@@ -12,10 +12,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use self::callbacks::CallbackCompletion;
 use self::callbacks::finish_callbacks;
 use self::callbacks::report_task_result;
-use self::callbacks::spawn_notification;
 use self::callbacks::spawn_tool;
 use self::conversions::cell_tool_kind;
 use self::types::CellCommand;
@@ -168,7 +166,6 @@ async fn run_cell<H: CellHost>(
     let mut shell_deadline: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut runtime_failure_reported = false;
     let mut yield_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
-    let mut notification_tasks = JoinSet::new();
     let mut tool_tasks = JoinSet::new();
     let mut command_rx = Some(command_rx);
     // Only an active paused observation schedules pulses. Generating them on
@@ -200,9 +197,7 @@ async fn run_cell<H: CellHost>(
                 if runtime_closed {
                     finish_callbacks(
                         &callback_cancellation_token,
-                        &mut notification_tasks,
                         &mut tool_tasks,
-                        CallbackCompletion::Cancel,
                         task_failure_handler.as_ref(),
                     ).await;
                     finish_termination(
@@ -357,9 +352,7 @@ async fn run_cell<H: CellHost>(
                     if termination || cancellation_token.is_cancelled() {
                         finish_callbacks(
                             &callback_cancellation_token,
-                            &mut notification_tasks,
                             &mut tool_tasks,
-                            CallbackCompletion::Cancel,
                             task_failure_handler.as_ref(),
                         ).await;
                         finish_termination(
@@ -381,9 +374,7 @@ async fn run_cell<H: CellHost>(
                     }
                     finish_callbacks(
                         &callback_cancellation_token,
-                        &mut notification_tasks,
                         &mut tool_tasks,
-                        CallbackCompletion::DrainNotifications,
                         task_failure_handler.as_ref(),
                     )
                     .await;
@@ -418,8 +409,7 @@ async fn run_cell<H: CellHost>(
                 };
                 match event {
                     // Keep the observer attached until termination has drained the output.
-                    RuntimeEvent::Started | RuntimeEvent::Pending | RuntimeEvent::YieldRequested
-                        if termination => {}
+                    RuntimeEvent::Started | RuntimeEvent::Pending if termination => {}
                     RuntimeEvent::Started => {
                         yield_timer = observer.as_ref().and_then(observer_timer);
                     }
@@ -443,26 +433,6 @@ async fn run_cell<H: CellHost>(
                     }
                     RuntimeEvent::FigureUsage(usage) => {
                         output.record_figure_usage(usage);
-                    }
-                    RuntimeEvent::YieldRequested => {
-                        if let Some(observer) = observer.take_if(|observer| {
-                            matches!(observer.observation.mode, ObserveMode::YieldAfter(_))
-                        }) {
-                            yield_timer = None;
-                            yield_signal = None;
-                            pulse = None;
-                            send_yield(&mut output, observer.response_tx);
-                        }
-                    }
-                    RuntimeEvent::Notify { call_id, text } => {
-                        spawn_notification(
-                            &mut notification_tasks,
-                            Arc::clone(&host),
-                            call_id,
-                            text,
-                            callback_cancellation_token.child_token(),
-                            task_failure_handler.clone(),
-                        );
                     }
                     RuntimeEvent::ToolCall { id, name, kind, input, pauses_cell_deadline } => {
                         has_fs_mutations |= name.namespace.as_deref() == Some("__mekugi_fs")
@@ -507,9 +477,7 @@ async fn run_cell<H: CellHost>(
                         if termination || cancellation_token.is_cancelled() {
                             finish_callbacks(
                                 &callback_cancellation_token,
-                                &mut notification_tasks,
                                 &mut tool_tasks,
-                                CallbackCompletion::Cancel,
                                 task_failure_handler.as_ref(),
                             ).await;
                             finish_termination(
@@ -523,9 +491,7 @@ async fn run_cell<H: CellHost>(
                         }
                         finish_callbacks(
                             &callback_cancellation_token,
-                            &mut notification_tasks,
                             &mut tool_tasks,
-                            CallbackCompletion::DrainNotifications,
                             task_failure_handler.as_ref(),
                         )
                         .await;
@@ -561,13 +527,6 @@ async fn run_cell<H: CellHost>(
                     }
                 }
             }
-            task_result = notification_tasks.join_next(), if !notification_tasks.is_empty() => {
-                report_task_result(
-                    task_result,
-                    "notification",
-                    task_failure_handler.as_ref(),
-                );
-            }
         }
     }
     // Reject requests that arrive while asynchronous terminal cleanup runs.
@@ -581,9 +540,7 @@ async fn run_cell<H: CellHost>(
     );
     finish_callbacks(
         &callback_cancellation_token,
-        &mut notification_tasks,
         &mut tool_tasks,
-        CallbackCompletion::Cancel,
         task_failure_handler.as_ref(),
     )
     .await;

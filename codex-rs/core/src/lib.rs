@@ -31,7 +31,6 @@ pub use codex_protocol::turn_input::TurnInputSubmission;
 pub use codex_protocol::turn_input::TurnStartOptions;
 pub use responses_metadata::CodexResponsesMetadata;
 pub use responses_metadata::CompactionTrigger;
-pub use turn_metadata::detached_memory_responses_metadata;
 mod away_mode;
 mod codex_thread;
 pub use away_mode::AwayModeState;
@@ -204,7 +203,6 @@ pub use thread_manager::view::{
 };
 pub use thread_store_builder::ThreadStoreBuilder;
 pub use tools::MULTI_AGENT_V2_NAMESPACE_DESCRIPTION;
-pub use tools::handlers::WaitForEnvironmentToolConfig;
 pub use web_search::web_search_action_detail;
 pub(crate) mod agents_md;
 mod agents_md_manager;

@@ -6,7 +6,7 @@ use codex_protocol::openai_models::GuardianScope;
 impl ApprovalAction {
     pub(crate) fn guardian_scope(&self) -> GuardianScope {
         match self {
-            Self::ExecCommand { .. } | Self::WriteStdin { .. } => GuardianScope::Shell,
+            Self::ExecCommand { .. } => GuardianScope::Shell,
             Self::McpToolCall {
                 server,
                 connector_id,

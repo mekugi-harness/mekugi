@@ -1,9 +1,7 @@
 //! Immutable, policy-checked skill catalogs captured for one step.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
-use crate::HostSkillsSnapshot;
 use crate::aliases::SkillCatalogAliases;
 use crate::catalog::SkillAuthority;
 use crate::catalog::SkillCatalog;
@@ -18,17 +16,15 @@ use serde::Serialize;
 /// Fully prepared before tool construction; retained unchanged by all step consumers.
 pub(crate) struct SkillsStepState {
     pub(crate) discovery_v2: bool,
-    pub(crate) tools_enabled: bool,
     pub(crate) catalog: SkillStepCatalog,
     pub(crate) host_catalog: Option<SkillCatalog>,
-    pub(crate) host_reads: Option<HostReads>,
     pub(crate) cloud_status: CatalogStatus,
     pub(crate) config: crate::SkillsExtensionConfig,
 }
 
 impl SkillsStepState {
     pub(crate) fn pathless_host_skills(&self, step_store: &ExtensionData) -> bool {
-        self.host_reads.is_some() && step_store.get::<crate::PathlessHostSkills>().is_some()
+        step_store.get::<crate::PathlessHostSkills>().is_some()
     }
 
     /// Disambiguate only the copy rendered to the model; original package identities stay intact.
@@ -39,7 +35,7 @@ impl SkillsStepState {
             .entries
             .iter()
             .filter(|entry| entry.is_model_visible())
-            .flat_map(|entry| [entry.name.as_str(), crate::tools::listed_name(&entry.name)])
+            .flat_map(|entry| [entry.name.as_str(), listed_name(&entry.name)])
             .collect();
         let mut ambiguous = HashSet::new();
         for entry in catalog
@@ -60,11 +56,6 @@ impl SkillsStepState {
             }
         }
     }
-}
-
-pub(crate) struct HostReads {
-    pub(crate) runtime: Arc<crate::HostSkillsRead>,
-    pub(crate) snapshot: Arc<HostSkillsSnapshot>,
 }
 
 /// Policy-checked, enabled skill routes for one step. Hidden skills remain explicitly readable.
@@ -177,4 +168,29 @@ pub(crate) enum CatalogStatus {
     Unavailable,
     Disabled,
     Enabled,
+}
+
+pub(crate) fn listed_name(name: &str) -> &str {
+    codex_utils_string::take_bytes_at_char_boundary(name, crate::render::MAX_SKILL_NAME_BYTES)
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Hash, schemars::JsonSchema, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum SkillToolAuthority {
+    Cloud,
+    Executor { id: String },
+}
+
+impl SkillToolAuthority {
+    pub(crate) fn from_authority(authority: &crate::catalog::SkillAuthority) -> Option<Self> {
+        match &authority.kind {
+            SkillSourceKind::Cloud if authority.id == codex_mcp::CODEX_APPS_MCP_SERVER_NAME => {
+                Some(Self::Cloud)
+            }
+            SkillSourceKind::Executor => Some(Self::Executor {
+                id: authority.id.clone(),
+            }),
+            SkillSourceKind::Host | SkillSourceKind::Cloud | SkillSourceKind::Custom(_) => None,
+        }
+    }
 }

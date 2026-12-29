@@ -6,9 +6,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::sync::Weak;
 
-use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_path_uri::PathUri;
 use rand::Rng;
 use rand::rng;
@@ -17,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
-use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
 
 mod async_watcher;
@@ -35,7 +32,6 @@ pub(crate) use process_manager::exec_env_policy_from_shell_policy;
 mod process_state;
 pub(crate) mod shell_evidence;
 mod shell_snapshot;
-mod stdin_approval;
 
 pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
     process_manager::set_deterministic_process_ids_for_tests(enabled);
@@ -45,8 +41,6 @@ pub(crate) use command_sessions::command_sessions_state;
 pub(crate) use command_wait::ClaimedOutput;
 pub(crate) use errors::UnifiedExecError;
 pub(crate) use process::UnifiedExecProcess;
-pub(crate) use stdin_approval::TerminalPermissions;
-pub(crate) use stdin_approval::TerminalSandboxSource;
 
 pub(crate) const MIN_FOREGROUND_WAIT_MS: u64 = 5_000;
 const INTERACTIVE_BATCH: tokio::time::Duration = tokio::time::Duration::from_millis(250);
@@ -132,26 +126,6 @@ impl From<&ProcessEntry> for TerminalSession {
                 .then(|| entry.cwd.clone()),
             environment_id: entry.environment_id.clone(),
         }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct WriteStdinRequest<'a> {
-    pub terminal: &'a TerminalSession,
-    pub input: &'a str,
-    pub max_output_tokens: Option<usize>,
-    pub truncation_policy: TruncationPolicy,
-    pub interaction_event: Option<WriteStdinInteractionEvent<'a>>,
-}
-
-pub(crate) struct WriteStdinInteractionEvent<'a> {
-    pub session: &'a Arc<Session>,
-    pub turn: &'a Arc<TurnContext>,
-}
-
-impl std::fmt::Debug for WriteStdinInteractionEvent<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("WriteStdinInteractionEvent")
     }
 }
 
@@ -256,10 +230,7 @@ struct ProcessEntry {
     cwd: PathUri,
     initial_exec_command_active: Arc<std::sync::atomic::AtomicBool>,
     hook_command: String,
-    tty: bool,
     environment_id: String,
-    permissions: TerminalPermissions,
-    session: Weak<Session>,
     last_used: tokio::time::Instant,
 }
 

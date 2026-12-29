@@ -1753,7 +1753,6 @@ impl Session {
                         &crate::exec_env::session_tmp_path(session_id),
                     ),
                 ),
-                tool_search_handler_cache: Default::default(),
                 turn_environments: Arc::clone(&turn_environments),
                 change_history_dir: codex_protocol::shell_environment::change_history_path(
                     &config.codex_home,

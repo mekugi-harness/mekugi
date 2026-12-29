@@ -23,9 +23,6 @@ pub fn build_guardian_planned_action(
             json: format_guardian_action_pretty(request)?,
             has_trigger: trigger.is_some(),
         },
-        GuardianApprovalRequest::WriteStdin { .. } => PlannedActionKind::TerminalInput {
-            json: format_guardian_action_pretty(request)?,
-        },
         GuardianApprovalRequest::McpToolCall {
             tool_description,
             connector_description,

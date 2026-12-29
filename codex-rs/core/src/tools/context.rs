@@ -21,7 +21,6 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::models::function_call_output_content_items_to_text;
-use codex_tools::LoadableToolSpec;
 use codex_tools::ToolName;
 use codex_utils_audio::estimate_tool_audio_tokens;
 use codex_utils_output_truncation::TruncationPolicy;
@@ -131,7 +130,6 @@ pub enum ToolCallSource {
 pub(crate) enum ToolEnvironments {
     #[default]
     All,
-    Terminal(crate::unified_exec::TerminalSession),
     Arguments(Vec<(&'static str, Arc<TurnEnvironment>)>),
     Mcp {
         server: Option<String>,
@@ -150,7 +148,6 @@ impl ToolEnvironments {
                 [(_, env)] => Some(&env.selection.environment_id),
                 _ => None,
             },
-            Self::Terminal(terminal) => Some(&terminal.environment_id),
             Self::Mcp { owner, .. } => owner.as_deref(),
             Self::All => None,
         }
@@ -349,47 +346,6 @@ impl McpToolOutput {
             self.truncated_output_dir.as_deref(),
         );
         payload
-    }
-}
-
-#[derive(Clone)]
-pub struct ToolSearchOutput {
-    pub tools: Vec<LoadableToolSpec>,
-}
-
-impl ToolOutput for ToolSearchOutput {
-    fn log_output(&self) -> String {
-        let tools = self
-            .tools
-            .iter()
-            .map(|tool| {
-                serde_json::to_value(tool).unwrap_or_else(|err| {
-                    JsonValue::String(format!("failed to serialize tool_search output: {err}"))
-                })
-            })
-            .collect();
-        JsonValue::Array(tools).to_string()
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn to_response_item(&self, call_id: &str, _payload: &ToolPayload) -> ResponseInputItem {
-        ResponseInputItem::ToolSearchOutput {
-            call_id: call_id.to_string(),
-            status: "completed".to_string(),
-            execution: "client".to_string(),
-            tools: self
-                .tools
-                .iter()
-                .map(|tool| {
-                    serde_json::to_value(tool).unwrap_or_else(|err| {
-                        JsonValue::String(format!("failed to serialize tool_search output: {err}"))
-                    })
-                })
-                .collect(),
-        }
     }
 }
 

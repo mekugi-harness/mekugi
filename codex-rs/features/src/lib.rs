@@ -880,7 +880,6 @@ impl Features {
     pub fn normalize_dependencies(&mut self) {
         // These are Mekugi runtime capabilities, not optional execution modes.
         self.enable(Feature::CodeMode)
-            .enable(Feature::CodeModeOnly)
             .enable(Feature::StepModelSwitching)
             .enable(Feature::ReasoningEffortOverride)
             .enable(Feature::TokenBudget)
@@ -1347,7 +1346,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::CodeModeToolSearch,
         key: "code_mode_tool_search",
-        stage: Stage::UnderDevelopment,
+        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {
@@ -1425,8 +1424,8 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::CodeModeOnly,
         key: "code_mode_only",
-        stage: Stage::UnderDevelopment,
-        default_enabled: true,
+        stage: Stage::Removed,
+        default_enabled: false,
     },
     FeatureSpec {
         id: Feature::CodeModeOnlyStrictThirdPartyTools,
@@ -1491,7 +1490,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::MemoryTool,
         key: "memories",
-        stage: Stage::Stable,
+        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {

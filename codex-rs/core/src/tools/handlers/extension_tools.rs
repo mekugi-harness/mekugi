@@ -78,13 +78,7 @@ impl ToolExecutor<ToolInvocation> for ExtensionToolAdapter {
                 .collect();
             let environments = accessors
                 .iter()
-                .map(|(environment, fs)| {
-                    ToolEnvironment::new(
-                        environment.selection.environment_id.clone(),
-                        environment.cwd().clone(),
-                        fs,
-                    )
-                })
+                .map(|(environment, fs)| ToolEnvironment::new(environment.cwd().clone(), fs))
                 .collect();
             self.0
                 .handle(to_extension_call(&invocation, environments).await)

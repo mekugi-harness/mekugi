@@ -14,16 +14,8 @@ pub(crate) enum UnifiedExecError {
     // The model is trained on `session_id`, but internally we track a `process_id`.
     #[error("Unknown process id {process_id}")]
     UnknownProcessId { process_id: i32 },
-    #[error("stdin approval failed: {0:?}")]
-    StdinApproval(ToolError),
     #[error("command cancelled")]
     Cancelled,
-    #[error("failed to write to stdin")]
-    WriteToStdin,
-    #[error(
-        "stdin is closed for this session; rerun exec_command with tty=true to keep stdin open"
-    )]
-    StdinClosed,
     #[error("missing command line for unified exec request")]
     MissingCommandLine,
     #[error("Command denied by sandbox (exit code {exit_code})")]

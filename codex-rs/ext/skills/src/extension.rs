@@ -19,9 +19,7 @@ use codex_extension_api::PromptSlot;
 use codex_extension_api::SkillInvocationContributor;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
-use codex_extension_api::ToolCall;
 use codex_extension_api::ToolContributor;
-use codex_extension_api::ToolExecutor;
 use codex_extension_api::TurnInputContext;
 use codex_extension_api::TurnInputContributor;
 use codex_extension_api::WorldStateContributionInput;
@@ -58,11 +56,10 @@ use crate::sources::SkillProviders;
 use crate::state::HostSkillsCatalogInWorldState;
 use crate::state::SkillsSessionState;
 use crate::state::SkillsThreadState;
+use crate::step_state::SkillToolAuthority;
 use crate::step_state::SkillsStepState;
+use crate::telemetry::SkillAnalytics;
 use crate::telemetry::SkillTelemetry;
-use crate::tools::SkillAnalytics;
-use crate::tools::SkillToolAuthority;
-use crate::tools::skill_tools;
 use crate::warnings::bounded_warnings;
 use crate::world_state_catalogs::render_world_state_sections;
 
@@ -258,20 +255,6 @@ where
                 input.step_store.insert(state);
             }
         })
-    }
-
-    fn tools_for_step(
-        &self,
-        session_store: &ExtensionData,
-        thread_store: &ExtensionData,
-        step_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
-        skill_tools(
-            self.providers.clone(),
-            session_store,
-            thread_store,
-            step_store,
-        )
     }
 }
 

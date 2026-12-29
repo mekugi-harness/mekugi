@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use super::RuntimeEvent;
 use super::RuntimeState;
-use super::timers;
 use super::value::json_to_v8;
 use super::value::normalize_output_audio;
 use super::value::normalize_output_content;
@@ -545,80 +544,6 @@ pub(super) fn load_callback(
         return;
     };
     retval.set(value);
-}
-
-pub(super) fn notify_callback(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue<v8::Value>,
-) {
-    let value = if args.length() == 0 {
-        v8::undefined(scope).into()
-    } else {
-        args.get(0)
-    };
-    let text = match serialize_output_text(scope, value) {
-        Ok(text) => text,
-        Err(error_text) => {
-            throw_type_error(scope, &error_text);
-            return;
-        }
-    };
-    if text.trim().is_empty() {
-        throw_type_error(scope, "notify expects non-empty text");
-        return;
-    }
-    if let Some(state) = scope.get_slot::<RuntimeState>()
-        && !state.exit_requested
-    {
-        let _ = state.event_tx.blocking_send(RuntimeEvent::Notify {
-            call_id: state.tool_call_id.clone(),
-            text,
-        });
-    }
-    retval.set(v8::undefined(scope).into());
-}
-
-pub(super) fn set_timeout_callback(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue<v8::Value>,
-) {
-    let timeout_id = match timers::schedule_timeout(scope, args) {
-        Ok(Some(timeout_id)) => timeout_id,
-        Ok(None) => return,
-        Err(error_text) => {
-            throw_type_error(scope, &error_text);
-            return;
-        }
-    };
-
-    retval.set(v8::Number::new(scope, timeout_id as f64).into());
-}
-
-pub(super) fn clear_timeout_callback(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue<v8::Value>,
-) {
-    if let Err(error_text) = timers::clear_timeout(scope, args) {
-        throw_type_error(scope, &error_text);
-        return;
-    }
-
-    retval.set(v8::undefined(scope).into());
-}
-
-pub(super) fn yield_control_callback(
-    scope: &mut v8::PinScope<'_, '_>,
-    _args: v8::FunctionCallbackArguments,
-    _retval: v8::ReturnValue<v8::Value>,
-) {
-    if let Some(state) = scope.get_slot::<RuntimeState>()
-        && !state.exit_requested
-    {
-        let _ = state.event_tx.blocking_send(RuntimeEvent::YieldRequested);
-    }
 }
 
 pub(super) fn exit_callback(

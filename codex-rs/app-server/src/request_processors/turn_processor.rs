@@ -526,7 +526,7 @@ impl TurnRequestProcessor {
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<TurnStartResponse, JSONRPCErrorError> {
-        let (thread_id, thread) = self.load_thread(&params.thread_id).await?;
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
         self.ensure_direct_input_allowed(thread.as_ref()).await?;
         self.config_manager
             .check_thread_model_provider(thread.config().await.as_ref())
@@ -671,7 +671,7 @@ impl TurnRequestProcessor {
             CodexErrorDetails::InvalidRequest(message) => invalid_request(message.clone()),
             _ => internal_error(format!("failed to submit turn input: {err}")),
         })?;
-        let (turn_id, root_turn_id, started) = match submission {
+        let (turn_id, root_turn_id) = match submission {
             TurnInputSubmission::Accepted => {
                 return Err(internal_error(
                     "user input unexpectedly returned agent acceptance".to_string(),
@@ -680,11 +680,11 @@ impl TurnRequestProcessor {
             TurnInputSubmission::Started {
                 turn_id,
                 root_turn_id,
-            } => (turn_id, root_turn_id, true),
-            TurnInputSubmission::Steered {
+            }
+            | TurnInputSubmission::Steered {
                 turn_id,
                 root_turn_id,
-            } => (turn_id, root_turn_id, false),
+            } => (turn_id, root_turn_id),
             TurnInputSubmission::NotSubmitted { reason } => {
                 let error = if reason == NotSubmittedReason::ServerDraining {
                     crate::error_code::server_draining_error()
@@ -706,19 +706,6 @@ impl TurnRequestProcessor {
 
         if turn_has_input {
             self.outgoing.clear_away_mode(&thread).await;
-        }
-        if turn_has_input && started {
-            let config_snapshot = thread.config_snapshot().await;
-            if config_snapshot.is_primary_environment_configured() {
-                codex_memories_write::start_memories_startup_task(
-                    Arc::clone(&self.thread_manager),
-                    thread_id,
-                    Arc::clone(&thread),
-                    thread.config().await,
-                    config_snapshot.permission_profile,
-                    &config_snapshot.session_source,
-                );
-            }
         }
 
         self.outgoing

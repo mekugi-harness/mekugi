@@ -147,7 +147,6 @@ impl InProcessCodeModeSession {
         }
         Ok(runtime::CreateCellRequest {
             output_truncation: self.options.output_truncation,
-            tool_call_id: request.tool_call_id,
             enabled_tools: tools,
             tool_preloads: self.tool_preloads,
             source: request.source,
@@ -478,23 +477,6 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
                     },
                     input: invocation.input,
                 },
-                cancellation_token,
-            )
-            .await
-    }
-
-    async fn notify(
-        &self,
-        call_id: String,
-        cell_id: runtime::CellId,
-        text: String,
-        cancellation_token: CancellationToken,
-    ) -> Result<(), String> {
-        self.delegate
-            .notify(
-                call_id,
-                protocol_cell_id(&cell_id),
-                text,
                 cancellation_token,
             )
             .await

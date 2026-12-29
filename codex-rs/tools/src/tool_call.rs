@@ -90,24 +90,14 @@ pub trait TurnItemEmitter: Send + Sync {
 /// grants already applied. Borrowing the accessor prevents retaining it for a later callback.
 #[derive(Clone)]
 pub struct ToolEnvironment<'call> {
-    /// Stable host environment id used to route executor-scoped capabilities.
-    pub environment_id: String,
     /// Effective working directory for this turn in the environment.
     pub cwd: PathUri,
     file_system: &'call dyn EnvironmentAccess,
 }
 
 impl<'call> ToolEnvironment<'call> {
-    pub fn new(
-        environment_id: String,
-        cwd: PathUri,
-        file_system: &'call dyn EnvironmentAccess,
-    ) -> Self {
-        Self {
-            environment_id,
-            cwd,
-            file_system,
-        }
+    pub fn new(cwd: PathUri, file_system: &'call dyn EnvironmentAccess) -> Self {
+        Self { cwd, file_system }
     }
 
     /// Borrows filesystem access with the permissions captured for this callback.

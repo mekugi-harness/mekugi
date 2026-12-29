@@ -515,13 +515,10 @@ async fn shared_startup_survives_first_chat_cancellation_and_rejects_released_bi
         /*selected_plugin_server*/ false,
     )
     .unwrap();
-    let bindings = McpBindingClients::new(
-        HashMap::from([(
-            McpServerKey::unscoped("test_server"),
-            Arc::new(client.clone()),
-        )]),
-        Vec::new(),
-    );
+    let bindings = McpBindingClients::new(HashMap::from([(
+        McpServerKey::unscoped("test_server"),
+        Arc::new(client.clone()),
+    )]));
     server.block_listing.store(true, Ordering::Release);
     let waiting = async {
         let server = McpServerKey::unscoped("test_server");

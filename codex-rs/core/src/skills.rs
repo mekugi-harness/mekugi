@@ -3,9 +3,7 @@ use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
-use crate::tools::sandboxing::configured_windows_sandbox_selection;
 use codex_core_plugins::PluginsManager;
-use codex_exec_server::FileSystemSandboxContext;
 use codex_extension_api::SkillInvocationInput;
 use codex_extension_api::SkillInvocationKind;
 use codex_features::Feature;
@@ -15,7 +13,6 @@ use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::SkillScope;
 use codex_skills::SkillMetadata;
 use codex_skills_extension::HostSkillsLoadInput;
-use codex_skills_extension::HostSkillsRead;
 use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::InjectedHostSkillPrompts;
 use codex_skills_extension::SkillInvocation;
@@ -93,48 +90,6 @@ pub(crate) fn pathless_host_skills_enabled(turn: &TurnContext, model_info: &Mode
 }
 
 impl Session {
-    pub(crate) fn host_skill_reads(
-        self: &Arc<Self>,
-        turn: &Arc<TurnContext>,
-        environments: &TurnEnvironmentSnapshot,
-    ) -> HostSkillsRead {
-        let sandbox = if let Some(local) = environments.local() {
-            let grants = turn.granted_permissions(&local.selection.environment_id);
-            local.sandbox_context(grants)
-        } else {
-            // No remote executor's cwd, permission profile or grants apply to host files.
-            let mut sandbox = FileSystemSandboxContext::from_permission_profile(
-                turn.config.permissions.effective_permission_profile(),
-                PathUri::from_abs_path(&turn.config.cwd),
-            );
-            sandbox.windows_sandbox_selection = configured_windows_sandbox_selection(
-                turn.config.effective_local_windows_sandbox_type(),
-                turn.windows_sandbox_level,
-                &sandbox.cwd,
-            );
-            sandbox
-        };
-        let session = Arc::downgrade(self);
-        let turn = Arc::clone(turn);
-        HostSkillsRead {
-            file_system: self
-                .services
-                .turn_environments
-                .environment_manager()
-                .host_filesystem(),
-            sandbox,
-            on_invocation: Box::new(move |invocation| {
-                let session = session.upgrade();
-                let turn = Arc::clone(&turn);
-                Box::pin(async move {
-                    if let Some(session) = session {
-                        emit_implicit_skill_invocation(&session, &turn, invocation).await;
-                    }
-                })
-            }),
-        }
-    }
-
     pub(crate) async fn host_skills_for_step(
         &self,
         turn: &TurnContext,

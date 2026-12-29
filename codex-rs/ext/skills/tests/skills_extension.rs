@@ -2487,7 +2487,6 @@ async fn v2_root_aliases_and_read_cache_use_the_captured_environment() -> TestRe
                     .iter()
                     .map(|access| {
                         codex_extension_api::ToolEnvironment::new(
-                            "captured".to_string(),
                             PathUri::from_host_native_path(directory.path()).expect("fixture cwd"),
                             access,
                         )

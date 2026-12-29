@@ -587,21 +587,6 @@ async fn code_mode_wait_does_not_expose_default_hook_payloads() {
     assert_eq!(wait.post_tool_use_payload(&wait_invocation, &output), None);
 }
 
-#[tokio::test]
-async fn write_stdin_does_not_expose_default_pre_tool_use_payload() {
-    let (session, turn) = crate::session::tests::make_session_and_context().await;
-
-    let write_stdin = crate::tools::handlers::WriteStdinHandler;
-    let invocation = test_invocation(
-        Arc::new(session),
-        Arc::new(turn),
-        "write-stdin-call",
-        write_stdin.tool_name(),
-    );
-
-    assert_eq!(write_stdin.pre_tool_use_payload(&invocation), None);
-}
-
 #[test_case::test_case(TruncationPolicy::Tokens(1), 2; "token budget")]
 #[test_case::test_case(TruncationPolicy::Bytes(401), 121; "scale bytes before converting to tokens")]
 fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(

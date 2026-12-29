@@ -89,8 +89,7 @@ async fn referenced_files_record_the_exact_bytes_read_for_each_request() {
     let first = root.join("first.png");
     let second = root.join("second.png");
     let access = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
-    let environment =
-        ToolEnvironment::new("test".to_string(), PathUri::from_abs_path(&root), &access);
+    let environment = ToolEnvironment::new(PathUri::from_abs_path(&root), &access);
     let args = ImagegenArgs {
         gif: None,
         prompt: "combine the references".to_string(),
@@ -158,8 +157,7 @@ async fn unreadable_or_invalid_reference_does_not_build_an_edit_request() {
     let invalid = root.join("invalid.png");
     std::fs::write(invalid.as_path(), b"not an image").expect("write invalid image");
     let access = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
-    let environment =
-        ToolEnvironment::new("test".to_string(), PathUri::from_abs_path(&root), &access);
+    let environment = ToolEnvironment::new(PathUri::from_abs_path(&root), &access);
     for path in [root.join("missing.png"), invalid] {
         let args = ImagegenArgs {
             gif: None,

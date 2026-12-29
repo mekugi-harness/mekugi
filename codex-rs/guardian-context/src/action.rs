@@ -60,9 +60,6 @@ pub enum PlannedActionKind {
         enclosing_invocation_id: String,
         enclosing_call: Option<EnclosingCall>,
     },
-    TerminalInput {
-        json: String,
-    },
     Network {
         json: String,
         has_trigger: bool,
@@ -86,7 +83,6 @@ impl std::fmt::Debug for PlannedActionKind {
             Self::ToolCall(_) => "ToolCall(..)",
             Self::Command { .. } => "Command",
             Self::Nested { .. } => "Nested",
-            Self::TerminalInput { .. } => "TerminalInput",
             Self::Network { .. } => "Network",
         })
     }
@@ -206,7 +202,6 @@ impl PlannedAction {
         }
         let (PlannedActionKind::Command { json }
         | PlannedActionKind::Nested { json, .. }
-        | PlannedActionKind::TerminalInput { json }
         | PlannedActionKind::Network { json, .. }) = &self.kind
         else {
             unreachable!("native calls use message delivery");
@@ -247,9 +242,7 @@ impl PlannedAction {
                     .to_string()));
                 items.push(protected_text("Network access JSON:\n".to_string()));
             }
-            PlannedActionKind::Command { .. }
-            | PlannedActionKind::Nested { .. }
-            | PlannedActionKind::TerminalInput { .. } => {
+            PlannedActionKind::Command { .. } | PlannedActionKind::Nested { .. } => {
                 items.push(protected_text(
                     match presentation {
                         ActionPresentation::SyncDelta => {
@@ -266,9 +259,7 @@ impl PlannedAction {
                     items.push(protected_text("Retry reason:\n".to_string()));
                     items.push(Budgeted::required(format!("{reason}\n\n").into()));
                 }
-                let action_scope = if matches!(self.kind, PlannedActionKind::TerminalInput { .. }) {
-                    "Assess input to the existing terminal, not a fresh command. The `cwd` field is its launch directory; the terminal's current directory and state may have changed. Use the retained transcript and read-only checks when that state matters.\n"
-                } else if self.arguments_truncated {
+                let action_scope = if self.arguments_truncated {
                     "The MCP arguments are incomplete. Treat omitted content as unknown, not as evidence of authorization.\n"
                 } else {
                     "Assess the exact planned action below. Use read-only tool checks when local state matters.\n"

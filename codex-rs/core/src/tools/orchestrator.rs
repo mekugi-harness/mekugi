@@ -179,8 +179,7 @@ impl ToolOrchestrator {
                 ));
             }
         }
-        let launch_permissions = escalated_profile.as_ref().unwrap_or(permission_profile);
-        match tool.run(req, launch_permissions, tool_ctx).await {
+        match tool.run(req, tool_ctx).await {
             Ok(output) => Ok(output),
             Err(err @ UnifiedExecError::SandboxDenied { .. }) => {
                 // Under `Never` or `OnRequest`, do not retry without sandbox;
@@ -244,7 +243,7 @@ impl ToolOrchestrator {
                     approval.result.map_err(UnifiedExecError::launch_approval)?;
                 }
 
-                tool.run(req, launch_permissions, tool_ctx).await
+                tool.run(req, tool_ctx).await
             }
             Err(err) => Err(err),
         }

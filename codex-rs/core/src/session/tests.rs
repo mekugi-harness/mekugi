@@ -81,7 +81,6 @@ use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::TrustLevel;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::AgentMessageInputContent;
-use codex_protocol::models::FileSystemPermissions;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
@@ -127,8 +126,6 @@ use crate::tools::ToolRouter;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::ExecCommandHandler;
-use crate::tools::handlers::PreparedPermissionRequest;
-use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::router::ToolCallSource;
 use codex_config::config_toml::ConfigToml;
@@ -152,7 +149,6 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ConversationAudioParams;
 use codex_protocol::protocol::CreditsSnapshot;
-use codex_protocol::protocol::GranularApprovalConfig;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::MultiAgentVersion;
@@ -254,7 +250,6 @@ impl StepContext {
         settings.service_tier = turn.config.service_tier.clone();
         Arc::new(Self {
             sampled_through_sequence: None,
-            turn_cancellation: tokio_util::sync::CancellationToken::new(),
             preempt: turn
                 .config
                 .features
@@ -718,9 +713,6 @@ pub(crate) async fn tool_registry_for_test_step(
         step_context.turn.as_ref(),
         step_context.turn.model_info(),
         &step_context.environments,
-        step_context.mcp.as_ref(),
-        /*tool_suggest_candidates*/ None,
-        /*wait_for_environment_tool_config*/ None,
     );
     let hosted_specs = crate::tools::spec_plan::append_source_tools(
         step_context.turn.as_ref(),
@@ -745,7 +737,6 @@ async fn test_tool_runtime(
         step_context.turn.model_info(),
         registry,
         hosted_specs,
-        &Default::default(),
     ));
     let step_context = step_context.with_tool_router_for_test(router);
     ToolCallRuntime::new(session, step_context)
@@ -5687,7 +5678,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             &config.code_mode,
             executed_tool_calls,
         ),
-        tool_search_handler_cache: Default::default(),
         turn_environments: Arc::clone(&turn_environments),
         change_history_dir,
     };
@@ -6370,461 +6360,6 @@ fn strict_auto_review_session_scope_grants_no_permissions() {
             scope: PermissionGrantScope::Turn,
             strict_auto_review: false,
         }
-    );
-}
-
-#[tokio::test]
-async fn request_permissions_emits_event_when_granular_policy_allows_requests() {
-    let (session, mut turn_context, rx) = make_session_and_context_with_rx().await;
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-    let turn_context_mut = Arc::get_mut(&mut turn_context).expect("single thread settings ref");
-    Arc::make_mut(&mut turn_context_mut.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::Granular(GranularApprovalConfig {
-            sandbox_approval: true,
-            rules: true,
-            skill_approval: true,
-            request_permissions: true,
-            mcp_elicitations: true,
-        }))
-        .expect("test setup should allow updating approval policy");
-
-    let session = Arc::new(session);
-    let turn_context = Arc::new(turn_context);
-    let call_id = "call-1".to_string();
-    let expected_response = codex_protocol::request_permissions::RequestPermissionsResponse {
-        permissions: RequestPermissionProfile {
-            network: Some(codex_protocol::models::NetworkPermissions {
-                enabled: Some(true),
-            }),
-            ..RequestPermissionProfile::default()
-        },
-        scope: PermissionGrantScope::Turn,
-        strict_auto_review: false,
-    };
-
-    let handle = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn_context = Arc::clone(&turn_context);
-        let call_id = call_id.clone();
-        async move {
-            let environment = turn_context
-                .initial_environments
-                .primary()
-                .expect("primary environment")
-                .selection();
-            session
-                .request_permissions_for_environment(
-                    &StepContext::for_test(Arc::clone(turn_context.as_ref())),
-                    call_id,
-                    PreparedPermissionRequest {
-                        environment_id: environment.environment_id,
-                        reason: Some("need network".to_string()),
-                        permissions: RequestPermissionProfile {
-                            network: Some(codex_protocol::models::NetworkPermissions {
-                                enabled: Some(true),
-                            }),
-                            ..RequestPermissionProfile::default()
-                        },
-                    },
-                    CancellationToken::new(),
-                )
-                .await
-        }
-    });
-
-    let request_event = tokio::time::timeout(StdDuration::from_secs(1), rx.recv())
-        .await
-        .expect("request_permissions event timed out")
-        .expect("request_permissions event missing");
-    let EventMsg::RequestPermissions(request) = request_event.msg else {
-        panic!("expected request_permissions event");
-    };
-    assert_eq!(request.call_id, call_id);
-    assert_eq!(
-        request.environment_id.as_deref(),
-        Some(codex_exec_server::LOCAL_ENVIRONMENT_ID)
-    );
-    #[allow(deprecated)]
-    let turn_cwd = turn_context.cwd.clone();
-    assert_eq!(request.cwd, Some(turn_cwd.into()));
-
-    session
-        .notify_request_permissions_response(&request.call_id, expected_response.clone())
-        .await;
-
-    let response = tokio::time::timeout(StdDuration::from_secs(1), handle)
-        .await
-        .expect("request_permissions future timed out")
-        .expect("request_permissions join error");
-
-    assert_eq!(response, Some(expected_response));
-}
-
-#[tokio::test]
-async fn request_permissions_tool_resolves_legacy_paths_against_selected_environment() {
-    let (session, mut turn_context, rx) = make_session_and_context_with_rx().await;
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-    let environment_cwd = {
-        #[allow(deprecated)]
-        let legacy_cwd = turn_context.cwd.clone();
-        legacy_cwd.join("request-permissions-environment")
-    };
-    let environment_home = environment_cwd.join("home");
-    std::fs::create_dir_all(environment_cwd.as_path()).expect("create environment cwd");
-    let turn_context_mut = Arc::get_mut(&mut turn_context).expect("single thread settings ref");
-    Arc::make_mut(&mut turn_context_mut.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::Granular(GranularApprovalConfig {
-            sandbox_approval: true,
-            rules: true,
-            skill_approval: true,
-            request_permissions: true,
-            mcp_elicitations: true,
-        }))
-        .expect("test setup should allow updating approval policy");
-    let current_environment = turn_context_mut
-        .initial_environments
-        .primary()
-        .expect("primary environment")
-        .clone();
-    let current_environment_config = current_environment.config().clone();
-    let environment = TurnEnvironment {
-        user_home_dir: Some(PathUri::from_abs_path(&environment_home)),
-        ..TurnEnvironment::new(
-            TurnEnvironmentSelection {
-                selected_capability_roots: Default::default(),
-                environment_id: "remote".to_string(),
-                cwd: PathUri::from_abs_path(&environment_cwd),
-                workspace_roots: Vec::new(),
-                config: EnvironmentConfigState::Ready(current_environment_config),
-            },
-            current_environment.config_origin,
-            Arc::clone(current_environment.environment()),
-            current_environment.shell,
-        )
-    };
-    let call_id = "call-1".to_string();
-    let arguments = json!({
-        "environment_id": "remote",
-        "reason": "need write",
-        "permissions": {
-            "file_system": {
-                "read": null,
-                "write": ["relative.txt", "~/home-relative.txt"],
-            },
-        },
-    })
-    .to_string();
-    let prepared_action = PreparedPermissionRequest::parse(&arguments, &environment)
-        .expect("prepare permission request")
-        .approval_action(&call_id, &turn_context_mut.sub_id);
-    turn_context_mut
-        .initial_environments
-        .environments
-        .push(TurnEnvironmentState::Ready(environment));
-
-    let registry = ToolRegistry::with_handler_for_test(Arc::new(RequestPermissionsHandler));
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let handle = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn_context = Arc::clone(&turn_context);
-        let step_context = Arc::clone(&step_context);
-        let call_id = call_id.clone();
-        async move {
-            let invocation = ToolInvocation {
-                session,
-                step_context,
-                turn: turn_context,
-                cancellation_token: CancellationToken::new(),
-                call_id,
-                tool_name: codex_tools::ToolName::plain("request_permissions"),
-                source: ToolCallSource::Direct,
-                native_call: None,
-                environments: Default::default(),
-                payload: ToolPayload::Function { arguments },
-            };
-            registry
-                .dispatch_any_with_state(invocation, /*call_state*/ None)
-                .await
-        }
-    });
-
-    let request_event = tokio::time::timeout(StdDuration::from_secs(1), rx.recv())
-        .await
-        .expect("request_permissions event timed out")
-        .expect("request_permissions event missing");
-    let EventMsg::RequestPermissions(request) = request_event.msg else {
-        panic!("expected request_permissions event");
-    };
-    let expected_permissions = RequestPermissionProfile {
-        file_system: Some(FileSystemPermissions::from_read_write_roots(
-            /*read*/ None,
-            Some(vec![
-                environment_cwd.join("relative.txt"),
-                environment_home.join("home-relative.txt"),
-            ]),
-        )),
-        ..Default::default()
-    };
-    assert_eq!(
-        prepared_action,
-        crate::tools::sandboxing::ApprovalAction::RequestPermissions {
-            id: call_id,
-            turn_id: turn_context.sub_id.clone(),
-            environment_id: "remote".to_string(),
-            reason: Some("need write".to_string()),
-            permissions: expected_permissions.clone(),
-        },
-    );
-    assert_eq!(request.environment_id.as_deref(), Some("remote"));
-    assert_eq!(request.permissions, expected_permissions);
-
-    session
-        .notify_request_permissions_response(
-            &request.call_id,
-            codex_protocol::request_permissions::RequestPermissionsResponse {
-                permissions: request.permissions,
-                scope: PermissionGrantScope::Turn,
-                strict_auto_review: false,
-            },
-        )
-        .await;
-    tokio::time::timeout(StdDuration::from_secs(1), handle)
-        .await
-        .expect("request_permissions handler timed out")
-        .expect("request_permissions handler join error")
-        .expect("request_permissions handler should succeed");
-}
-
-#[test_case("missing", "unknown turn environment id `missing`"; "unknown environment")]
-#[test_case("local", "permission path cannot be represented losslessly"; "lossy path")]
-#[tokio::test]
-async fn request_permissions_tool_rejects_invalid_requests(
-    environment_id: &str,
-    expected_error: &str,
-) {
-    let (session, mut turn_context) = make_session_and_context().await;
-    Arc::make_mut(&mut turn_context.config)
-        .permissions
-        .approval_policy = codex_config::Constrained::allow_any(AskForApproval::Never);
-    let TurnEnvironmentState::Ready(environment) =
-        &mut turn_context.initial_environments.environments[0]
-    else {
-        panic!("turn environment should be ready");
-    };
-    environment.selection.cwd = PathUri::parse("file:///workspace/%FF").expect("non-UTF8 cwd");
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let registry = ToolRegistry::with_handler_for_test(Arc::new(RequestPermissionsHandler));
-    let invocation = ToolInvocation {
-        session: Arc::new(session),
-        step_context,
-        turn: turn_context,
-        cancellation_token: CancellationToken::new(),
-        call_id: "call-1".to_string(),
-        tool_name: codex_tools::ToolName::plain("request_permissions"),
-        source: ToolCallSource::Direct,
-        native_call: None,
-        environments: Default::default(),
-        payload: ToolPayload::Function {
-            arguments: json!({
-                "environment_id": environment_id,
-                "permissions": {
-                    "file_system": {
-                        "write": ["relative"],
-                    },
-                },
-            })
-            .to_string(),
-        },
-    };
-    let result = registry
-        .dispatch_any_with_state(invocation, /*call_state*/ None)
-        .await;
-
-    let Err(FunctionCallError::RespondToModel(output)) = result else {
-        panic!("expected invalid request to be rejected");
-    };
-    assert_eq!(output, expected_error);
-}
-
-#[tokio::test]
-async fn request_permissions_response_materializes_session_cwd_grants_before_recording() {
-    let (session, mut turn_context, rx) = make_session_and_context_with_rx().await;
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-    let turn_context_mut = Arc::get_mut(&mut turn_context).expect("single thread settings ref");
-    Arc::make_mut(&mut turn_context_mut.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::Granular(GranularApprovalConfig {
-            sandbox_approval: true,
-            rules: true,
-            skill_approval: true,
-            request_permissions: true,
-            mcp_elicitations: true,
-        }))
-        .expect("test setup should allow updating approval policy");
-
-    let session = Arc::new(session);
-    let turn_context = Arc::new(turn_context);
-    let call_id = "call-1".to_string();
-    let requested_permissions = RequestPermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            entries: vec![FileSystemSandboxEntry {
-                path: FileSystemPath::Special {
-                    value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-                },
-                access: FileSystemAccessMode::Write,
-                missing_path_behavior: None,
-            }],
-            glob_scan_max_depth: None,
-        }),
-        ..Default::default()
-    };
-
-    let handle = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn_context = Arc::clone(&turn_context);
-        let call_id = call_id.clone();
-        let requested_permissions = requested_permissions.clone();
-        async move {
-            let environment = turn_context
-                .initial_environments
-                .primary()
-                .expect("primary environment")
-                .selection();
-            session
-                .request_permissions_for_environment(
-                    &StepContext::for_test(Arc::clone(turn_context.as_ref())),
-                    call_id,
-                    PreparedPermissionRequest {
-                        environment_id: environment.environment_id,
-                        reason: Some("need cwd write".to_string()),
-                        permissions: requested_permissions,
-                    },
-                    CancellationToken::new(),
-                )
-                .await
-        }
-    });
-
-    let request_event = tokio::time::timeout(StdDuration::from_secs(1), rx.recv())
-        .await
-        .expect("request_permissions event timed out")
-        .expect("request_permissions event missing");
-    let EventMsg::RequestPermissions(request) = request_event.msg else {
-        panic!("expected request_permissions event");
-    };
-    assert_eq!(
-        request.environment_id.as_deref(),
-        Some(codex_exec_server::LOCAL_ENVIRONMENT_ID)
-    );
-    let request_cwd =
-        PathUri::try_from(request.cwd.clone().expect("request cwd")).expect("request cwd URI");
-
-    session
-        .notify_request_permissions_response(
-            &request.call_id,
-            codex_protocol::request_permissions::RequestPermissionsResponse {
-                permissions: request.permissions,
-                scope: PermissionGrantScope::Session,
-                strict_auto_review: false,
-            },
-        )
-        .await;
-
-    let expected_permissions = RequestPermissionProfile {
-        file_system: Some(FileSystemPermissions::from_read_write_path_uris(
-            /*read*/ None,
-            Some(vec![request_cwd]),
-        )),
-        ..Default::default()
-    };
-    let expected_response = codex_protocol::request_permissions::RequestPermissionsResponse {
-        permissions: expected_permissions.clone(),
-        scope: PermissionGrantScope::Session,
-        strict_auto_review: false,
-    };
-
-    let response = tokio::time::timeout(StdDuration::from_secs(1), handle)
-        .await
-        .expect("request_permissions future timed out")
-        .expect("request_permissions join error");
-
-    assert_eq!(response, Some(expected_response));
-    assert_eq!(
-        session
-            .services
-            .granted_permissions_by_environment_id
-            .lock()
-            .expect("session permission grants lock poisoned")
-            .get(codex_exec_server::LOCAL_ENVIRONMENT_ID)
-            .cloned(),
-        Some(expected_permissions.into())
-    );
-}
-
-#[tokio::test]
-async fn request_permissions_is_auto_denied_when_granular_policy_blocks_tool_requests() {
-    let (session, mut turn_context, rx) = make_session_and_context_with_rx().await;
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-    let turn_context_mut = Arc::get_mut(&mut turn_context).expect("single thread settings ref");
-    Arc::make_mut(&mut turn_context_mut.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::Granular(GranularApprovalConfig {
-            sandbox_approval: true,
-            rules: true,
-            skill_approval: true,
-            request_permissions: false,
-            mcp_elicitations: true,
-        }))
-        .expect("test setup should allow updating approval policy");
-
-    let session = Arc::new(session);
-    let turn_context = Arc::new(turn_context);
-    let call_id = "call-1".to_string();
-    let environment = turn_context
-        .initial_environments
-        .primary()
-        .expect("primary environment")
-        .selection();
-    let response = session
-        .request_permissions_for_environment(
-            &StepContext::for_test(Arc::clone(turn_context.as_ref())),
-            call_id,
-            PreparedPermissionRequest {
-                environment_id: environment.environment_id,
-                reason: Some("need network".to_string()),
-                permissions: RequestPermissionProfile {
-                    network: Some(codex_protocol::models::NetworkPermissions {
-                        enabled: Some(true),
-                    }),
-                    ..RequestPermissionProfile::default()
-                },
-            },
-            CancellationToken::new(),
-        )
-        .await;
-
-    assert_eq!(
-        response,
-        Some(
-            codex_protocol::request_permissions::RequestPermissionsResponse {
-                permissions: RequestPermissionProfile::default(),
-                scope: PermissionGrantScope::Turn,
-                strict_auto_review: false,
-            }
-        )
-    );
-    assert!(
-        tokio::time::timeout(StdDuration::from_millis(100), rx.recv())
-            .await
-            .is_err(),
-        "request_permissions should not emit an event when granular.request_permissions is false"
     );
 }
 
@@ -7858,7 +7393,6 @@ where
             &config.code_mode,
             executed_tool_calls,
         ),
-        tool_search_handler_cache: Default::default(),
         turn_environments: Arc::clone(&turn_environments),
         change_history_dir,
     };
@@ -11549,7 +11083,6 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
         step_context.turn.model_info(),
         registry,
         hosted_specs,
-        &Default::default(),
     );
     let item = ResponseItem::CustomToolCall {
         encrypted_content: None,

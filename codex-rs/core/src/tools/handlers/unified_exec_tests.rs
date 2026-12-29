@@ -2,6 +2,7 @@ use super::*;
 use crate::shell::ShellType;
 use crate::shell::default_user_shell;
 use crate::shell::get_shell;
+use crate::tools::handlers::parse_arguments;
 #[cfg(not(windows))]
 use codex_exec_server::Environment;
 use codex_utils_output_truncation::TruncationPolicy;
@@ -580,32 +581,6 @@ async fn exec_command_pre_tool_use_cwd_rejects_invalid_environment_and_path() {
 }
 
 #[tokio::test]
-async fn exec_command_pre_tool_use_payload_skips_write_stdin() {
-    let payload = ToolPayload::Function {
-        arguments: serde_json::json!({ "chars": "echo hi" }).to_string(),
-    };
-    let (session, turn) = make_session_and_context().await;
-    let turn = Arc::new(turn);
-    let handler = WriteStdinHandler;
-
-    assert_eq!(
-        handler.pre_tool_use_payload(&ToolInvocation {
-            session: session.into(),
-            step_context: StepContext::for_test(Arc::clone(&turn)),
-            turn,
-            cancellation_token: tokio_util::sync::CancellationToken::new(),
-            call_id: "call-44".to_string(),
-            tool_name: codex_tools::ToolName::plain("write_stdin"),
-            source: crate::tools::context::ToolCallSource::Direct,
-            payload,
-            native_call: None,
-            environments: Default::default(),
-        }),
-        None
-    );
-}
-
-#[tokio::test]
 async fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_shot_commands() {
     let payload = ToolPayload::Function {
         arguments: serde_json::json!({ "cmd": "echo three", "tty": false }).to_string(),
@@ -694,107 +669,4 @@ async fn exec_command_post_tool_use_payload_skips_running_sessions() {
     let invocation = invocation_for_payload("exec_command", "call-45", payload).await;
     let handler = ExecCommandHandler::default();
     assert_eq!(handler.post_tool_use_payload(&invocation, &output), None);
-}
-
-#[tokio::test]
-async fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_command_on_completion() {
-    let payload = ToolPayload::Function {
-        arguments: serde_json::json!({
-            "session_id": 45,
-            "chars": "go\n",
-        })
-        .to_string(),
-    };
-    let output = ExecCommandToolOutput {
-        details: Default::default(),
-        event_call_id: "exec-call-45".to_string(),
-        chunk_id: "chunk-2".to_string(),
-        wall_time: std::time::Duration::from_millis(498),
-        raw_output: "finished\n".into(),
-        truncation_policy: TEST_TRUNCATION_POLICY,
-        max_output_tokens: None,
-        process_id: None,
-        exit_code: Some(0),
-        hook_command: Some("sleep 1; echo finished".to_string()),
-        tool_cwd: None,
-        truncated_output_dir: None,
-    };
-    let invocation = invocation_for_payload("write_stdin", "write-stdin-call", payload).await;
-
-    assert_eq!(
-        post_unified_exec_tool_use_payload(&invocation, &output),
-        Some(crate::tools::registry::PostToolUsePayload {
-            tool_cwd: None,
-            tool_name: HookToolName::bash(),
-            tool_use_id: "exec-call-45".to_string(),
-            tool_input: serde_json::json!({ "command": "sleep 1; echo finished" }),
-            tool_response: serde_json::json!("finished\n"),
-        })
-    );
-}
-
-#[tokio::test]
-async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separate() {
-    let payload = ToolPayload::Function {
-        arguments: serde_json::json!({ "session_id": 45, "chars": "go\n" }).to_string(),
-    };
-    let output_a = ExecCommandToolOutput {
-        details: Default::default(),
-        event_call_id: "exec-call-a".to_string(),
-        chunk_id: "chunk-a".to_string(),
-        wall_time: std::time::Duration::from_millis(498),
-        raw_output: "alpha\n".into(),
-        truncation_policy: TEST_TRUNCATION_POLICY,
-        max_output_tokens: None,
-        process_id: None,
-        exit_code: Some(0),
-        hook_command: Some("sleep 2; echo alpha".to_string()),
-        tool_cwd: Some(PathUri::parse("file:///C:/workspace/alpha").expect("valid Windows cwd")),
-        truncated_output_dir: None,
-    };
-    let output_b = ExecCommandToolOutput {
-        details: Default::default(),
-        event_call_id: "exec-call-b".to_string(),
-        chunk_id: "chunk-b".to_string(),
-        wall_time: std::time::Duration::from_millis(498),
-        raw_output: "beta\n".into(),
-        truncation_policy: TEST_TRUNCATION_POLICY,
-        max_output_tokens: None,
-        process_id: None,
-        exit_code: Some(0),
-        hook_command: Some("sleep 1; echo beta".to_string()),
-        tool_cwd: Some(PathUri::parse("file:///C:/workspace/beta").expect("valid Windows cwd")),
-        truncated_output_dir: None,
-    };
-    let invocation_b = invocation_for_payload("write_stdin", "write-call-b", payload.clone()).await;
-    let invocation_a = invocation_for_payload("write_stdin", "write-call-a", payload).await;
-
-    let payloads = [
-        post_unified_exec_tool_use_payload(&invocation_b, &output_b),
-        post_unified_exec_tool_use_payload(&invocation_a, &output_a),
-    ];
-
-    assert_eq!(
-        payloads,
-        [
-            Some(crate::tools::registry::PostToolUsePayload {
-                tool_cwd: Some(
-                    PathUri::parse("file:///C:/workspace/beta").expect("valid Windows cwd")
-                ),
-                tool_name: HookToolName::bash(),
-                tool_use_id: "exec-call-b".to_string(),
-                tool_input: serde_json::json!({ "command": "sleep 1; echo beta" }),
-                tool_response: serde_json::json!("beta\n"),
-            }),
-            Some(crate::tools::registry::PostToolUsePayload {
-                tool_cwd: Some(
-                    PathUri::parse("file:///C:/workspace/alpha").expect("valid Windows cwd")
-                ),
-                tool_name: HookToolName::bash(),
-                tool_use_id: "exec-call-a".to_string(),
-                tool_input: serde_json::json!({ "command": "sleep 2; echo alpha" }),
-                tool_response: serde_json::json!("alpha\n"),
-            }),
-        ]
-    );
 }
