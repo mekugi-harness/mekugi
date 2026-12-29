@@ -83,7 +83,10 @@ export const ScheduledWakeup: Story = {
               namespace: "functions",
               output: JSON.stringify({
                 at: new Date(Date.now() - 1000 + i * 1000),
-                reason: "Check deployment",
+                reason:
+                  i === 0
+                    ? "Collect completed targeted test-native (session 88329), commit, land on main, and clean up worktree"
+                    : "Check deployment",
               }),
             },
             2 + i,
@@ -96,8 +99,15 @@ export const ScheduledWakeup: Story = {
     ],
   },
   async play({ canvas }) {
-    await expect(canvas.getByText(/Wake-up scheduled for/)).toBeVisible();
+    const scheduled = canvas.getByText(/Wake-up scheduled for/);
+    const reason = canvas.getByText(/Collect completed targeted test-native/);
+    await expect(scheduled).toBeVisible();
+    await expect(reason).toBeVisible();
     await expect(canvas.getByText(/Woke up at/)).toBeVisible();
+    const first = scheduled.getBoundingClientRect();
+    const second = reason.getBoundingClientRect();
+    await expect(second.top).toBeGreaterThanOrEqual(first.bottom - 1);
+    await expect(Math.abs(second.left - first.left)).toBeLessThanOrEqual(1);
   },
 };
 export const LoadingHistory: Story = {

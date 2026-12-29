@@ -125,32 +125,30 @@
   // Render segments with space instead of punctuation; diff counts keep their
   // colours, while punctuation within code spans remains authored text. A
   // tool-managed edit's "(diagnostic: +5 -3)" reads as its plain counts.
-  const label = $derived(
-    labelParts
-      .slice(0, labelFailed ? -1 : undefined)
-      .map((part) =>
-        breakable(toolLabel(part, verb))
-          .split(/(<code>[\s\S]*?<\/code>)/)
-          .map((text, i) =>
-            i % 2
-              ? text
-              : text
-                  .replace(/ \(diagnostic: ([^)]*)\)/g, (_, counts) =>
-                    /^\+\d+ [−-]\d+$/.test(counts)
-                      ? ` ${counts}`
-                      : `<span class="ml-2 inline-block text-muted">${counts}</span>`,
-                  )
-                  .replace(
-                    /(^|\s)\+(\d+) [−-](\d+)(?=\s|$)/g,
-                    (_, lead, added, removed) =>
-                      `${lead}${count("+", added)} ${count("−", removed)}`,
-                  ),
-          )
-          .join(""),
-      )
-      .map((part, i) => (i === 0 ? part : `<span class="ml-2 inline-block">${part}</span>`))
-      .join(" "),
+  const formattedLabelParts = $derived(
+    labelParts.slice(0, labelFailed ? -1 : undefined).flatMap((part) =>
+      breakable(toolLabel(part, verb))
+        .split(/(<code>[\s\S]*?<\/code>)/)
+        .map((text, i) =>
+          i % 2
+            ? text
+            : text
+                .replace(/ \(diagnostic: ([^)]*)\)/g, (_, counts) =>
+                  /^\+\d+ [−-]\d+$/.test(counts)
+                    ? ` ${counts}`
+                    : `\0<span class="text-muted">${counts}</span>`,
+                )
+                .replace(
+                  /(^|\s)\+(\d+) [−-](\d+)(?=\s|$)/g,
+                  (_, lead, added, removed) => `${lead}${count("+", added)} ${count("−", removed)}`,
+                ),
+        )
+        .join("")
+        .split("\0")
+        .filter(Boolean),
+    ),
   );
+  const labelKey = $derived(formattedLabelParts.join("\0"));
 
   // Splits Activity's " · " separators, but not inside code spans.
   function parts(text: string): string[] {
@@ -567,22 +565,49 @@
               <Path path={displayPath!} title={value.path} />
             {/if}
           </span>
-          {#if value.label}
-            <span class="wrap-anywhere text-muted">{@html label}</span>
-          {/if}
+          {#each formattedLabelParts as part, i (i)}
+            {#if i > 0}{" "}{/if}<span class="min-w-0 wrap-anywhere text-muted">{@html part}</span>
+          {/each}
         </div>
       {:else if headline !== undefined}
         <code>
           <Code code={headline} lang={value.lang} wrap />{#if multiline || excerpt !== undefined}
             <span class="text-muted">{" …"}</span>
           {/if}
-        </code>{#if value.label}
-          {" "}<span class="inline-block" {@attach commandLabel(label)}>
-            {#if annotates(value)}{"· "}{/if}{@html label}
+        </code>{#if formattedLabelParts.length}
+          {" "}<span
+            class={formattedLabelParts.length > 1
+              ? "inline-flex max-w-full flex-wrap items-baseline gap-x-2"
+              : "inline-block"}
+            {@attach commandLabel(labelKey)}
+          >
+            {#if formattedLabelParts.length > 1}
+              {#each formattedLabelParts as part, i (i)}
+                {#if i > 0}{" "}{/if}<span class="min-w-0"
+                  >{#if i === 0 && annotates(value)}{"· "}{/if}{@html part}</span
+                >
+              {/each}
+            {:else}
+              {#if annotates(value)}{"· "}{/if}{@html formattedLabelParts[0]}
+            {/if}
           </span>
         {/if}
-      {:else if value.label}
-        <span title={editPathTitle} {@attach commandLabel(label)}>{@html label}</span>
+      {:else if formattedLabelParts.length}
+        {#if formattedLabelParts.length > 1}
+          <span
+            title={editPathTitle}
+            class="inline-flex max-w-full flex-wrap items-baseline gap-x-2"
+            {@attach commandLabel(labelKey)}
+          >
+            {#each formattedLabelParts as part, i (i)}
+              {#if i > 0}{" "}{/if}<span class="min-w-0">{@html part}</span>
+            {/each}
+          </span>
+        {:else}
+          <span title={editPathTitle} {@attach commandLabel(labelKey)}
+            >{@html formattedLabelParts[0]}</span
+          >
+        {/if}
       {/if}
       {#if value.questions?.length}
         <ul class="grid gap-2 py-0.5 text-small [&_.prose]:text-small">
