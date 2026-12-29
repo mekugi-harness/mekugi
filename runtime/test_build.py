@@ -605,6 +605,64 @@ class NativeRunnerTests(unittest.TestCase):
             f"(package(=runner-test) & test(~{name}))" for name in ("one", "two", "integration")
         ])
 
+    def test_nextest_list_failure_surfaces_cargo_test_no_run_diagnostic(self):
+        compile_args = [
+            "--locked", "--cargo-profile", "dev-small",
+            "--target-dir", "/tmp/target", "-p", "codex-core", "--lib",
+        ]
+        compile_env = {"RUST_MIN_STACK": "8388608"}
+        runtime_env = {"CARGO_BIN_EXE_mekugi-app-server": "/tmp/mekugi-app-server"}
+        extra_configs = ('profile.release.strip="symbols"',)
+        list_err = subprocess.CalledProcessError(101, ["cargo", "nextest", "list"])
+        diag_err = subprocess.CalledProcessError(101, ["cargo", "test", "--no-run"])
+
+        for diag_side_effect in (diag_err, None):
+            with self.subTest(diag_fails=diag_side_effect is not None):
+                calls = []
+
+                def fake_subprocess_run(args, **kwargs):
+                    calls.append((args, kwargs))
+                    if len(calls) == 1:
+                        raise list_err
+                    if diag_side_effect is not None:
+                        raise diag_side_effect
+
+                stderr = io.StringIO()
+                with (
+                    patch.object(build.subprocess, "run", side_effect=fake_subprocess_run),
+                    patch.object(sys, "stderr", stderr),
+                ):
+                    with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                        build._run_nextest_with_runtime_env(
+                            "{}",
+                            compile_args,
+                            [["--no-tests=fail", "-E", "package(=codex-core)"]],
+                            compile_env,
+                            runtime_env,
+                            extra_configs=extra_configs,
+                        )
+                self.assertIs(ctx.exception, list_err)
+                self.assertEqual(len(calls), 2)
+                self.assertIn("--cargo-quiet", calls[0][0])
+                self.assertEqual(
+                    calls[1][0],
+                    [
+                        "cargo", "--config", extra_configs[0],
+                        "test", "--no-run",
+                        "--locked", "--profile", "dev-small",
+                        "--target-dir", "/tmp/target", "-p", "codex-core", "--lib",
+                    ],
+                )
+                self.assertNotIn("-q", calls[1][0])
+                self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", calls[1][1]["env"])
+                self.assertNotIn("stdout", calls[1][1])
+                self.assertIn("cargo test --no-run", stderr.getvalue())
+
+        self.assertEqual(
+            build._nextest_compile_args_to_cargo_test(["--cargo-profile=dev-small", "-p", "codex-core"]),
+            ["cargo", "test", "--no-run", "--profile=dev-small", "-p", "codex-core"],
+        )
+
     def test_cargo_fallback_rejects_a_filter_matching_only_ignored_tests(self):
         with (
             patch.dict(os.environ, {"CARGO_PKG_NAME": "runner-test"}),

@@ -329,7 +329,7 @@ def _run_compact_cargo_test(args, env):
         sys.stdout.flush()
 
 
-def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
+def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None, compact=None):
     args = list(args)
     env = dict(env)
     separator = args.index("--") if "--" in args else len(args)
@@ -373,7 +373,8 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
             config_options = options if has_local_config or args[1] == "nextest" else global_options
             config_options.extend(["--config", f"{cfg_key}={rendered}"])
     compact_mode = None
-    if is_compact(env) and args[:1] == ["cargo"]:
+    compact_enabled = is_compact(env) if compact is None else compact
+    if compact_enabled and args[:1] == ["cargo"]:
         if args[:3] == ["cargo", "nextest", "run"]:
             sub_opts = args[3:separator]
             if "--no-run" in sub_opts:
@@ -423,6 +424,18 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
         subprocess.run(args, cwd=RUST, env=env, check=True)
 
 
+def _nextest_compile_args_to_cargo_test(compile_args) -> list[str]:
+    cargo_args = ["cargo", "test", "--no-run"]
+    for arg in compile_args:
+        if arg == "--cargo-profile":
+            cargo_args.append("--profile")
+        elif arg.startswith("--cargo-profile="):
+            cargo_args.append("--profile=" + arg.split("=", 1)[1])
+        else:
+            cargo_args.append(arg)
+    return cargo_args
+
+
 def _run_nextest_with_runtime_env(
     metadata_raw: str,
     compile_args,
@@ -437,17 +450,33 @@ def _run_nextest_with_runtime_env(
         meta_path = tmp_dir / "cargo-metadata.json"
         bins_path = tmp_dir / "binaries-metadata.json"
         meta_path.write_text(metadata_raw, encoding="utf-8")
-        run(
-            [
-                "cargo", "nextest", "list",
-                "--list-type", "binaries-only",
-                "--message-format", "json",
-                *compile_args,
-            ],
-            compile_env,
-            extra_configs=extra_configs,
-            stdout_path=bins_path,
-        )
+        try:
+            run(
+                [
+                    "cargo", "nextest", "list",
+                    "--list-type", "binaries-only",
+                    "--message-format", "json",
+                    *compile_args,
+                ],
+                compile_env,
+                extra_configs=extra_configs,
+                stdout_path=bins_path,
+            )
+        except subprocess.CalledProcessError:
+            sys.stderr.write(
+                "cargo nextest list failed; rerunning cargo test --no-run to surface compiler diagnostics:\n"
+            )
+            sys.stderr.flush()
+            try:
+                run(
+                    _nextest_compile_args_to_cargo_test(compile_args),
+                    compile_env,
+                    extra_configs=extra_configs,
+                    compact=False,
+                )
+            except subprocess.CalledProcessError:
+                pass
+            raise
         for run_args in run_batches:
             run(
                 [
