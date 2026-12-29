@@ -10,7 +10,7 @@ terminal launches, execution policy, and headless automation.
 | Launch | Models | Authentication |
 | --- | --- | --- |
 | `mekugi -p NAME` | Custom Responses provider | [Profile credentials](configuration.md#codex-profile-imports) |
-| `mekugi codex` | Native OpenAI models | `codex login` with ChatGPT |
+| `mekugi codex` | Native OpenAI models | [ChatGPT or API key](#account-commands) |
 
 Bare `mekugi` expects an explicit custom Responses profile. Put Mekugi flags
 **before** `codex` or any Codex arguments.
@@ -45,6 +45,28 @@ a [profile import](configuration.md#codex-profile-imports). See
 [launch limits](../../mekugi-tui/apps/mekugi/internal/launch/SPEC.md) and
 [request integration](../contracts/responses-transport.md). Per-invocation
 overrides leave config files untouched.
+
+## Account commands
+
+Run these on the execution machine as the user who runs Mekugi. They
+start the local server if needed and use its account for both UIs.
+
+- **Browser:** `mekugi auth login` prints a sign-in URL and tries to open
+  it on a local desktop. Finish sign-in before closing the terminal.
+- **SSH or headless:** `mekugi auth login --device-auth` prints a URL and
+  a one-time code. Enter it on a device you trust. Never share the code.
+  Press Ctrl-C to cancel either ChatGPT flow.
+- **OpenAI API key:** pipe the key on stdin, never as a command argument.
+  If your shell already has the key, run
+  `printenv OPENAI_API_KEY | mekugi auth login --with-api-key`.
+  The server saves the key and checks it on your first request.
+
+Run `mekugi auth status` to check the method and, for ChatGPT, the email
+and plan when available. It exits 0 for a configured account and nonzero
+when signed out or on error. To remove saved credentials, run
+`mekugi auth logout`. This affects other clients sharing the same
+`CODEX_HOME`, including Codex. It does not revoke API keys or remove
+environment variables, custom profile credentials or connector tokens.
 
 ## Headless execution
 

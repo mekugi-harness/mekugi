@@ -35,6 +35,10 @@ git diff rust-v0.173.0 HEAD
   Mekugi does not ship the stock CLI, TUI, standalone exec client, SDKs,
   or Linux `bwrap`. The stock daemon and remote client are absent; Mekugi
   owns its app-server lifecycle and private control socket.
+  Its private `--auth` entry point runs login, status and logout over
+  the launcher's inherited socket using existing v2 account RPCs. Unlike
+  the stock CLI, it uses the running daemon's credential store and does
+  not require a separate Codex executable.
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
   `schedule_wakeup`, `switch_project`). Async questions and messages are

@@ -15,6 +15,7 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   local feature history (`core/src/session/feature_history.rs`,
   `app-server/src/feature_use.rs`, offline `launch/metrics.go`),
   retained edits and private Git tree comparison (`change-history`),
+  account CLI (`app-server/src/auth_cli.rs`, invoked by `launch/auth.go`),
   ChatGPT transcription (`app-server/src/dictation.rs`),
   file and image resources (`app-server/src/http_resources.rs`), upload
   admission (`app-server/src/request_processors/file_inputs.rs`), session

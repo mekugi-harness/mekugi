@@ -21,6 +21,8 @@ func Run() (exitCode int) {
 	defer stop()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "auth":
+			return runAuth(ctx, os.Args[2:])
 		case "connector":
 			return RunConnector(ctx, os.Args[2:], os.Stderr)
 		case "web":

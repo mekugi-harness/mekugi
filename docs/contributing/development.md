@@ -375,8 +375,9 @@ The fork's existing configuration and transport options remain available through
 their Codex children, Side and One-off turns. Launch resolves it from the caller's
 `PATH`, then beside the Mekugi executable. There is no stock-runtime fallback for
 these sessions. Mekugi does not wrap stock CLI commands such as `exec` or `review`.
-Use `mekugi codex headless --yolo` with a stdin prompt for noninteractive execution;
-run Codex administrative commands directly.
+Use `mekugi codex headless --yolo` with a stdin prompt for noninteractive
+execution and [`mekugi auth`](../guide/launch.md#account-commands) for the
+shared local account. Run other Codex administrative commands directly.
 
 `just test-native` runs standalone CLI, command execution, connection,
 code-mode-host and strict-configuration tests using local fixtures, not live

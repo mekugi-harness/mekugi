@@ -11,7 +11,7 @@ your browser connects to both.
 The terminal UI starts the local server on demand, while a browser's first
 connection expects the server to be running already. Run these commands on
 the execution machine as the same OS user and with the same `CODEX_HOME` as
-your Codex login or provider profile:
+your [Mekugi login](launch.md#account-commands) or provider profile:
 
 1. Run `mekugi server status` and check the **status line** (the command
    exits `0` even when it prints `status: stopped`).
@@ -472,7 +472,7 @@ for architecture and protocol details.
 
 The root `Dockerfile` builds browser assets with Bun and embeds them in a
 CGO-enabled Go binary. `compose.yaml` runs the web UI and connector in
-separate containers while keeping the execution server, Codex login,
+separate containers while keeping the execution server, Mekugi login,
 provider credentials, and workspaces on the host.
 
 Limit tailnet access to trusted users. The connector stores its token on the

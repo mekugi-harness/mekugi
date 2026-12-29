@@ -1,6 +1,8 @@
 #![recursion_limit = "256"]
 
 mod answer_ui_worker;
+#[cfg(unix)]
+mod auth_cli;
 
 use clap::Parser;
 use codex_app_server::AppServerCodeModeHostArgs;
@@ -138,6 +140,10 @@ struct AppServerArgs {
 
 fn main() -> anyhow::Result<()> {
     codex_build_info::initialize!();
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--auth")) {
+        return auth_cli::run();
+    }
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
         let AppServerArgs {

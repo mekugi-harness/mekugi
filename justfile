@@ -381,7 +381,8 @@ _test-browser-pass package +tests:
 test-host:
     set -eu
     {{ just }} _test-env mekugi-app-server --version
-    set -- TestAppServerSteerAndQueueNativeCodex \
+    set -- TestAuthNativeCodex \
+        TestAppServerSteerAndQueueNativeCodex \
         TestAppServerNativeMRunAndPTY \
         TestAppServerNativeLoadedSkills \
         TestNestedNativeToolsExecuteWithoutChangeCapture \

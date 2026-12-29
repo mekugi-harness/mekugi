@@ -84,15 +84,22 @@ export PATH="$HOME/.local/bin:$PATH"
 mekugi --help
 ```
 
-**Already signed in to Codex with ChatGPT?** Skip ahead to launching.
-Otherwise, [install the Codex CLI](https://developers.openai.com/codex/cli/)
-separately, run `codex login` on the machine that will run your agents, and
-choose ChatGPT sign-in. Run Mekugi as that same OS user with the same
-`CODEX_HOME` (default `~/.codex`).
+On the machine that will run your agents, sign in with ChatGPT:
 
-Using another Responses-compatible provider instead?
-[Configure a named profile](docs/guide/configuration.md#codex-profile-imports)
-and skip ChatGPT sign-in.
+```sh
+mekugi auth login
+```
+
+Over SSH? Run `mekugi auth login --device-auth` instead and enter the code
+in a browser on your own device. Already signed in with Codex? Run
+`mekugi auth status` first. If it shows your account, skip login.
+Both clients share credentials for the same OS user and `CODEX_HOME`
+(default `~/.codex`). No separate Codex CLI is required.
+
+For an OpenAI API key, see [account commands](docs/guide/launch.md#account-commands).
+For another Responses-compatible provider,
+[configure a named profile](docs/guide/configuration.md#codex-profile-imports)
+and skip OpenAI sign-in.
 
 ### Terminal UI
 

@@ -2,7 +2,7 @@
 
 ## Which file to edit
 
-If you use ChatGPT, [sign in with Codex](../../README.md#quick-start) and
+If you use ChatGPT, [sign in with Mekugi](launch.md#account-commands) and
 run `mekugi codex`; no settings file is required. When you do customize
 Mekugi, each layer lives in its own place:
 

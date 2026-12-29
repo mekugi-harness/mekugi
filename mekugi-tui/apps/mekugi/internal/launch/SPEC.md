@@ -17,6 +17,10 @@
 ### Invocation selection and settings
 
 - `mekugi` dispatches authenticated frontend workers and offline inspection before live startup.
+- `mekugi auth login [--device-auth | --with-api-key]`, `auth status` and
+  `auth logout` invoke the native account CLI. Go relays v2 account calls
+  to the shared local daemon and keeps the connection open for native
+  cancellation on interrupt or termination. Only Rust reads the piped key.
 - `mekugi/config.toml` under `$XDG_CONFIG_HOME` provides optional `[features]`
   (`child_reply_summary`, `debug`) and `[service_tiers]`. Precedence per feature: explicit CLI flag
   (placed before `codex`/`--`) > config file > built-in default. Config errors never print secrets.
