@@ -167,6 +167,16 @@ pub struct RolloutTraceToml {
     pub max_bytes: Option<u64>,
 }
 
+/// Gemini Web defaults for a new conversation. Resume keeps its saved choices.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct GeminiWebConfig {
+    /// Leave unset to select by remaining quota.
+    pub account_id: Option<String>,
+    /// Include the normal workspace preload and session hooks (default true).
+    pub workspace_context: Option<bool>,
+}
+
 /// Base config deserialized from ~/.codex/config.toml.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -180,6 +190,7 @@ pub struct ConfigToml {
 
     /// Provider to use from the model_providers map.
     pub model_provider: Option<String>,
+    pub gemini_web: Option<GeminiWebConfig>,
 
     /// Size of the context window for the model, in tokens.
     pub model_context_window: Option<i64>,

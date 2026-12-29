@@ -88,7 +88,6 @@ type sessionState struct {
 	pendingPerms          map[string]*pendingPermission
 	queued                []QueuedMessage
 	nextQueueSeq          uint64
-	ownedDevboxCells      map[string]int64
 	handledSessionTools   map[string]struct{}
 	handledSwitchTools    map[string]struct{}
 	lastHookStep          int
@@ -258,6 +257,10 @@ func New(cfg Config) (*Bridge, error) {
 		ac := raw
 		ac.ID = strings.TrimSpace(ac.ID)
 		ac.Command = strings.TrimSpace(ac.Command)
+		if ac.ID == "gemini" || ac.Kind == "gemini" {
+			cancel()
+			return nil, errors.New("Gemini Web is a native provider. Remove its ACP entry and start the connector with --gemini-web")
+		}
 		if ac.ID == "" {
 			cancel()
 			return nil, errors.New("acp agent id must not be empty")
@@ -451,41 +454,7 @@ func (b *Bridge) removeClient(client *wsClient) {
 	}
 }
 
-// Resolve old Gemini links before any handler allocates a session, including
-// snapshots requested before the first session/list after a restart.
-func (b *Bridge) resolveSessionID(client *wsClient, msg *rpcMessage) error {
-	var target struct {
-		AgentID   string `json:"agentId"`
-		SessionID string `json:"sessionId"`
-	}
-	if json.Unmarshal(msg.Params, &target) != nil || target.SessionID == "" {
-		return nil
-	}
-	agent := b.agents[target.AgentID]
-	if agent == nil {
-		return nil
-	}
-	sid, err := adapterForKind(agent.cfg.Kind).ResolveSessionID(client.ctx, agent, target.SessionID)
-	if err != nil || sid == target.SessionID {
-		return err
-	}
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(msg.Params, &fields); err != nil {
-		return err
-	}
-	fields["sessionId"], _ = json.Marshal(sid)
-	msg.Params, err = json.Marshal(fields)
-	return err
-}
-
 func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
-	if (allowedProxyMethods[msg.Method] || strings.HasPrefix(msg.Method, "bridge/session/")) &&
-		len(msg.Params) > 0 {
-		if err := b.resolveSessionID(client, &msg); err != nil {
-			b.sendError(client, msg.ID, -32000, err.Error())
-			return
-		}
-	}
 	switch msg.Method {
 	case "bridge/agents/list":
 		b.handleAgentsList(client, msg)
@@ -926,7 +895,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			if reason == "" {
 				reason = "Authentication expired. Re-authenticate to continue."
 			}
-			agent.applyAuthentication(proc, reason, nil)
+			agent.applyAuthentication(proc, reason)
 		}
 		b.sendRPCError(client, msg.ID, reply.Error)
 		return
@@ -936,19 +905,16 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	case "authenticate":
 		var authRes struct {
 			Authenticated *bool  `json:"authenticated"`
-			Cleared       bool   `json:"cleared"`
 			Error         string `json:"error"`
 		}
 		var reason string
 		if json.Unmarshal(reply.Result, &authRes) == nil && authRes.Authenticated != nil && !*authRes.Authenticated {
 			reason = strings.TrimSpace(authRes.Error)
-			if authRes.Cleared {
-				reason = "Signed out. Import Google session cookies to connect."
-			} else if reason == "" {
-				reason = "Gemini session expired. Sync Google cookies via the browser extension."
+			if reason == "" {
+				reason = "Authentication expired. Re-authenticate to continue."
 			}
 		}
-		agent.applyAuthentication(proc, reason, reply.Result)
+		agent.applyAuthentication(proc, reason)
 	case "session/new", "session/load", "session/resume", "session/fork":
 		sid := extractSessionID(reply.Result, sessionID)
 		if msg.Method == "session/fork" && (sid == "" || sid == sessionID) {

@@ -138,7 +138,7 @@ export const WithGeminiThreads: Story = {
     geminiThreads: [
       {
         id: "gem-1",
-        title: "Audit Gemini ACP icons",
+        title: "Audit Gemini icons",
         workspace: "/projects/atlas",
         status: { running: true },
         updated: now,
@@ -146,9 +146,9 @@ export const WithGeminiThreads: Story = {
     ],
   },
   async play({ canvas }) {
-    await expect(await canvas.findByText("Audit Gemini ACP icons")).toBeVisible();
+    await expect(await canvas.findByText("Audit Gemini icons")).toBeVisible();
     const geminiMarks = canvas
-      .getByText("Audit Gemini ACP icons")
+      .getByText("Audit Gemini icons")
       .closest("li, a, button, div")
       ?.parentElement?.querySelectorAll('svg[data-brand="gemini"]');
     await expect((geminiMarks?.length ?? 0) >= 1).toBe(true);

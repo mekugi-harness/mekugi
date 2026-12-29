@@ -266,6 +266,7 @@ type directNativeConnection struct {
 	title                    string
 	model                    string
 	modelProvider            string
+	capabilities             map[string]bool
 	effort                   string
 	effortBeforePersistent   map[string]string
 	cachedModelsByThread     map[string][]directWireModel
@@ -531,7 +532,7 @@ func (c *directNativeConnection) startFreshThread(ctx context.Context, params ma
 	if err := c.wire.Call(ctx, "thread/start", params, &resp); err != nil {
 		return fmt.Errorf("start native thread: %w", err)
 	}
-	reviews, reviewErr := c.loadHookReviews(ctx, resp.Thread.ID)
+	reviews, reviewErr := c.loadHookReviews(ctx, &resp)
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
 	c.setHookReviewsLocked(reviews, reviewErr)
@@ -636,7 +637,7 @@ func (c *directNativeConnection) attachResumedThread(ctx context.Context, thread
 	if err := c.wire.Call(ctx, "thread/resume", params, &resp); err != nil {
 		return fmt.Errorf("resume native thread %s: %w", threadID, err)
 	}
-	reviews, reviewErr := c.loadHookReviews(ctx, resp.Thread.ID)
+	reviews, reviewErr := c.loadHookReviews(ctx, &resp)
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
 	c.setHookReviewsLocked(reviews, reviewErr)
@@ -773,6 +774,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		}
 	}
 	c.mainThread = threadID
+	c.capabilities = response.Thread.Capabilities
 	c.ownerThread = ""
 	if directInput := response.Thread.CanAcceptDirectInput; directInput != nil && !*directInput {
 		c.ownerThread = response.Thread.ParentThreadID
@@ -1002,6 +1004,11 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			captionModel = cmp.Or(meta.model, c.model)
 			captionEffort = meta.effort
 			captionTier = meta.tier
+		}
+	}
+	if c.modelProvider == geminiWebProvider && displayed == c.mainThread {
+		if m, ok := findWireModel(c.cachedModelsByThread[displayed], captionModel); ok {
+			captionModel = cmp.Or(m.DisplayName, captionModel)
 		}
 	}
 	if label := displayedUsage.throughputLabel(); label != "" {
@@ -1476,15 +1483,18 @@ func directApprovalLabel(policy jsontext.Value) string {
 	return string(policy)
 }
 
+const geminiWebProvider = "gemini-web"
+
 type directWireThread struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Preview         string `json:"preview"`
-	Cwd             string `json:"cwd"`
-	Model           string `json:"model"`
-	ReasoningEffort string `json:"reasoningEffort"`
-	ServiceTier     string `json:"serviceTier"`
-	UpdatedAt       int64  `json:"updatedAt"`
+	Capabilities    map[string]bool `json:"capabilities"`
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	Preview         string          `json:"preview"`
+	Cwd             string          `json:"cwd"`
+	Model           string          `json:"model"`
+	ReasoningEffort string          `json:"reasoningEffort"`
+	ServiceTier     string          `json:"serviceTier"`
+	UpdatedAt       int64           `json:"updatedAt"`
 	GitInfo         struct {
 		Branch string `json:"branch"`
 	} `json:"gitInfo"`

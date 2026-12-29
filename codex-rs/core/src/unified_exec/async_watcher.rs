@@ -191,7 +191,6 @@ fn command_fragment(body: serde_json::Value) -> InternalModelContextFragment {
 async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal: TerminalSession) {
     const NOTICE_TOKENS: usize = 512;
     let process = &terminal.process;
-    let id = terminal.process_id;
     // Publish readiness only after Bash review. A stuck review remains
     // finalizing and cannot hold a wait past its observation deadline.
     let budget = super::resolve_max_tokens(process.max_output_tokens);
@@ -205,13 +204,6 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
         .transcript = Default::default();
     process.finished.send_replace(true);
     if process.delivery.collected().await {
-        let status = process.termination_reason().map_or_else(
-            || format!("exited with code {}", process.exit_code().unwrap_or(-1)),
-            str::to_owned,
-        );
-        session
-            .record_background_terminal_notice(format!("Shell session {id} finished ({status})."))
-            .await;
         return;
     }
 

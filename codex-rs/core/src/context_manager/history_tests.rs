@@ -1125,6 +1125,27 @@ fn total_token_usage_respects_saved_reasoning_accounting(
 }
 
 #[test]
+fn incremental_token_estimate_only_counts_the_tail_of_a_live_estimate() {
+    let mut history = create_history_with_items(vec![user_msg("covered prefix")]);
+    // A distinctive total makes a full prefix recount observable.
+    let mut info = TokenUsageInfo::full_context_window(40_000);
+    info.last_usage_estimated = true;
+    info.last_usage_includes_reasoning = Some(true);
+    history.set_token_info_with_boundary(Some(info.clone()), 1);
+    let tail = assistant_msg("new output");
+    history.record_items([&tail], TruncationPolicy::Tokens(10_000));
+    assert_eq!(
+        history.incremental_token_estimate(),
+        Some(40_000 + estimate_item_token_count(&tail))
+    );
+
+    history.replace(vec![user_msg("fresh window")]);
+    assert_eq!(history.incremental_token_estimate(), None);
+    history.set_token_info(Some(info));
+    assert_eq!(history.incremental_token_estimate(), None);
+}
+
+#[test]
 fn items_since_last_usage_include_user_and_tool_output() {
     let mut history = create_history_with_items(vec![assistant_msg("already counted by API")]);
     history.update_token_info(

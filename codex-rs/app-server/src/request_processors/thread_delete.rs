@@ -16,7 +16,11 @@ impl ThreadRequestProcessor {
                 .await
         };
         match result {
-            Ok(response) => {
+            Ok((response, remote)) => {
+                // Never hold the native thread list lock across network I/O.
+                if let Some(binding) = remote {
+                    codex_core::gemini::delete_remote(binding).await;
+                }
                 self.outgoing
                     .send_response(request_id.clone(), response)
                     .await;
@@ -32,7 +36,8 @@ impl ThreadRequestProcessor {
         &self,
         params: ThreadDeleteParams,
         deleted_thread_ids: &mut Vec<String>,
-    ) -> Result<ThreadDeleteResponse, JSONRPCErrorError> {
+    ) -> Result<(ThreadDeleteResponse, Option<codex_state::ExternalBackend>), JSONRPCErrorError>
+    {
         let thread_id = ThreadId::from_string(&params.thread_id)
             .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
 
@@ -52,6 +57,15 @@ impl ThreadRequestProcessor {
 
         let mut delete_order: Vec<_> = thread_ids.iter().skip(1).rev().copied().collect();
         delete_order.push(thread_id);
+        // Read before the FK cascade, but never delete the remote if local
+        // validation or deletion fails.
+        let remote = match &self.state_db {
+            Some(db) => db
+                .external_backend(thread_id)
+                .await
+                .map_err(|err| internal_error(err.to_string()))?,
+            None => None,
+        };
 
         self.thread_store
             .delete_threads(StoreDeleteThreadsParams {
@@ -65,7 +79,7 @@ impl ThreadRequestProcessor {
                 .into_iter()
                 .map(|thread_id| thread_id.to_string()),
         );
-        Ok(ThreadDeleteResponse {})
+        Ok((ThreadDeleteResponse {}, remote))
     }
 
     async fn send_thread_deleted_notifications(&self, deleted_thread_ids: Vec<String>) {

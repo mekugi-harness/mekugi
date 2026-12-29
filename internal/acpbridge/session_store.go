@@ -30,7 +30,6 @@ type sessionUsage struct {
 // previously committed session state.
 type sessionTranscript struct {
 	answers          []*answerSource
-	ownedDevboxCells map[string]int64
 	items            []sessionItem
 	toolIndex        map[string]int
 	usage            *sessionUsage
@@ -211,14 +210,12 @@ func (s *sessionState) applyUpdateLocked(
 
 	itemsPtr := &s.items
 	toolIdxPtr := &s.toolIndex
-	cells := &s.ownedDevboxCells
 	usagePtr := &s.usage
 	usageRawSizePtr := &s.usageRawSize
 	usageSeqPtr := &s.usageSeq
 	if s.loading && s.staging != nil {
 		itemsPtr = &s.staging.items
 		toolIdxPtr = &s.staging.toolIndex
-		cells = &s.staging.ownedDevboxCells
 		usagePtr = &s.staging.usage
 		usageRawSizePtr = &s.staging.usageRawSize
 		usageSeqPtr = &s.staging.usageSeq
@@ -322,11 +319,6 @@ func (s *sessionState) applyUpdateLocked(
 		return nil, s.appendAnswerLocked(itemsPtr, update)
 	case "tool_call", "tool_call_update":
 		var u struct {
-			MekugiItems jsontext.Value `json:"mekugiItems"`
-			DevboxCell  *struct {
-				CellID    string `json:"cellId"`
-				StartedMs int64  `json:"startedMs"`
-			} `json:"devboxCell"`
 			ToolCallID string         `json:"toolCallId"`
 			Name       string         `json:"name"`
 			Title      string         `json:"title"`
@@ -341,12 +333,6 @@ func (s *sessionState) applyUpdateLocked(
 		}
 		if json.Unmarshal(update, &u) != nil || u.ToolCallID == "" {
 			return nil, nil
-		}
-		if c := u.DevboxCell; cfg.Kind == "gemini" && c != nil && c.CellID != "" && c.StartedMs > 0 {
-			if *cells == nil {
-				*cells = make(map[string]int64)
-			}
-			(*cells)[c.CellID] = c.StartedMs
 		}
 		if *toolIdxPtr == nil {
 			*toolIdxPtr = make(map[string]int)
@@ -379,9 +365,6 @@ func (s *sessionState) applyUpdateLocked(
 			it.RawInput = bytes.Clone(u.RawInput)
 		} else if len(it.RawInput) == 0 && len(u.Args) > 0 && u.Args.Kind() != 'n' {
 			it.RawInput = bytes.Clone(u.Args)
-		}
-		if cfg.Kind == "gemini" && u.MekugiItems.Kind() == '[' {
-			s.attachReceiptLocked(u.ToolCallID, codeModeReceipt{Items: u.MekugiItems})
 		}
 		if len(it.MekugiItems) == 0 && (u.Title != "" || u.Name != "" || len(u.RawInput) > 0 || len(u.Args) > 0) {
 			it.toolMessage = asyncToolMessage(it)
@@ -883,7 +866,7 @@ func (b *Bridge) ensureSessionLoaded(
 			}
 		}
 
-		staleExternal := !sess.activeTurn && (adapter.AlwaysReloadWhenIdle() || (hasExtMod && !extMod.Equal(sess.externalModTime)))
+		staleExternal := !sess.activeTurn && hasExtMod && !extMod.Equal(sess.externalModTime)
 		if sess.loaded && !forceRefresh && !staleExternal {
 			b.mu.Unlock()
 			return nil
@@ -1056,8 +1039,7 @@ func (b *Bridge) runServerSideSessionLoad(
 	// Never clobber an active turn's live transcript items if a turn started
 	// while this load was in flight.
 	if !sess.activeTurn {
-		// Gemini replays on every idle attach. Keep other clients' source valid
-		// across a replay of the same reply, but not a different transcript tail.
+		// Preserve follow-up actions on other clients when reloading the same reply.
 		if len(staging.items) != len(sess.items) || lastReply(staging.items) != lastReply(sess.items) {
 			sess.followUpSource = ""
 			if lastReply(staging.items) != "" {
@@ -1066,7 +1048,6 @@ func (b *Bridge) runServerSideSessionLoad(
 		}
 		sess.items = staging.items
 		sess.toolIndex = staging.toolIndex
-		sess.ownedDevboxCells = staging.ownedDevboxCells
 		if maxAgyHookStep > sess.lastHookStep {
 			sess.lastHookStep = maxAgyHookStep
 		}

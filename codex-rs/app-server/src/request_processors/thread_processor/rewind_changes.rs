@@ -74,8 +74,13 @@ impl ThreadRequestProcessor {
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (id, thread) = self.load_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
+        let config = thread.config_snapshot().await;
+        if codex_core::gemini::capabilities(&config.model_provider_id)
+            .is_some_and(|cap| !cap.revert)
+        {
+            return Err(invalid_request("Gemini Web cannot preview a revert."));
+        }
         let planned = async {
-            let config = thread.config_snapshot().await;
             if config.ephemeral || config.history_mode != ThreadHistoryMode::Paginated {
                 return Err(invalid_request(
                     "File undo requires saved paginated history",

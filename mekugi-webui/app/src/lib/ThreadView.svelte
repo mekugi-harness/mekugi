@@ -26,7 +26,12 @@
   import * as DialogPrimitive from "./ui/dialog";
   import { preferences } from "./preferences.svelte";
   import Prompt from "./Prompt.svelte";
-  import type { Entry, ModelListResponse, ThreadForkResponse } from "./protocol";
+  import {
+    GEMINI_WEB,
+    type Entry,
+    type ModelListResponse,
+    type ThreadForkResponse,
+  } from "./protocol";
   import { PERSISTENT_EFFORT, resolveSideChatEffortAfterPersistent } from "./persistent";
   import Roster from "./Roster.svelte";
   import { semantic } from "./semantic.svelte";
@@ -278,7 +283,8 @@
       semantic.connection === "open" &&
       (attached || !current.hydrating)
     ) {
-      void untrack(() => semantic.reviewHooks(attached));
+      const reviewable = attached && current.session?.modelProvider !== GEMINI_WEB;
+      void untrack(() => semantic.reviewHooks(reviewable));
     }
   });
 
@@ -658,7 +664,10 @@
       ? {
           reference: addReference,
           ask:
-            !acpStream && semantic.machine === machine && semantic.threadId === displayed
+            !acpStream &&
+            session?.capabilities?.sideThread !== false &&
+            semantic.machine === machine &&
+            semantic.threadId === displayed
               ? askSelection
               : undefined,
         }
@@ -755,6 +764,8 @@
   }
 
   async function openOneOff(draft: Omit<InitialInput, "started" | "onstarted">) {
+    if (session?.capabilities?.sideThread === false)
+      return "This provider does not support One-off.";
     if (sideChanging) return "One-off is already changing.";
     const owner = machine;
     const main = id;
@@ -941,7 +952,10 @@
     />
   {/if}
   {#if session}
-    <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
+    <DisplayPopover
+      {hiddenHooks}
+      predictionsAvailable={!showingSide && session?.modelProvider !== GEMINI_WEB}
+    />
   {/if}
 {/snippet}
 
@@ -988,6 +1002,7 @@
         {#key machine.id + ":" + displayedStateId}
           <ThreadActions
             placement="title"
+            native={session}
             {machine}
             id={displayed}
             {title}

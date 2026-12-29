@@ -65,90 +65,6 @@ func TestCwdChangeFromLiveCellReceipt(t *testing.T) {
 	}
 }
 
-func TestSessionListOverlayKeepsRunningAndFoldsGeminiAliases(t *testing.T) {
-	b, err := New(Config{StateDir: t.TempDir(), Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-	draft := sessionKey{"gemini", "gemini-draft:d"}
-	raw := sessionKey{"gemini", "c_1"}
-	b.mu.Lock()
-	b.managedSessions[draft] = 1
-	b.managedSessions[raw] = 2
-	b.getOrCreateSessionLocked(draft).activeTurn = true
-	b.mu.Unlock()
-	result := b.overlaySessionList("gemini", jsontext.Value(`{"sessions":[
-		{"sessionId":"gemini-draft:d","_meta":{"remoteCid":"c_1","running":false,"pinned":true}},
-		{"sessionId":"c_2","_meta":{"running":true}}
-	]}`))
-	var list struct {
-		Sessions []struct {
-			Meta struct {
-				Running bool `json:"running"`
-				Pinned  bool `json:"pinned"`
-			} `json:"_meta"`
-		} `json:"sessions"`
-	}
-	if json.Unmarshal(result, &list) != nil || len(list.Sessions) != 2 ||
-		!list.Sessions[0].Meta.Running || !list.Sessions[0].Meta.Pinned || !list.Sessions[1].Meta.Running {
-		t.Fatalf("activity or metadata lost: %s", result)
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.isSessionManagedLocked(raw) || b.managedSessions[draft] != 2 {
-		t.Fatalf("duplicate managed sessions: %+v", b.managedSessions)
-	}
-}
-
-func TestGeminiWakeupResumesIdleThread(t *testing.T) {
-	b, err := New(Config{StateDir: t.TempDir(), Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-	client := connectBridgeWS(t, b)
-	params := map[string]string{"agentId": "gemini", "sessionId": "c_external"}
-	if resp := client.call("bridge/session/attach", params); resp.Error != nil {
-		t.Fatal(resp.Error)
-	}
-	due := time.Now().UTC().Add(time.Minute)
-	b.handleAgentNotification("gemini", "session/update", jsontext.Value(`{
-		"sessionId":"c_external",
-		"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1",
-			"title":"Mekugi Devbox: schedule_wakeup","status":"completed",
-			"rawInput":{"ServerName":"Mekugi Devbox","ToolName":"schedule_wakeup","Arguments":{"reason":"Check CI"}},
-			"rawOutput":{"text":"{\"id\":\"w2\",\"at\":\"`+due.Format(time.RFC3339Nano)+`\"}"}}}`))
-	for {
-		msg := client.nextMsg()
-		if msg.Method != "bridge/wakeups/changed" {
-			continue
-		}
-		var change struct {
-			NextAt map[string]int64 `json:"nextAt"`
-		}
-		if json.Unmarshal(msg.Params, &change) != nil || change.NextAt["gemini:c_external"] != due.Unix() {
-			t.Fatalf("unexpected countdown: %s", msg.Params)
-		}
-		break
-	}
-
-	// Advance the actual alarm instead of sleeping through its countdown.
-	b.mu.Lock()
-	b.wakeups[sessionKey{"gemini", "c_external"}][0].DueAtMs = time.Now().UnixMilli()
-	b.mu.Unlock()
-	b.signalWakeupRunner()
-	for {
-		msg := client.nextMsg()
-		if msg.Method == "session/update" && strings.Contains(string(msg.Params), "echo:Scheduled wake-up w2 is due.") {
-			if !strings.Contains(string(msg.Params), "Check CI") {
-				t.Fatalf("missing reminder label: %s", msg.Params)
-			}
-			break
-		}
-	}
-}
-
 func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	stateDir := t.TempDir()
 	b, err := New(Config{StateDir: stateDir})
@@ -157,7 +73,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	}
 	defer func() { _ = b.Close() }()
 
-	key := sessionKey{agentID: "gemini", sessionID: "sess-1"}
+	key := sessionKey{agentID: "acp", sessionID: "sess-1"}
 	dueMs := time.Now().Add(30 * time.Minute).UnixMilli()
 	b.recordSessionWakeup(key, SessionWakeup{
 		ID:      "w1",
@@ -168,7 +84,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 
 	// Overlay session/list response with persisted CWD.
 	rawList := jsontext.Value(`{"sessions":[{"sessionId":"sess-1","cwd":"/tmp/old"},{"sessionId":"sess-2","cwd":"/tmp/keep"}]}`)
-	patched := b.overlaySessionList("gemini", rawList)
+	patched := b.overlaySessionList("acp", rawList)
 	var decoded struct {
 		Sessions []struct {
 			SessionID string `json:"sessionId"`
@@ -199,8 +115,8 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	nextMap := b2.nextWakeupsMapLocked()
 	reloadedCwd := b2.sessionOverrides[key].Cwd
 	b2.mu.Unlock()
-	if nextMap["gemini:sess-1"] != dueMs/1000 {
-		t.Fatalf("reloaded wakeup = %d, want %d", nextMap["gemini:sess-1"], dueMs/1000)
+	if nextMap["acp:sess-1"] != dueMs/1000 {
+		t.Fatalf("reloaded wakeup = %d, want %d", nextMap["acp:sess-1"], dueMs/1000)
 	}
 	if reloadedCwd != "/tmp/switched-repo " {
 		t.Fatalf("reloaded cwd = %q, want /tmp/switched-repo", reloadedCwd)
@@ -232,7 +148,7 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 		sessions:         make(map[sessionKey]*sessionState),
 		sessionOverrides: make(map[sessionKey]sessionOverride),
 	}
-	key := sessionKey{agentID: "gemini", sessionID: "sess-cwd"}
+	key := sessionKey{agentID: "acp", sessionID: "sess-cwd"}
 	b.recordSessionCwd(key, "/tmp/專案 ")
 
 	paramMap := map[string]jsontext.Value{
@@ -252,7 +168,7 @@ func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
 	paramMap["cwd"] = enc
 
 	cfg := AgentConfig{
-		ID:         "gemini",
+		ID:         "acp",
 		DefaultCwd: "/tmp/default-project",
 		MCPServers: []MCPServerConfig{{
 			Name: "mekugi-code-mode",

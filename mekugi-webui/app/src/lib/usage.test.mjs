@@ -330,70 +330,27 @@ test("usage localStorage cache persists, validates, and clears Codex and ACP sna
   }
 });
 
-test("buildSidebarUsageState maps single and multi-account Gemini ACP usage", () => {
-  const m1 = { id: "m1", label: "arch-dev", connection: "open", rateLimitsLoading: false };
-  const single = buildSidebarUsageState([m1], false, m1, [
-    {
-      machineId: "m1",
-      open: true,
-      loading: false,
-      agents: [
-        {
-          agentId: "gemini",
-          label: "Gemini",
-          kind: "gemini",
-          updatedAt: 100,
-          groups: [
-            {
-              id: "alice-example-com",
-              name: "alice@example.com",
-              windows: [
-                { label: "5h", usedPercent: 15, resetsAt: 1_770_000_000 },
-                { label: "Weekly", usedPercent: 25, resetsAt: 1_770_500_000 },
-              ],
-            },
+test("native account quotas render remaining amounts without exposing cookies", () => {
+  const machine = {
+    id: "m",
+    connection: "open",
+    gemini: {
+      catalog: {
+        gemini: {
+          accounts: [
+            { id: "a", email: "ada@example.org", fiveHourRemaining: 20, weeklyRemaining: 88 },
+            { id: "b", email: "bob@example.org", fiveHourRemaining: null, weeklyRemaining: 0 },
           ],
         },
-      ],
+      },
     },
-  ]);
-  assert.equal(single?.providers?.length, 1);
-  assert.equal(single?.providers?.[0].kind, "gemini");
-  assert.equal(single?.providers?.[0].label, "Gemini");
-  assert.equal(single?.providers?.[0].windows[0].usedPercent, 15);
-
-  const multi = buildSidebarUsageState([m1], false, m1, [
-    {
-      machineId: "m1",
-      open: true,
-      loading: false,
-      agents: [
-        {
-          agentId: "gemini",
-          label: "Gemini",
-          kind: "gemini",
-          updatedAt: 200,
-          groups: [
-            {
-              id: "alice-example-com",
-              name: "alice@example.com",
-              windows: [{ label: "5h", usedPercent: 15 }],
-            },
-            {
-              id: "bob-example-com",
-              name: "bob@example.com",
-              windows: [{ label: "5h", usedPercent: 70 }],
-            },
-          ],
-        },
-      ],
-    },
-  ]);
+  };
+  const state = buildSidebarUsageState([machine], true);
   assert.deepEqual(
-    multi?.providers?.map((p) => [p.id, p.label, p.kind]),
+    state.providers.map((p) => [p.kind, p.label, p.windows.map((w) => w.usedPercent)]),
     [
-      ["gemini:alice-example-com", "alice@example.com", "gemini"],
-      ["gemini:bob-example-com", "bob@example.com", "gemini"],
+      ["gemini", "ada@example.org", [80, 12]],
+      ["gemini", "bob@example.org", [100]],
     ],
   );
 });

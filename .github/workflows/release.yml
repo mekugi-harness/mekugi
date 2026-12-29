@@ -181,6 +181,9 @@ jobs:
         run: |
           python3 -m unittest scripts/test_affected.py runtime/test_build.py
           python3 .github/scripts/test_native_cache.py
+      - name: Test Gemini transport offline
+        if: matrix.platform == 'linux_amd64'
+        run: just test-gemini-transport
       - name: Test offline suite
         if: matrix.platform == 'linux_amd64'
         run: just test ./... -count=1
@@ -350,7 +353,7 @@ jobs:
           mkdir -p "$package_dir" "$RUNNER_TEMP/artifacts"
           just webui build
           go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
-          native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json)
+          native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json gemini-web.ts)
           tar -xzf "$RUNNER_TEMP/artifacts/mekugi-native_${PLATFORM}.tar.gz" -C "$package_dir" "${native_files[@]}"
           cp LICENSE-MEKUGI "$package_dir/LICENSE"
           cp NOTICE "$package_dir/NOTICE"
@@ -393,6 +396,7 @@ jobs:
           "$installed/mekugi-app-server" --help
           "$installed/codex-code-mode-host" --help
           test -s "$installed/mekugi-models.json"
+          test -s "$installed/gemini-web.ts"
           MEKUGI_REQUIRE_NATIVE_INTEGRATION=1 PATH="$installed:$PATH" \
             just test ./mekugi-tui/apps/mekugi/internal/launch \
             -run '^TestDirectNativeRealAppServerIntegration$' -count=1 -v
@@ -529,7 +533,7 @@ jobs:
           mkdir -p "$package_dir" "$RUNNER_TEMP/artifacts"
           just webui build
           go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
-          native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json)
+          native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json gemini-web.ts)
           tar -xzf "$RUNNER_TEMP/artifacts/mekugi-native_${PLATFORM}.tar.gz" -C "$package_dir" "${native_files[@]}"
           cp LICENSE-MEKUGI "$package_dir/LICENSE"
           cp NOTICE "$package_dir/NOTICE"
@@ -569,6 +573,7 @@ jobs:
           "$installed/mekugi-app-server" --help
           "$installed/codex-code-mode-host" --help
           test -s "$installed/mekugi-models.json"
+          test -s "$installed/gemini-web.ts"
           MEKUGI_REQUIRE_NATIVE_INTEGRATION=1 PATH="$installed:$PATH" \
             just test ./mekugi-tui/apps/mekugi/internal/launch \
             -run '^TestDirectNativeRealAppServerIntegration$' -count=1 -v

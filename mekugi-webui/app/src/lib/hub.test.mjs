@@ -102,7 +102,7 @@ globalThis.history = { pushState: (_state, _title, url) => (location.hash = url)
 globalThis.addEventListener = () => {};
 const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
 const { view, select, selectAcp } = await import("./view.svelte.ts");
-const { acp, AcpMachineState, listedActions } = await import("./acp.svelte.ts");
+const { acp, AcpMachineState } = await import("./acp.svelte.ts");
 const { AcpConnector } = await import("./acp-transport.ts");
 const { AcpStreamAdapter } = await import("./acp-stream.svelte.ts");
 const { Connector, TransportError } = await import("./transport.ts");
@@ -1061,6 +1061,65 @@ test("New thread lists profiles, scopes model/list, and createSession forwards p
   }
 });
 
+test("native Gemini catalog and selected account stay outside the profile and ACP paths", async () => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "gemini-host");
+  machine.connection = "open";
+  await assert.rejects(machine.syncGemini({ cookies: "private" }), /Gemini-enabled/);
+  const account = {
+    id: "signed",
+    email: "test@example.org",
+    fiveHourRemaining: 75,
+    weeklyRemaining: 36,
+  };
+  const calls = [];
+  machine.resource = async (kind) => {
+    assert.equal(kind, "gemini/accounts");
+    return { accounts: [{ id: account.id, email: account.email }], synced: [] };
+  };
+  const late = Promise.withResolvers();
+  machine.request = async (method, params) => {
+    calls.push({ method, params });
+    if (method === "model/list") {
+      assert.equal(params.modelProvider, "gemini-web");
+      if (calls.length === 1) return late.promise;
+      return {
+        data: [{ id: "75", displayName: "From provider" }],
+        gemini: { selectedId: account.id, accounts: [account] },
+      };
+    }
+    assert.equal(method, "thread/start");
+    return { thread: { id: "t" }, modelProvider: "gemini-web" };
+  };
+  const earlier = machine.syncGemini();
+  await new Promise(setImmediate);
+  await machine.refreshGemini();
+  late.resolve({ data: [], gemini: { selectedId: "stale" } });
+  await earlier;
+  const { data, gemini } = machine.gemini.catalog;
+  assert.equal(data[0].displayName, "From provider");
+  const result = await hub.createSession(
+    {
+      workspace: "/repo",
+      model: data[0].id,
+      profile: "ignore",
+      effort: "high",
+      gemini: { accountId: gemini.selectedId, workspaceContext: false },
+    },
+    machine,
+  );
+  assert.equal(result.response.thread.id, "t");
+  assert.deepEqual(calls.at(-1), {
+    method: "thread/start",
+    params: {
+      cwd: "/repo",
+      model: "75",
+      modelProvider: "gemini-web",
+      config: { gemini_web: { account_id: "signed", workspace_context: false } },
+    },
+  });
+  machine.close();
+});
+
 test("background syncThreads discovers out-of-band threads silently and respects cooldown", async () => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture");
   try {
@@ -1476,50 +1535,6 @@ test("ACP quota fetch on connect and agent ready is not aborted by polling and c
   }
 });
 
-test("Gemini alone subscribes to usage and a late read cannot replace a newer push", async (t) => {
-  storageValues.clear();
-  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
-  const agent = { id: "gemini", label: "Gemini", kind: "gemini", ready: true };
-  let onOpen;
-  let notify;
-  t.mock.method(AcpConnector.prototype, "connect", (state, open) => {
-    onOpen = () => {
-      state("open");
-      open({ agents: [agent] });
-    };
-    return () => {};
-  });
-  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
-    notify = listener;
-    return () => {};
-  });
-  t.mock.method(AcpConnector.prototype, "request", async () => ({ sessions: [] }));
-  const read = Promise.withResolvers();
-  const fetchUsage = t.mock.method(AcpConnector.prototype, "fetchAgentUsage", () => read.promise);
-  const state = new AcpMachineState(machine);
-  try {
-    state.start();
-    onOpen();
-    assert.equal(fetchUsage.mock.callCount(), 1);
-    notify({ method: "bridge/agent/status", params: { agent } });
-    assert.equal(fetchUsage.mock.callCount(), 2);
-    const snap = (updatedAt, usedPercent) => ({
-      agentId: agent.id,
-      kind: agent.kind,
-      label: agent.label,
-      updatedAt,
-      groups: [{ id: "a", name: "a", windows: [{ label: "5h", usedPercent }] }],
-    });
-    notify({ method: "bridge/agent/usage", params: snap(2, 100) });
-    read.resolve({ agents: [snap(1, 1)] });
-    await read.promise;
-    assert.equal(state.agentUsage.get(agent.id).groups[0].windows[0].usedPercent, 100);
-  } finally {
-    state.close();
-    machine.close();
-  }
-});
-
 test("unsupported ACP bridge/agent/usage clears loading instead of leaving skeleton stuck", async (t) => {
   storageValues.clear();
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
@@ -1558,50 +1573,11 @@ test("unsupported ACP bridge/agent/usage clears loading instead of leaving skele
   }
 });
 
-test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", async (t) => {
-  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "gemini-host");
-  const state = new AcpMachineState(machine);
-  state.connection = "open";
-  state.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
-  acp.machines.set(machine.id, state);
-  t.after(() => acp.machines.delete(machine.id));
-
-  const summary = { sessionId: "chat", _meta: { pinned: true } };
-  let sessions = [summary];
-  t.mock.method(AcpConnector.prototype, "request", async (method) => {
-    if (method === "session/list") return { sessions };
-    if (method === "bridge/session/snapshot") return { attached: true, items: [] };
-    throw new Error(method);
-  });
-  function checkPin(expected) {
-    const rows = acp.listedRows([machine]);
-    assert.deepEqual(
-      rows.map((row) => row.sessionId),
-      ["chat"],
-    );
-    assert.equal(hub.isPinned(machine.id, rows[0].stateId, rows[0].pinned), expected);
-  }
-
-  await state.refreshSessions(true);
-  checkPin(true);
-  const session = await state.attachSession("gemini", "chat");
-  assert.equal(session.attached, true);
-  checkPin(true);
-
-  sessions = [];
-  await state.refreshSessions(true);
-  checkPin(true);
-
-  sessions = [{ sessionId: "chat", _meta: { pinned: false } }];
-  await state.refreshSessions(true);
-  checkPin(false);
-});
-
 test("ACP wake-ups, pins and unanswered questions rank with native activity", async (t) => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "mixed");
   const state = new AcpMachineState(machine);
   state.connection = "open";
-  state.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
+  state.agents = [{ id: "agy", label: "Antigravity", kind: "agy", ready: true }];
   acp.machines.set(machine.id, state);
   t.after(() => acp.machines.delete(machine.id));
   t.mock.method(AcpConnector.prototype, "request", async () => ({ attached: true, items: [] }));
@@ -1612,17 +1588,17 @@ test("ACP wake-ups, pins and unanswered questions rank with native activity", as
   });
   t.mock.method(AcpConnector.prototype, "connect", () => () => {});
   state.start();
-  await state.attachSession("gemini", "chat");
+  await state.attachSession("agy", "chat");
   const native = { owner: machine, thread: { id: "native", status: {} } };
   await hub.markUnread(machine.id, "native");
-  await hub.togglePin(machine.id, "acp:gemini:chat");
+  await hub.togglePin(machine.id, "acp:agy:chat");
   const first = () => {
     const [row] = acp.listedRows([machine]);
     return hub.orderThreads([native, { ...row, acp: row }])[0].thread.id;
   };
   assert.equal(first(), "native");
-  state.wakeups = { "gemini:chat": 1 };
-  assert.equal(first(), "acp:gemini:chat");
+  state.wakeups = { "agy:chat": 1 };
+  assert.equal(first(), "acp:agy:chat");
   state.wakeups = {};
   assert.equal(first(), "native");
 
@@ -1630,7 +1606,7 @@ test("ACP wake-ups, pins and unanswered questions rank with native activity", as
   const emit = (update) =>
     notify({
       method: "session/update",
-      params: { agentId: "gemini", sessionId: "chat", update },
+      params: { agentId: "agy", sessionId: "chat", update },
     });
   emit({
     sessionUpdate: "tool_call",
@@ -1644,7 +1620,7 @@ test("ACP wake-ups, pins and unanswered questions rank with native activity", as
     },
     rawOutput: { ids: ["q1"] },
   });
-  assert.equal(first(), "acp:gemini:chat");
+  assert.equal(first(), "acp:agy:chat");
   emit({
     sessionUpdate: "user_message_chunk",
     content: {
@@ -1668,7 +1644,7 @@ test("ACP wake-ups, pins and unanswered questions rank with native activity", as
       },
     ],
   });
-  assert.equal(first(), "acp:gemini:chat");
+  assert.equal(first(), "acp:agy:chat");
   assert.equal(acp.listedRows([machine])[0].thread.status.text, "Waiting for input");
   emit({
     sessionUpdate: "user_message_chunk",
@@ -1680,14 +1656,14 @@ test("ACP wake-ups, pins and unanswered questions rank with native activity", as
   assert.equal(first(), "native");
 });
 
-test("a background Gemini reply stays above pins until reopened", async (t) => {
-  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "background");
+test("AGY live and restored follow-ups carry their reply ID only", async (t) => {
+  const kind = "agy";
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "reply-host");
   const state = new AcpMachineState(machine);
   acp.machines.set(machine.id, state);
   t.after(() => {
     state.close();
     acp.machines.delete(machine.id);
-    hub.clearThreadFocus();
   });
   let notify;
   t.mock.method(AcpConnector.prototype, "onNotification", (handler) => {
@@ -1695,175 +1671,111 @@ test("a background Gemini reply stays above pins until reopened", async (t) => {
     return () => {};
   });
   t.mock.method(AcpConnector.prototype, "connect", () => () => {});
-  const prompt = Promise.withResolvers();
-  let detached = false;
-  t.mock.method(AcpConnector.prototype, "request", async (method, params, options) => {
-    if (method === "session/prompt") {
-      options.onSent();
-      return prompt.promise;
-    }
-    if (method === "bridge/session/detach") detached = true;
-    return { attached: true, items: [] };
-  });
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
   state.start();
   state.connection = "open";
-  state.agents = [{ id: "gemini", kind: "gemini", ready: true, label: "Gemini" }];
-  const target = { agentId: "gemini", sessionId: "chat" };
-  const pin = { owner: machine, thread: { id: "pin", status: {} } };
-  await hub.togglePin(machine.id, "pin");
-  const first = () => hub.orderThreads([pin, ...acp.listedRows([machine])])[0].thread.id;
-  await state.attachSession("gemini", "chat");
-  await state.sendPrompt("gemini", "chat", "Check the build");
-  hub.clearThreadFocus();
-  state.detachSession("gemini", "chat");
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.equal(detached, false);
+  state.agents = [{ id: kind, kind, ready: true, label: kind }];
+  const stream = new AcpStreamAdapter(machine, kind, "chat");
+  const actions = "<follow_up_actions><action>!inspect logs</action></follow_up_actions>";
+  const sent = [];
+  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
+    if (method === "bridge/session/snapshot")
+      return {
+        attached: true,
+        followUpSource: "restored",
+        items: [
+          { kind: "user", id: "request", text: "Check the build." },
+          { kind: "assistant", id: "answer", text: "Failed.\n" + actions },
+        ],
+      };
+    if (method === "session/prompt") sent.push(params);
+    return { stopReason: "end_turn" };
+  });
+  const session = await state.attachSession(kind, "chat");
+  assert.equal(stream.followUp.text, "Failed.");
+  session.stopReason = "cancelled";
+  assert.equal(stream.followUp, undefined);
+  session.stopReason = "end_turn";
+  session.activeTurn = true;
+  assert.equal(stream.followUp, undefined);
+  session.activeTurn = false;
+  const query = stream.followUp.followUps.actions[0].query;
+  session.followUpSource = undefined;
+  assert.equal(stream.followUp, undefined);
+  await assert.rejects(stream.sendFollowUp(query), /no longer available/);
+  session.followUpSource = "restored";
+  await stream.sendFollowUp(query);
+  assert.equal(stream.followUp, undefined);
+  assert.equal(stream.transcriptEntries.at(-2).followUps.actions.length, 1);
+
+  const target = { agentId: kind, sessionId: "chat" };
   notify({
     method: "session/update",
     params: {
       ...target,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" } },
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Failed again.\n" + actions },
+      },
     },
   });
-  const result = { stopReason: "end_turn" };
-  notify({ method: "bridge/session/turn/ended", params: { ...target, result } });
-  prompt.resolve(result);
-  assert.equal(detached, true);
-  const { thread: chat } = acp.listedRows([machine])[0];
-  assert.equal(chat.status.running, false);
-  assert.equal(hub.isUnread(machine.id, chat), true);
-  assert.equal(first(), chat.id);
-  await state.attachSession("gemini", "chat");
-  assert.equal(hub.isUnread(machine.id, chat), true);
-  acp.focusSession(machine.id, "gemini", "chat");
-  assert.equal(hub.isUnread(machine.id, chat), false);
-  assert.equal(first(), "pin");
-});
-
-for (const kind of ["agy", "gemini"]) {
-  test(kind + " live and restored follow-ups carry their reply ID only", async (t) => {
-    const machine = new Machine("Alpha", "https://alpha.example", "fixture", "reply-host");
-    const state = new AcpMachineState(machine);
-    acp.machines.set(machine.id, state);
-    t.after(() => {
-      state.close();
-      acp.machines.delete(machine.id);
-    });
-    let notify;
-    t.mock.method(AcpConnector.prototype, "onNotification", (handler) => {
-      notify = handler;
-      return () => {};
-    });
-    t.mock.method(AcpConnector.prototype, "connect", () => () => {});
-    t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
-    state.start();
-    state.connection = "open";
-    state.agents = [{ id: kind, kind, ready: true, label: kind }];
-    const stream = new AcpStreamAdapter(machine, kind, "chat");
-    const actions =
-      kind === "agy"
-        ? "<follow_up_actions><action>!inspect logs</action></follow_up_actions>"
-        : '<ElicitationsGroup message="Next?"><Elicitation label="Logs" query="!inspect logs"/></ElicitationsGroup>';
-    const sent = [];
-    t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
-      if (method === "bridge/session/snapshot")
-        return {
-          attached: true,
-          followUpSource: "restored",
-          items: [
-            { kind: "user", id: "request", text: "Check the build." },
-            { kind: "assistant", id: "answer", text: "Failed.\n" + actions },
-          ],
-        };
-      if (method === "session/prompt") sent.push(params);
-      return { stopReason: "end_turn" };
-    });
-    const session = await state.attachSession(kind, "chat");
-    assert.equal(stream.followUp.text, "Failed.");
-    session.stopReason = "cancelled";
-    assert.equal(stream.followUp, undefined);
-    session.stopReason = "end_turn";
-    session.activeTurn = true;
-    assert.equal(stream.followUp, undefined);
-    session.activeTurn = false;
-    const query = stream.followUp.followUps.actions[0].query;
-    session.followUpSource = undefined;
-    assert.equal(stream.followUp, undefined);
-    await assert.rejects(stream.sendFollowUp(query), /no longer available/);
-    session.followUpSource = "restored";
-    await stream.sendFollowUp(query);
-    assert.equal(stream.followUp, undefined);
-    assert.equal(stream.transcriptEntries.at(-2).followUps.actions.length, 1);
-
-    const target = { agentId: kind, sessionId: "chat" };
-    notify({
-      method: "session/update",
-      params: {
-        ...target,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Failed again.\n" + actions },
-        },
-      },
-    });
-    notify({
-      method: "bridge/session/turn/ended",
-      params: { ...target, result: { stopReason: "end_turn" }, followUpSource: "live" },
-    });
-    assert.equal(stream.followUp.text, "Failed again.");
-    await stream.sendFollowUp(query);
-    await stream.send(query);
-    const plain = { ...target, prompt: [{ type: "text", text: "!inspect logs" }] };
-    assert.deepEqual(sent, [
-      { ...plain, followUpSource: "restored" },
-      { ...plain, followUpSource: "live" },
-      plain,
-    ]);
-
-    // A Stop hook block after the reply renders as a hook entry and keeps the offer active.
-    notify({
-      method: "session/update",
-      params: {
-        ...target,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          messageId: "step-72",
-          content: { type: "text", text: "Ready to ship.\n" + actions },
-        },
-      },
-    });
-    notify({
-      method: "session/update",
-      params: {
-        ...target,
-        update: {
-          sessionUpdate: "hook",
-          itemId: "hook-step-73",
-          hook: { event: "stop", status: "blocked", text: "Notice: 'main' updated." },
-        },
-      },
-    });
-    notify({
-      method: "session/update",
-      params: {
-        ...target,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          messageId: "step-74",
-          content: { type: "text", text: "Checked main; no conflicts." },
-        },
-      },
-    });
-    notify({
-      method: "bridge/session/turn/ended",
-      params: { ...target, result: { stopReason: "end_turn" }, followUpSource: "post-hook" },
-    });
-    assert.equal(stream.transcriptEntries.at(-2).kind, "hook");
-    assert.equal(stream.followUp.text, "Ready to ship.");
-    await stream.sendFollowUp(query);
-    assert.deepEqual(sent.at(-1), { ...plain, followUpSource: "post-hook" });
+  notify({
+    method: "bridge/session/turn/ended",
+    params: { ...target, result: { stopReason: "end_turn" }, followUpSource: "live" },
   });
-}
+  assert.equal(stream.followUp.text, "Failed again.");
+  await stream.sendFollowUp(query);
+  await stream.send(query);
+  const plain = { ...target, prompt: [{ type: "text", text: "!inspect logs" }] };
+  assert.deepEqual(sent, [
+    { ...plain, followUpSource: "restored" },
+    { ...plain, followUpSource: "live" },
+    plain,
+  ]);
+
+  // A Stop hook block after the reply renders as a hook entry and keeps the offer active.
+  notify({
+    method: "session/update",
+    params: {
+      ...target,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "step-72",
+        content: { type: "text", text: "Ready to ship.\n" + actions },
+      },
+    },
+  });
+  notify({
+    method: "session/update",
+    params: {
+      ...target,
+      update: {
+        sessionUpdate: "hook",
+        itemId: "hook-step-73",
+        hook: { event: "stop", status: "blocked", text: "Notice: 'main' updated." },
+      },
+    },
+  });
+  notify({
+    method: "session/update",
+    params: {
+      ...target,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "step-74",
+        content: { type: "text", text: "Checked main; no conflicts." },
+      },
+    },
+  });
+  notify({
+    method: "bridge/session/turn/ended",
+    params: { ...target, result: { stopReason: "end_turn" }, followUpSource: "post-hook" },
+  });
+  assert.equal(stream.transcriptEntries.at(-2).kind, "hook");
+  assert.equal(stream.followUp.text, "Ready to ship.");
+  await stream.sendFollowUp(query);
+  assert.deepEqual(sent.at(-1), { ...plain, followUpSource: "post-hook" });
+});
 
 test("AGY uses a saved WebUI name and forks the original session in its workspace", async (t) => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "agy-host");
@@ -1918,7 +1830,7 @@ test("AGY uses a saved WebUI name and forks the original session in its workspac
   assert.equal((await restore()).threadState(machine.id, stream.stateId)?.alias, "My review");
 });
 
-function acpTitleFixture(t, kind = "gemini") {
+function acpFixture(t) {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "title-host");
   const state = new AcpMachineState(machine);
   acp.machines.set(machine.id, state);
@@ -1937,20 +1849,19 @@ function acpTitleFixture(t, kind = "gemini") {
   state.connection = "open";
   state.agents = [
     {
-      id: kind,
-      label: kind,
-      kind,
+      id: "agy",
+      label: "Antigravity",
+      kind: "agy",
       ready: true,
-      agentCapabilities:
-        kind === "gemini" ? { sessionCapabilities: { setTitle: {}, fork: {} } } : {},
+      agentCapabilities: {},
     },
   ];
-  const stream = new AcpStreamAdapter(machine, kind, "chat");
+  const stream = new AcpStreamAdapter(machine, "agy", "chat");
   return { machine, state, stream, notify };
 }
 
-test("a slow agent cannot block Gemini listings or restore an older result", async (t) => {
-  const { state } = acpTitleFixture(t);
+test("a slow agent cannot block other listings or restore an older result", async (t) => {
+  const { state } = acpFixture(t);
   state.agents.push({ id: "slow", kind: "agy", ready: true });
   const slow = Promise.withResolvers();
   const older = Promise.withResolvers();
@@ -1975,7 +1886,7 @@ test("a slow agent cannot block Gemini listings or restore an older result", asy
 });
 
 test("a prompt rejected before socket dispatch leaves the composer send failed", async (t) => {
-  const { state, stream } = acpTitleFixture(t);
+  const { state, stream } = acpFixture(t);
   t.mock.method(AcpConnector.prototype, "request", async () => {
     throw new TransportError("not connected", "network");
   });
@@ -1983,118 +1894,14 @@ test("a prompt rejected before socket dispatch leaves the composer send failed",
     stream.send("Check", [], [{ name: "note", text: "details" }]),
     /not connected/,
   );
-  const session = state.getOrCreateSession("gemini", "chat");
+  const session = state.getOrCreateSession("agy", "chat");
   assert.equal(session.latestDelivery.state, "failed");
   assert.equal(session.activeTurn, false);
   assert.equal(state.rows[0].thread.status.running, false);
 });
 
-test("Gemini listing activity survives idle snapshots and runtime, then refreshes the reply", async (t) => {
-  const { state, stream, notify } = acpTitleFixture(t);
-  let running = true;
-  let snapshots = 0;
-  t.mock.method(AcpConnector.prototype, "request", async (method) => {
-    if (method === "session/list") return { sessions: [{ sessionId: "chat", _meta: { running } }] };
-    if (method !== "bridge/session/snapshot") throw new Error(method);
-    snapshots++;
-    return {
-      attached: true,
-      activeTurn: false,
-      working: false,
-      items: [{ kind: "assistant", id: "reply", text: running ? "Partial" : "Finished" }],
-    };
-  });
-  const runtime = (working, subagents = []) =>
-    notify({
-      method: "bridge/session/runtime",
-      params: { agentId: "gemini", sessionId: "chat", working, subagents },
-    });
-  const check = (expected) => {
-    assert.equal(state.rows[0].thread.status.running, expected);
-    assert.equal(stream.status.running, expected);
-  };
-  await state.refreshSessions(true);
-  const session = await state.attachSession("gemini", "chat");
-  runtime(false);
-  check(true);
-  running = false;
-  await state.refreshSessions(true);
-  await new Promise(setImmediate);
-  check(false);
-  assert.equal(snapshots, 2);
-  assert.equal(session.projection.items.at(-1).text, "Finished");
-  runtime(true);
-  await state.refreshSessions(true);
-  check(true);
-  runtime(false, [{ state: "working", sessionId: "child", label: "Helper" }]);
-  await state.refreshSessions(true);
-  check(true);
-  runtime(false);
-  check(false);
-});
-
-test("Gemini raw links and retained rows converge on the mapped draft", async (t) => {
-  const { state } = acpTitleFixture(t);
-  const draft = "gemini-draft:known";
-  t.mock.method(AcpConnector.prototype, "request", async (method) => {
-    if (method === "session/list") {
-      return { sessions: [{ sessionId: draft, _meta: { remoteCid: "c_known" } }] };
-    }
-    return { attached: true, sessionId: draft, items: [] };
-  });
-  const session = await state.attachSession("gemini", "c_known");
-  assert.equal(session.sessionId, draft);
-  assert.deepEqual(
-    state.rows.map((r) => r.sessionId),
-    [draft],
-  );
-  state.getOrCreateSession("gemini", "c_known").draftText = "unsent";
-  await state.refreshSessions(true);
-  assert.equal(session.draftText, "unsent");
-  assert.deepEqual(
-    state.rows.map((r) => r.sessionId),
-    [draft],
-  );
-  assert.equal(state.sessions.size, 1);
-});
-
-test("Gemini listing titles survive snapshots and streaming in the sidebar and breadcrumb", async (t) => {
-  const { machine, state, stream, notify } = acpTitleFixture(t);
-  const target = { agentId: "gemini", sessionId: "chat" };
-  const prompt = "Check the build";
-  let title;
-  t.mock.method(AcpConnector.prototype, "request", async (method) => {
-    if (method === "session/list") return { sessions: [{ sessionId: "chat", title }] };
-    if (method === "bridge/session/snapshot") return { attached: true, items: [], title: prompt };
-    throw new Error(method);
-  });
-  function checkTitles(expected) {
-    assert.equal(acp.listedRows([machine])[0].thread.title, expected);
-    assert.equal(stream.session.title, expected);
-  }
-
-  await state.attachSession("gemini", "chat");
-  checkTitles(prompt);
-  title = "Build review";
-  await state.refreshSessions(true);
-  checkTitles(title);
-  notify({
-    method: "session/update",
-    params: {
-      ...target,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" } },
-    },
-  });
-  checkTitles(title);
-  await state.attachSession("gemini", "chat");
-  checkTitles(title);
-  title = "Updated review";
-  await state.refreshSessions(true);
-  checkTitles(title);
-});
-
 test("MCP renames update both list-only and attached sessions", async (t) => {
-  const { machine, state, stream, notify } = acpTitleFixture(t, "agy");
+  const { machine, state, stream, notify } = acpFixture(t);
   t.mock.method(AcpConnector.prototype, "request", async (method) =>
     method === "session/list"
       ? { sessions: [{ sessionId: "chat", title: "Original" }] }
@@ -2112,73 +1919,6 @@ test("MCP renames update both list-only and attached sessions", async (t) => {
   rename("Verify recovery");
   assert.equal(stream.session.title, "Verify recovery");
   assert.equal(acp.listedRows([machine])[0].thread.title, "Verify recovery");
-});
-
-test("Gemini renames reach the adapter and only archive state is saved locally", async (t) => {
-  const { machine, state, stream, notify } = acpTitleFixture(t);
-  assert.equal(stream.canRename, true);
-  assert.equal(stream.canFork, false);
-  assert.ok((await stream.fork()).error);
-  let title = "Original";
-  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
-    if (method === "session/list") return { sessions: [{ sessionId: "chat", title }] };
-    if (method === "bridge/session/snapshot") return { attached: true, items: [], title };
-    if (method !== "session/set_title" || params.title === "Rejected")
-      throw new TransportError("Gemini refused the rename", "refused");
-    if (params.title === "From list") return { title: "Confirmed list title" };
-    assert.deepEqual(params, { agentId: "gemini", sessionId: "chat", title: "New name" });
-    title = params.title;
-    notify({
-      method: "session/update",
-      params: {
-        agentId: "gemini",
-        sessionId: "chat",
-        update: { sessionUpdate: "session_info_update", title },
-      },
-    });
-    return { title };
-  });
-  await state.refreshSessions(true);
-  const id = state.rows[0].stateId;
-  const rows = () => acp.listedRows([machine]);
-  assert.equal(await listedActions(rows()[0]).rename("From list"), undefined);
-  assert.equal(rows()[0].thread.title, "Confirmed list title");
-  await state.attachSession("gemini", "chat");
-  assert.equal(stream.session.title, "Confirmed list title");
-  assert.equal(await stream.rename("New name"), undefined);
-  assert.equal(stream.session.title, "New name");
-  assert.equal(rows()[0].thread.title, "New name");
-  await state.refreshSessions(true);
-  assert.equal(rows()[0].thread.title, "New name");
-  assert.equal(hub.threadState(machine.id, id)?.title, undefined);
-  blockedWrite = true;
-  assert.match(await stream.rename("Rejected"), /Gemini refused/);
-  assert.ok(await hub.archiveAcpThread(machine.id, id));
-  assert.equal(rows()[0].thread.title, "New name");
-  blockedWrite = false;
-  await hub.archiveAcpThread(machine.id, id);
-  assert.deepEqual(rows(), []);
-  const restored = await restore();
-  assert.equal(restored.isArchived(machine.id, id), true);
-});
-
-test("Gemini opt-out requires acknowledgement before sending a prompt", async (t) => {
-  const state = new AcpMachineState(new Machine("Alpha", "https://alpha.example", "fixture", "m1"));
-  const requests = [];
-  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
-    requests.push({ method, params });
-    return { sessionId: "legacy" };
-  });
-  const result = await state.createAndSend("gemini", "/repo", "hello", [], {
-    geminiContext: false,
-  });
-  assert.match(result.error, /Update the Gemini connector/);
-  assert.deepEqual(requests, [
-    {
-      method: "session/new",
-      params: { agentId: "gemini", cwd: "/repo", mcpServers: [], geminiContext: false },
-    },
-  ]);
 });
 
 test("AcpMachineState queues, takes, steers, and handles server-drained turn lifecycle", async (t) => {
@@ -2411,13 +2151,13 @@ test("ACP prompt disconnect preserves live work and reattaches without resending
   });
   const reconnect = () => {
     connect("open");
-    open({ agents: [{ id: "gemini", kind: "gemini", ready: true }] });
+    open({ agents: [{ id: "agy", kind: "agy", ready: true }] });
   };
-  const target = { agentId: "gemini", sessionId: "chat" };
+  const target = { agentId: "agy", sessionId: "chat" };
   state.start();
   reconnect();
-  const session = await state.attachSession("gemini", "chat");
-  await state.sendPrompt("gemini", "chat", "Check");
+  const session = await state.attachSession("agy", "chat");
+  await state.sendPrompt("agy", "chat", "Check");
   notify({
     method: "session/update",
     params: {
@@ -2440,7 +2180,7 @@ test("ACP prompt disconnect preserves live work and reattaches without resending
     assert.equal(state.rows[0].thread.status.running, working);
     if (working) connect("lost");
   }
-  state.detachSession("gemini", "chat");
+  state.detachSession("agy", "chat");
   const timeout = setTimeout(() => detached.reject(new Error("no detach")), 2000);
   await detached.promise.finally(() => clearTimeout(timeout));
   assert.equal(calls.filter((m) => m === "session/prompt").length, 1);

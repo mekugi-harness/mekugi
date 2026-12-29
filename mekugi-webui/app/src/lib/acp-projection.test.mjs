@@ -53,38 +53,6 @@ test("parseAcpFigureSegments extracts standalone mekugi:figure links and keeps s
   ]);
 });
 
-test("Gemini search-wrapped figure links render once during streaming and replay", () => {
-  const link =
-    "[Figure: Architecture (branch)](https://www.google.com/search?q=mekugi:figure/fig_1234)";
-  const text = link + "\n\nDetails";
-  const raw = JSON.stringify({ type: "bar", title: "Architecture" });
-  let live = createAcpProjectionState();
-  for (const part of [text.slice(0, 42), text.slice(42)]) {
-    live = applyAcpSessionUpdate(live, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: part },
-    });
-  }
-  const items = snapshotItemsToProjectedItems([{ kind: "assistant", id: "reply", text }]);
-  for (const state of [live, { ...createAcpProjectionState(), items }]) {
-    const entries = projectAcpToEntries(state, { fig_1234: { status: "ready", raw } });
-    assert.deepEqual(
-      entries.map((entry) => [entry.kind, entry.text]),
-      [
-        ["figure", raw],
-        ["final", "Details"],
-      ],
-    );
-  }
-  for (const example of [
-    link.replace("google.com", "example.com"),
-    link.replace("1234)", "1234&other=1)"),
-    "See " + link,
-  ]) {
-    assert.deepEqual(parseAcpFigureSegments(example), [{ kind: "markdown", text: example }]);
-  }
-});
-
 test("parseAcpFigureSegments ignores figure links inside fenced code blocks and supports inline mekugi-figure fences", () => {
   const figJson = JSON.stringify({
     version: 1,
@@ -521,88 +489,6 @@ function devboxExec(toolCallId, code) {
     rawInput: { ServerName: "Mekugi Devbox", ToolName: "exec", Arguments: { code } },
   };
 }
-
-test("Gemini Devbox groups labeled multiline reads and searches live and on reopen", async () => {
-  const { groupTools } = await import("./tool-activity.ts");
-  const files = [
-    "internal/acpbridge/figures.go",
-    "internal/acpbridge/gemini/provider.ts",
-    "internal/acpbridge/gemini/devbox-mcp.ts",
-    "mekugi-webui/app/src/lib/gemini-extension-bridge.ts",
-  ];
-  const cmd = [
-    'echo "=== figures.go ==="',
-    "cat internal/acpbridge/figures.go",
-    'echo "=== provider.ts ==="',
-    "cat internal/acpbridge/gemini/provider.ts",
-    'echo "=== devbox-mcp.ts ==="',
-    "cat internal/acpbridge/gemini/devbox-mcp.ts",
-    'echo "=== gemini-extension-bridge.ts (head 80) ==="',
-    "head -n 80 mekugi-webui/app/src/lib/gemini-extension-bridge.ts",
-    'echo "=== acpbridge key symbols ==="',
-    'rg -n "^func |^type " internal/acpbridge/runtime.go internal/acpbridge/figures.go',
-  ].join("\n");
-  const tool = {
-    ...devboxExec("inspect", "text(await tools.exec_command({ cmd: String.raw`" + cmd + "` }));"),
-    rawOutput: {
-      text: "Wall time: 0.04 seconds\nScript completed\nOutput:\n=== figures.go ===\n...",
-    },
-  };
-  const started = applyAcpSessionUpdate(createAcpProjectionState(), {
-    sessionUpdate: "tool_call",
-    toolCallId: tool.toolCallId,
-    title: tool.title,
-    kind: "execute",
-    status: "in_progress",
-  });
-  const live = applyAcpSessionUpdate(started, { sessionUpdate: "tool_call_update", ...tool });
-  const items = snapshotItemsToProjectedItems([
-    { kind: "tool", id: tool.toolCallId, toolKind: "execute", ...tool },
-  ]);
-  for (const state of [live, { ...createAcpProjectionState(), items }]) {
-    const [entry] = projectAcpToEntries(state);
-    const steps = entry.values.filter((v) => !v.batchExit);
-    assert.deepEqual(
-      steps.map((v) => v.verb),
-      ["Read", "Read", "Read", "Read", "Search"],
-    );
-    assert.deepEqual(
-      steps.flatMap((v) => v.reads ?? []),
-      files.map((path) => ({ path })),
-    );
-    assert.deepEqual(steps.at(-1).search, {
-      query: "^func |^type ",
-      targets: ["internal/acpbridge/runtime.go", "internal/acpbridge/figures.go"],
-    });
-    const { grouped } = groupTools([{ entry, id: entry.itemId }], [""], "default", (e) => e);
-    assert.deepEqual(
-      [...grouped[0].activity.counts],
-      [
-        ["read step", 4],
-        ["search step", 1],
-      ],
-    );
-    assert.equal(entry.values.at(-1).tail, undefined);
-  }
-});
-
-test("Gemini waits without arguments have a label on replay and after reconciliation", () => {
-  const tool = {
-    toolCallId: "wait-1",
-    status: "completed",
-    title: "Mekugi Devbox: wait",
-    rawInput: { ServerName: "Mekugi Devbox", ToolName: "wait", Arguments: {} },
-  };
-  const items = snapshotItemsToProjectedItems([{ kind: "tool", id: "wait-1", ...tool }]);
-  const live = applyAcpSessionUpdate(createAcpProjectionState(), {
-    sessionUpdate: "tool_call",
-    ...devboxExec(tool.toolCallId, undefined),
-  });
-  const updated = applyAcpSessionUpdate(live, { sessionUpdate: "tool_call_update", ...tool });
-  for (const state of [updated, { ...createAcpProjectionState(), items }]) {
-    assert.equal(projectAcpToEntries(state)[0].values[0].label, "Wait");
-  }
-});
 
 test("Devbox hides only the injected sandbox declaration and treats argv as data", () => {
   const preamble = [

@@ -1,5 +1,15 @@
 import { basename } from "./format";
-import type { Listed } from "./protocol";
+import { GEMINI_WEB, type Listed } from "./protocol";
+
+const gemini = { kind: "gemini", label: "Gemini" } as const;
+const mekugi = { kind: "mekugi", label: "Mekugi" } as const;
+export function nativeBackend(thread: Listed) {
+  return thread.modelProvider === GEMINI_WEB ? gemini : mekugi;
+}
+
+export function providerKey(row: { thread: Listed; acp?: { agentId: string } }) {
+  return row.acp ? "acp:" + row.acp.agentId : nativeBackend(row.thread).kind;
+}
 
 export type WorktreeEntry = {
   path: string;

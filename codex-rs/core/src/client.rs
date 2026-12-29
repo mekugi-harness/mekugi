@@ -375,6 +375,7 @@ pub(crate) fn downgrade_ultra_effort(
 /// contract and can cause routing bugs.
 pub struct ModelClientSession {
     client: ModelClient,
+    pub(crate) gemini: Option<crate::gemini::Transport>,
     websocket_session: WebsocketSession,
     websocket_generation: u64,
     /// Turn state for sticky routing.
@@ -881,6 +882,7 @@ impl ModelClient {
         }
         ModelClientSession {
             client: self.clone(),
+            gemini: None,
             websocket_session,
             websocket_generation,
             turn_state: Arc::new(OnceLock::new()),
@@ -1638,6 +1640,10 @@ impl ModelClient {
     }
 
     pub(crate) async fn prewarm_auth(&self) -> Result<()> {
+        if self.state.provider.info().wire_api == WireApi::GeminiWeb {
+            // Gemini authenticates when it fetches the account catalog.
+            return Ok(());
+        }
         self.current_client_setup(ClientRouting::Workspace)
             .await
             .map(|_| ())
@@ -1739,6 +1745,12 @@ impl Drop for ModelClientSession {
 }
 
 impl ModelClientSession {
+    pub(crate) fn is_resuming_tool(&self) -> bool {
+        self.gemini
+            .as_ref()
+            .is_some_and(crate::gemini::Transport::is_suspended)
+    }
+
     pub(crate) fn is_websocket_generation_active(&self) -> bool {
         self.client.active_websocket_generation() == Some(self.websocket_generation)
     }
@@ -2742,6 +2754,22 @@ impl ModelClientSession {
     ) -> Result<OpenedModelResponse> {
         let wire_api = self.client.state.provider.info().wire_api;
         match wire_api {
+            WireApi::GeminiWeb => {
+                let transport = self.gemini.as_ref().ok_or_else(|| {
+                    CodexErr::InvalidRequest("Gemini Web requires a native turn.".into())
+                })?;
+                let request_started = Instant::now();
+                let stream = transport.open(prompt, &model_info.slug).await?;
+                Ok(OpenedModelResponse {
+                    stream,
+                    request_started,
+                    trace: inference_trace.start_attempt(),
+                    client: Arc::clone(&self.client.state),
+                    interceptors: Vec::new(),
+                    continuation: None,
+                    request_sent_on_open: true,
+                })
+            }
             WireApi::Responses => {
                 if let Some(generation) = self.client.active_websocket_generation() {
                     if self.websocket_generation != generation {

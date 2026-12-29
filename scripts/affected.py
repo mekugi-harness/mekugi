@@ -78,6 +78,15 @@ CONTRACTS = (
             "app-server/src/request_processors",
         ),
     ),
+    Contract(
+        tests=("codex-app-server:all=suite::v2::gemini_web::",),
+        owners=(
+            "code-mode/src/devbox",
+            "core/src/gemini",
+            "protocol/src/gemini",
+            "state/src/runtime/external_backends",
+        ),
+    ),
     # Additional supported offline suites for weekly checks and imports.
     Contract(
         tests=(
@@ -110,6 +119,7 @@ class VerificationPlan:
     runner_tests: bool = False
     formal: bool = False
     webui: bool = False
+    gemini_transport: bool = False
     go_packages: tuple[str, ...] = ()
     rust_packages: tuple[str, ...] = ()
     rust_fallback: bool = False
@@ -140,6 +150,8 @@ class VerificationPlan:
             )
         if self.formal:
             commands.append([just_bin, "formal-check"])
+        if self.gemini_transport:
+            commands.append([just_bin, "test-gemini-transport"])
         if self.webui:
             commands.append([just_bin, "webui-check"])
         if self.go_packages:
@@ -518,6 +530,7 @@ def plan_affected(
     normalized = tuple(sorted({_normalize_rel_path(p) for p in changed_files if p}))
     formal = False
     webui = False
+    gemini_transport = False
     go_workspace = False
     go_packages: set[str] = set()
     rust_packages: set[str] = set()
@@ -545,6 +558,10 @@ def plan_affected(
             rel = Path(rel_path)
             if len(rel.parts) == 2 and rel.suffix == ".go":
                 go_packages.add("./mekugi-webui")
+            continue
+
+        if rel_path.startswith("internal/gemini/"):
+            gemini_transport = True
             continue
 
         if rel_path.startswith(("internal/", "mekugi-tui/")):
@@ -608,6 +625,7 @@ def plan_affected(
         ),
         formal=formal,
         webui=webui,
+        gemini_transport=gemini_transport,
         go_packages=resolved_go,
         rust_packages=resolved_rust,
         rust_fallback=rust_fallback,

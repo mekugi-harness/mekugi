@@ -528,8 +528,9 @@ impl TurnRequestProcessor {
     ) -> Result<TurnStartResponse, JSONRPCErrorError> {
         let (_, thread) = self.load_thread(&params.thread_id).await?;
         self.ensure_direct_input_allowed(thread.as_ref()).await?;
+        let config = thread.config().await;
         self.config_manager
-            .check_thread_model_provider(thread.config().await.as_ref())
+            .check_thread_model_provider(config.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
         prepare_files(&mut params.input, Some(&thread)).await?;
@@ -665,6 +666,26 @@ impl TurnRequestProcessor {
             .with_trace(self.request_trace_context(&request_id).await);
         let submission = match params.expected_previous_turn_id {
             Some(previous) => thread.start_turn_after(request, previous).await,
+            None if config.model_provider_id
+                == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID =>
+            {
+                use codex_core::StartIfIdleSubmission;
+                thread
+                    .start_turn_if_idle(request)
+                    .await
+                    .map(|submission| match submission {
+                        StartIfIdleSubmission::Started {
+                            turn_id,
+                            root_turn_id,
+                        } => TurnInputSubmission::Started {
+                            turn_id,
+                            root_turn_id,
+                        },
+                        StartIfIdleSubmission::NotSubmitted { reason } => {
+                            TurnInputSubmission::NotSubmitted { reason }
+                        }
+                    })
+            }
             None => thread.start_or_steer_turn(request).await,
         }
         .map_err(|err| match err.details() {

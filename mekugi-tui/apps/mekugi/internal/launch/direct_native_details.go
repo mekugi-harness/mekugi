@@ -1457,7 +1457,7 @@ func (c *directNativeConnection) forkAndSwitchThread(ctx context.Context, prompt
 	if err := c.wire.Call(ctx, "thread/fork", map[string]any{"threadId": mainID}, &resp); err != nil {
 		return fmt.Errorf("fork thread: %w", err)
 	}
-	reviews, reviewErr := c.loadHookReviews(ctx, resp.Thread.ID)
+	reviews, reviewErr := c.loadHookReviews(ctx, &resp)
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
 	c.hydrateThreadTurnsLocked(resp.Thread.ID, resp.Thread.Turns)

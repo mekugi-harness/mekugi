@@ -227,7 +227,7 @@ func (a *agentProcess) getQuota(ctx context.Context, forceRefresh bool) (*AgentQ
 		a.mu.Unlock()
 
 		fetchCtx, cancel := context.WithTimeout(a.bridge.ctx, agentQuotaFetchTimeout)
-		groups, err := adapter.FetchQuota(fetchCtx, a, forceRefresh)
+		groups, err := adapter.FetchQuota(fetchCtx, a)
 		cancel()
 
 		a.mu.Lock()

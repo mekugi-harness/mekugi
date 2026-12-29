@@ -7,6 +7,7 @@ workspace := 'go run -trimpath ./mekugi-tui/apps/mekugi/cmd/workspace'
 go_commands := './mekugi-tui/apps/mekugi/cmd/mekugi'
 launch := './mekugi-tui/apps/mekugi/internal/launch'
 native_files := 'mekugi-app-server codex-code-mode-host'
+native_data := 'mekugi-models.json gemini-web.ts'
 install_bin := 'dir="${HOME:?HOME must be set}/.local/bin"'
 rtk := env('RTK', shell('command -v rtk >/dev/null && printf rtk || :'))
 compact := if env('RTK', '1') == '' { '' } else { '1' }
@@ -63,8 +64,10 @@ _install-files:
     for file in {{ native_files }}; do
         install -m 755 "bin/native/$file" "$stage/$file"
     done
-    install -m 644 bin/native/mekugi-models.json "$stage/"
-    for file in mekugi {{ native_files }} mekugi-models.json; do
+    for file in {{ native_data }}; do
+        install -m 644 "bin/native/$file" "$stage/"
+    done
+    for file in mekugi {{ native_files }} {{ native_data }}; do
         mv -f "$stage/$file" "$dir/$file"
     done
 
@@ -93,7 +96,7 @@ install-webui: webui
 
 # Remove installed mekugi and native runtime files from ~/.local/bin.
 uninstall:
-    {{ install_bin }}; for file in mekugi {{ native_files }} mekugi-models.json; do rm -f "$dir/$file"; done
+    {{ install_bin }}; for file in mekugi {{ native_files }} {{ native_data }}; do rm -f "$dir/$file"; done
 
 # Freeze the installed runtime for Harbor without rebuilding or starting inference.
 [script('bash')]
@@ -288,6 +291,11 @@ preview-native-ui:
     fi
     PATH="$PWD/bin/native:$PATH" MEKUGI_PREVIEW_BINARY="$preview_bin/mekugi" \
         {{ just }} _test-env "$preview_bin/walkthrough" -test.run "^$preview_test$"
+
+# Verify Gemini WebChannel, account, speech and upload handling offline.
+test-gemini-transport:
+    bun internal/gemini/gemini-web-test.ts
+    bun internal/gemini/transport.test.ts
 
 # Real-turn smoke test against a running Gemini preview app-server (checks binary hashes, live reasoning/tools, reload parity, and rollout).
 preview-gemini-smoke *args:

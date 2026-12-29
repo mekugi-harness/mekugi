@@ -1,3 +1,4 @@
+import { GEMINI_WEB, type GeminiAccount, type GeminiSyncRequest } from "./protocol";
 import { promptNeed, type Need } from "./attention";
 import { threadUndoKey, undo } from "./undo.svelte";
 import { SvelteMap } from "svelte/reactivity";
@@ -214,6 +215,8 @@ function provisionalTitle(preview: string | null | undefined): string | undefine
 function threadToListed(thread: Thread): Listed {
   return {
     id: thread.id,
+    modelProvider: thread.modelProvider,
+    capabilities: thread.capabilities,
     title: thread.name || provisionalTitle(thread.preview) || undefined,
     description: thread.description || undefined,
     workspace: thread.cwd || undefined,
@@ -287,12 +290,21 @@ export class Machine {
     text: string;
     items: PendingAttachment[];
     skills?: InitialInput["skills"];
+    geminiContext?: boolean;
+    geminiAccount?: string;
+    geminiModel?: string;
     workspace?: string;
     profile?: string;
     model?: string;
     effort?: string;
   }>({ text: "", items: [] });
   cachedProfiles?: ProfileSummary[];
+  gemini = $state.raw<{
+    saved: Pick<GeminiAccount, "id" | "email">[];
+    catalog?: ModelListResponse;
+    error?: string;
+  }>();
+  #geminiRead?: AbortController;
   cachedModels = new Map<string, { models: Model[]; defaultModel: string }>();
   wakeups = $state.raw<Record<string, number>>({});
   connection = $state<Connection>("connecting");
@@ -352,6 +364,41 @@ export class Machine {
     if (cached) {
       this.rateLimits = cached.rateLimits;
       this.rateLimitsUpdatedAt = cached.updatedAt;
+    }
+  }
+
+  // A connector must opt in before it can receive cookies. The default
+  // selection and quota order belong to the native provider, not the UI.
+  async syncGemini(params: GeminiSyncRequest = {}) {
+    if (this.connection !== "open" || (!this.gemini && (params.cookies || params.clear))) {
+      throw new Error("Connect a Gemini-enabled machine first.");
+    }
+    const { accounts, synced } = await this.resource<{
+      accounts: Pick<GeminiAccount, "id" | "email">[];
+      synced: string[];
+    }>("gemini/accounts", params);
+    if (this.connection !== "open") return [];
+    this.#geminiRead?.abort();
+    this.gemini = { saved: accounts, catalog: accounts.length ? this.gemini?.catalog : undefined };
+    if (accounts.length) await this.refreshGemini();
+    return synced;
+  }
+
+  async refreshGemini() {
+    const current = this.gemini;
+    if (!current?.saved.length || this.connection !== "open") return;
+    this.#geminiRead?.abort();
+    const request = new AbortController();
+    this.#geminiRead = request;
+    try {
+      const catalog = await this.request<ModelListResponse>(
+        "model/list",
+        { modelProvider: GEMINI_WEB, includeHidden: false },
+        { signal: request.signal },
+      );
+      if (!request.signal.aborted) this.gemini = { saved: current.saved, catalog };
+    } catch (error) {
+      if (!request.signal.aborted) this.gemini = { ...current, error: errorText(error) };
     }
   }
 
@@ -703,6 +750,7 @@ export class Machine {
         this.connection = connection;
         this.error = error?.message;
         if (connection !== "open") {
+          this.#geminiRead?.abort();
           this.#questions = new Set();
           this.wakeups = {};
           this.#stopRateLimitsPolling();
@@ -715,6 +763,10 @@ export class Machine {
         this.#rateLimitsUnsupported = false;
         this.#rateLimitsPushed = false;
         void this.#syncThreadsOnOpen();
+        // Older connectors and machines without --gemini-web don't expose this resource.
+        void this.syncGemini().catch(() => {
+          this.gemini = undefined;
+        });
         void this.#refreshRateLimits(true);
         this.#startRateLimitsPolling();
         for (const listener of this.#openListeners) listener(info);
@@ -808,6 +860,8 @@ export class Machine {
           at && Number.isFinite(at)
             ? this.#changeListing(threadId, { updated: at * 1000 })
             : this.sessions?.find((s) => s.id === threadId);
+        if (notification.method === "turn/completed" && updated?.modelProvider === GEMINI_WEB)
+          void this.refreshGemini();
         if (
           notification.method === "turn/completed" &&
           turn.items?.some((item) => item.type === "agentMessage")
@@ -949,6 +1003,8 @@ export class Machine {
   authorize(token: string): void {
     this.#connector.authorize(token);
     this.#threadRefresh?.controller.abort();
+    this.#geminiRead?.abort();
+    this.gemini = undefined;
     this.#stopRateLimitsPolling();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
@@ -968,6 +1024,8 @@ export class Machine {
 
   close(): void {
     this.#threadRefresh?.controller.abort();
+    this.#geminiRead?.abort();
+    this.gemini = undefined;
     this.#stopRateLimitsPolling();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
@@ -1632,16 +1690,32 @@ class Hub {
     signal?: AbortSignal,
   ): Promise<{ response: ThreadStartResponse } | { error: string }> {
     try {
-      const config = start.effort ? { model_reasoning_effort: start.effort } : null;
+      const config = start.gemini
+        ? {
+            gemini_web: {
+              account_id: start.gemini.accountId,
+              workspace_context: start.gemini.workspaceContext,
+            },
+          }
+        : start.effort
+          ? { model_reasoning_effort: start.effort }
+          : null;
       const params: ThreadStartParams = {
         cwd: start.workspace || null,
-        ...(start.profile ? { profile: start.profile } : {}),
+        ...(start.gemini
+          ? { modelProvider: GEMINI_WEB }
+          : start.profile
+            ? { profile: start.profile }
+            : {}),
         model: start.model || null,
         ...(config ? { config } : {}),
       };
       const response = await machine.request<ThreadStartResponse>("thread/start", params, {
         signal,
       });
+      if (start.gemini && response.modelProvider !== GEMINI_WEB) {
+        return { error: "This machine did not start a Gemini thread. Nothing was sent." };
+      }
       return { response };
     } catch (error) {
       return { error: errorText(error, true) };

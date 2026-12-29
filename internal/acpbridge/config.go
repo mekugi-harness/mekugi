@@ -46,7 +46,7 @@ type HTTPHeader struct {
 type AgentConfig struct {
 	ID                 string            `json:"id"`
 	Label              string            `json:"label"`
-	Kind               string            `json:"kind"` // "agy" | "gemini" | "acp"
+	Kind               string            `json:"kind"` // "agy" | "acp"
 	Command            string            `json:"command"`
 	Args               []string          `json:"args,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`

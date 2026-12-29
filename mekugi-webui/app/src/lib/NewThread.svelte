@@ -2,7 +2,10 @@
   import { shortcuts } from "./shortcuts.svelte";
   import { onDestroy, untrack } from "svelte";
   import AgyMark from "./AgyMark.svelte";
-  import { acp, selectBestGeminiAccount, type AcpGeminiAccountInfo } from "./acp.svelte";
+  import { acp } from "./acp.svelte";
+  import { GEMINI_WEB, type ModelListResponse } from "./protocol";
+  import { geminiQuota } from "./usage";
+  import { errorText } from "./transport";
   import { prepareAcpDraft } from "./acp-attachments";
   import { acpCatalogToModels } from "./acp-catalog";
   import Attachments from "./Attachments.svelte";
@@ -79,71 +82,76 @@
   let loadingCatalog = $state(!cachedModels);
   let catalogLoaded = false;
   const acpState = $derived(acp.forMachine(machine.id));
-  const acpAgents = $derived(acpState?.selectableAgents ?? []);
-
-  let selectedBackend = $state<string>(
-    untrack(() => (view.newAcp && view.acpAgent ? view.acpAgent : "mekugi")),
+  const acpAgents = $derived(acpState?.readyAgents ?? []);
+  const selectedBackend = $derived(
+    view.newAcp && view.acpAgent ? view.acpAgent : (view.provider ?? "mekugi"),
   );
-  $effect(() => {
-    if (view.newAcp && view.acpAgent) {
-      selectedBackend = view.acpAgent;
-    } else if (view.newThread) {
-      selectedBackend = "mekugi";
-    }
-  });
-  const selectedAcpAgent = $derived(
-    selectedBackend !== "mekugi" ? acpState?.agent(selectedBackend) : undefined,
-  );
+  const selectedAcpAgent = $derived(view.newAcp ? acpState?.agent(selectedBackend) : undefined);
   const activeAcpAgent = $derived(
-    selectedBackend !== "mekugi"
-      ? acpAgents.find((agent) => agent.id === selectedBackend)
-      : undefined,
+    view.newAcp ? acpAgents.find((agent) => agent.id === selectedBackend) : undefined,
   );
   const acpHints = $derived(
     activeAcpAgent ? acpState?.agentConfigHints.get(activeAcpAgent.id) : undefined,
   );
   let acpMode = $state("");
   let acpConfigs = $state<Record<string, string>>({});
-  let geminiContext = $state(true);
-  let selectedGeminiAccount = $state<string>("");
-  const probedGeminiAgents = new Set<string>();
-  const isGeminiWeb = $derived(activeAcpAgent?.kind === "gemini");
+  const isGeminiWeb = $derived(selectedBackend === GEMINI_WEB);
+  let geminiContext = $state(savedDraft.geminiContext ?? true);
+  let selectedGeminiAccount = $state(savedDraft.geminiAccount);
+  let selectedGeminiModel = $state(savedDraft.geminiModel);
+  let accountCatalog = $state.raw<ModelListResponse>();
+  let accountError = $state<string>();
+  const catalog = $derived(machine.gemini?.catalog);
+  const geminiAccounts = $derived(catalog?.gemini?.accounts ?? []);
+  const activeGeminiAccountId = $derived(
+    selectedGeminiAccount ?? catalog?.gemini?.selectedId ?? undefined,
+  );
+  const geminiModels = $derived((selectedGeminiAccount ? accountCatalog : catalog)?.data ?? []);
+  const geminiModel = $derived.by(() => {
+    if (selectedGeminiModel)
+      return geminiModels.find((m) => m.id === selectedGeminiModel)?.id ?? "";
+    const preferred = desiredModel;
+    return (
+      geminiModels.find((m) => m.id === preferred)?.id ??
+      geminiModels.find((m) => m.isDefault)?.id ??
+      geminiModels[0]?.id ??
+      ""
+    );
+  });
+  const geminiError = $derived(
+    accountError ??
+      machine.gemini?.error ??
+      (selectedGeminiModel && geminiModels.length && !geminiModel
+        ? "The selected Gemini model is no longer available. Choose another model."
+        : undefined),
+  );
 
+  // An explicit selection belongs to this draft, not to other tabs, new
+  // drafts or the machine's default account. Reject late catalog reads.
   $effect(() => {
-    const state = acpState;
-    if (!state || state.connection !== "open") return;
-    if (activeAcpAgent?.kind === "gemini" && activeAcpAgent.ready) {
-      const key = `${machine.id}:${activeAcpAgent.id}`;
-      if (!probedGeminiAgents.has(key)) {
-        probedGeminiAgents.add(key);
-        void state.refreshAgentAuthStatus(activeAcpAgent.id);
-      }
+    const account = selectedGeminiAccount;
+    accountError = undefined;
+    if (!account || !catalog || machine.connection !== "open") {
+      accountCatalog = undefined;
+      return;
     }
+    if (untrack(() => accountCatalog?.gemini?.selectedId) !== account) accountCatalog = undefined;
+    const request = new AbortController();
+    void machine
+      .request<ModelListResponse>(
+        "model/list",
+        { modelProvider: GEMINI_WEB, geminiAccountId: account, includeHidden: false },
+        { signal: request.signal },
+      )
+      .then((result) => {
+        if (!request.signal.aborted && result.gemini?.selectedId === account)
+          accountCatalog = result;
+      })
+      .catch((error) => {
+        if (!request.signal.aborted) accountError = errorText(error);
+      });
+    return () => request.abort();
   });
-
-  const geminiAuthDetails = $derived(
-    selectedAcpAgent?.kind === "gemini"
-      ? acpState?.agentAuthDetails.get(selectedAcpAgent.id)
-      : undefined,
-  );
-  const geminiAccounts = $derived(
-    (geminiAuthDetails?.accounts ?? []).filter((acc) => acc.connected),
-  );
-  const bestGeminiAccount = $derived(selectBestGeminiAccount(geminiAccounts));
-  const activeGeminiAccountId = $derived.by(() => {
-    if (!geminiAccounts.length) return geminiAuthDetails?.defaultAccountId || undefined;
-    if (selectedGeminiAccount && geminiAccounts.some((acc) => acc.id === selectedGeminiAccount)) {
-      return selectedGeminiAccount;
-    }
-    return bestGeminiAccount?.id ?? geminiAuthDetails?.defaultAccountId ?? geminiAccounts[0]?.id;
-  });
-
-  function formatGeminiAccountUsage(acc: AcpGeminiAccountInfo): string | undefined {
-    const parts: string[] = [];
-    if (acc.usage?.fiveHour) parts.push(`5h ${acc.usage.fiveHour.remainingPercent}%`);
-    if (acc.usage?.weekly) parts.push(`wk ${acc.usage.weekly.remainingPercent}%`);
-    return parts.length ? `${parts.join(" · ")} left` : undefined;
-  }
 
   $effect(() => {
     const state = acpState;
@@ -159,6 +167,15 @@
     const list: ModelProviderGroup[] = [
       { id: "mekugi", label: "Mekugi", kind: "mekugi", models: models ?? [] },
     ];
+    if (machine.gemini || isGeminiWeb)
+      list.push({
+        id: GEMINI_WEB,
+        kind: "gemini",
+        label: "Gemini",
+        models: geminiModels,
+        ready: machine.gemini?.saved.length !== 0,
+        error: geminiError,
+      });
     for (const agent of acpAgents) {
       const cat = acpCatalogToModels(acpState?.agentConfigHints.get(agent.id));
       list.push({
@@ -185,14 +202,18 @@
       ? activeAcpCatalog.modelConfigId
         ? (acpConfigs[activeAcpCatalog.modelConfigId] ?? activeAcpCatalog.currentModel)
         : activeAcpCatalog.currentModel
-      : model,
+      : isGeminiWeb
+        ? geminiModel
+        : model,
   );
   const activeEffortValue = $derived(
     activeAcpAgent
       ? activeAcpCatalog.effortConfigId
         ? (acpConfigs[activeAcpCatalog.effortConfigId] ?? activeAcpCatalog.currentEffort)
         : activeAcpCatalog.currentEffort
-      : effort,
+      : isGeminiWeb
+        ? ""
+        : effort,
   );
   const activeModeValue = $derived(
     activeAcpAgent
@@ -264,7 +285,7 @@
             explicitCwd = true;
             selectedWorkspace = cfg.cwd;
           }
-          if (cfg.profile && !userEditedProfile) {
+          if (cfg.profile && !isGeminiWeb && !userEditedProfile) {
             desiredProfile = cfg.profile;
             if (profiles?.some((p) => (p.id ?? "") === cfg.profile)) {
               void load(cfg.profile);
@@ -304,6 +325,7 @@
         if (thread.cwd && !userEditedWorkspace && !explicitCwd) {
           selectedWorkspace = thread.cwd;
         }
+        if (!userEditedModel && thread.modelProvider === GEMINI_WEB) selectBackend(GEMINI_WEB);
         if (thread.model && !userEditedModel && !desiredModel) {
           desiredModel = thread.model;
           if (!models || models.some((c) => modelId(c) === thread.model)) {
@@ -356,11 +378,10 @@
   const speech = new Dictation(
     () => machine,
     () => {
-      if (selectedBackend !== "mekugi") {
-        if (selectedAcpAgent?.kind === "gemini" && activeGeminiAccountId)
-          return { agentId: selectedAcpAgent.id, accountId: activeGeminiAccountId };
+      if (isGeminiWeb)
+        return activeGeminiAccountId ? { geminiAccountId: activeGeminiAccountId } : undefined;
+      if (selectedBackend !== "mekugi")
         return selectedAcpAgent?.kind === "agy" ? { agentId: selectedAcpAgent.id } : undefined;
-      }
       if (profiles?.find((p) => (p.id ?? "") === profile)?.providerId === "openai")
         return { profile: profile || undefined };
     },
@@ -373,7 +394,7 @@
         !shell &&
         !busy &&
         connected &&
-        (selectedBackend !== "mekugi" ? !!activeAcpAgent : !!models && !loadingCatalog),
+        (isGeminiWeb || (view.newAcp ? !!activeAcpAgent : !!models && !loadingCatalog)),
       // A new thread's workspace can change independently of its profile.
       scope: () => workspace,
     },
@@ -393,6 +414,9 @@
             profile: profiles ? profile : savedDraft.profile,
             model,
             effort,
+            geminiContext,
+            geminiAccount: selectedGeminiAccount,
+            geminiModel: selectedGeminiModel,
           };
     modelController?.abort();
     controller?.abort();
@@ -421,7 +445,13 @@
   // A new listing must not move an in-progress draft to another workspace.
   $effect(() => {
     if (selectedWorkspace === undefined && workspaces[0]) selectedWorkspace = workspaces[0];
-    if (owner.connection === "open" && !catalogLoaded && !modelController && !loadError) {
+    if (
+      selectedBackend === "mekugi" &&
+      owner.connection === "open" &&
+      !catalogLoaded &&
+      !modelController &&
+      !loadError
+    ) {
       catalogLoaded = true;
       untrack(() => load());
     }
@@ -516,9 +546,9 @@
   }
 
   function selectBackend(id: string) {
-    selectedBackend = id;
     error = undefined;
-    if (id === "mekugi") compose(machine.id);
+    if (id === GEMINI_WEB) compose(machine.id, view.allMachines, { provider: GEMINI_WEB }, false);
+    else if (id === "mekugi") compose(machine.id, view.allMachines, undefined, false);
     else composeAcp(machine.id, id);
   }
 
@@ -549,8 +579,6 @@
           textAttachments: draft.textAttachments,
           files: draft.files,
           modeId: acpMode || undefined,
-          geminiContext: isGeminiWeb ? geminiContext : undefined,
-          accountId: activeAcpAgent.kind === "gemini" ? activeGeminiAccountId : undefined,
           configSelections: Object.keys(acpConfigs).length ? acpConfigs : undefined,
         },
       );
@@ -575,17 +603,7 @@
       await startAcp();
       return;
     }
-    if (
-      controller ||
-      loadingCatalog ||
-      !models ||
-      fileRequest ||
-      !connected ||
-      !workspace.trim() ||
-      tray?.checkingPath() ||
-      emptyShell
-    )
-      return;
+    if (!sendable) return;
     const pending = new AbortController();
     controller = pending;
     error = undefined;
@@ -597,9 +615,12 @@
       const hasDeferred = submitted.some((item) => "path" in item && item.deferred);
       const request: Start = {
         workspace,
-        profile: profile || undefined,
-        model,
-        effort: effort || undefined,
+        ...(isGeminiWeb && activeGeminiAccountId
+          ? {
+              model: geminiModel,
+              gemini: { accountId: activeGeminiAccountId, workspaceContext: geminiContext },
+            }
+          : { profile: profile || undefined, model, effort: effort || undefined }),
       };
       const openStarted = (
         started: InitialInput["started"],
@@ -712,7 +733,12 @@
       !busy &&
       !!workspace.trim() &&
       (!!activeAcpAgent ||
-        (!loadingCatalog && !fileRequest && !tray?.checkingPath() && !!models && !emptyShell)),
+        (!fileRequest &&
+          !tray?.checkingPath() &&
+          !emptyShell &&
+          (isGeminiWeb
+            ? !!activeGeminiAccountId && !!geminiModel && !geminiError
+            : selectedBackend === "mekugi" && !loadingCatalog && !!models))),
   );
   const ready = $derived(sendable && (!!text.trim() || !!activeItems.length));
 </script>
@@ -725,8 +751,10 @@
     <div
       class="mb-7 grid justify-items-center gap-2 text-center max-sm:mb-0 max-sm:max-w-80 max-sm:place-self-center max-sm:py-6"
     >
-      {#if activeAcpAgent}
-        {#if activeAcpAgent.kind === "agy" || activeAcpAgent.kind === "gemini"}
+      {#if isGeminiWeb}
+        <AgyMark size={36} kind="gemini" class="mb-1" />
+      {:else if activeAcpAgent}
+        {#if activeAcpAgent.kind === "agy"}
           <AgyMark size={36} kind={activeAcpAgent.kind} class="mb-1" />
         {:else}
           <span
@@ -743,9 +771,11 @@
         class="text-[2.38rem] leading-[1.16] font-[515] tracking-[-0.053em] text-ink focus:outline-none max-sm:text-[1.95rem]"
         tabindex="-1"
       >
-        {activeAcpAgent
-          ? `What should ${activeAcpAgent.label} work on?`
-          : "What should main work on?"}
+        {isGeminiWeb
+          ? "What should Gemini work on?"
+          : activeAcpAgent
+            ? `What should ${activeAcpAgent.label} work on?`
+            : "What should main work on?"}
       </h1>
     </div>
     <div class="min-w-0 max-sm:px-4">
@@ -784,7 +814,7 @@
             />
           </div>
         {/if}
-        {#if models || activeAcpAgent || (connected && workspaces.length > 0)}
+        {#if models || isGeminiWeb || activeAcpAgent || (connected && workspaces.length > 0)}
           <!-- A path shows its folder name; the list and title show it whole. -->
           <Picker
             class="min-w-0 shrink"
@@ -841,8 +871,9 @@
                 : Promise.resolve([])
           : undefined}
         {workspace}
-        models={activeAcpAgent ? undefined : models}
-        effort={activeAcpAgent ? undefined : effort}
+        models={activeAcpAgent ? undefined : isGeminiWeb ? geminiModels : models}
+        effort={activeAcpAgent ? undefined : activeEffortValue}
+        geminiDraft={isGeminiWeb}
         disabled={busy || !connected || !!speech.phase}
         onskill={(replacement, skill) => {
           skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
@@ -905,22 +936,6 @@
               disabled={busy}
               onclick={() => tray?.pick()}
             />
-            {#if isGeminiWeb}
-              <Button
-                variant={geminiContext ? "primary" : "quiet"}
-                label="Mekugi context"
-                title={geminiContext
-                  ? "On: send workspace, instruction files and Devbox guidance to Gemini"
-                  : "Off: send only your messages and attachments to Gemini"}
-                aria-pressed={geminiContext}
-                tooltip
-                disabled={busy}
-                shape="round"
-                onclick={() => (geminiContext = !geminiContext)}
-              >
-                <CodeXml class="size-4" aria-hidden="true" />
-              </Button>
-            {/if}
           {:else if shell}
             <Button
               variant="quiet"
@@ -956,12 +971,28 @@
               {/snippet}
             </Menu>
           {/if}
-          {#if profiles?.length || models || acpAgents.length}
+          {#if isGeminiWeb}
+            <Button
+              variant={geminiContext ? "primary" : "quiet"}
+              label="Mekugi context"
+              title={geminiContext
+                ? "On: send workspace context and project instructions to Gemini"
+                : "Off: send only your messages and attachments to Gemini"}
+              aria-pressed={geminiContext}
+              tooltip
+              disabled={busy}
+              shape="round"
+              onclick={() => (geminiContext = !geminiContext)}
+            >
+              <CodeXml class="size-4" aria-hidden="true" />
+            </Button>
+          {/if}
+          {#if profiles?.length || models || acpAgents.length || machine.gemini || isGeminiWeb}
             <div
               bind:clientWidth={settingsWidth}
               class="flex min-w-0 flex-1 items-center justify-end gap-1"
             >
-              {#if !activeAcpAgent && profiles?.length}
+              {#if selectedBackend === "mekugi" && profiles?.length}
                 <Picker
                   class="min-w-0 shrink text-body"
                   label="Profile"
@@ -976,30 +1007,34 @@
                   }}
                 />
               {/if}
-              {#if models || acpAgents.length}
+              {#if models || acpAgents.length || machine.gemini || isGeminiWeb}
                 <ModelControl
                   compact={settingsWidth < 124}
                   showEffort={settingsWidth >= 248}
                   providers={modelProviders}
-                  activeProvider={activeAcpAgent ? activeAcpAgent.id : "mekugi"}
-                  models={activeAcpAgent ? activeAcpCatalog.models : (models ?? [])}
+                  onopen={() => void machine.refreshGemini()}
+                  activeProvider={selectedBackend}
+                  models={activeAcpAgent
+                    ? activeAcpCatalog.models
+                    : isGeminiWeb
+                      ? geminiModels
+                      : (models ?? [])}
                   model={activeModelValue}
                   effort={activeEffortValue}
                   profile={activeAcpAgent ? activeModeLabel : undefined}
-                  automatic={!activeAcpAgent}
-                  disabled={busy || (!activeAcpAgent && loadingCatalog)}
+                  automatic={selectedBackend === "mekugi"}
+                  disabled={busy || !!speech.phase}
                   onprovider={(nextProvider) => selectBackend(nextProvider)}
                   onmodel={(value, providerId) => {
                     userEditedModel = true;
-                    const target = providerId ?? (activeAcpAgent ? activeAcpAgent.id : "mekugi");
-                    if (target !== "mekugi") {
-                      if (activeAcpAgent?.id !== target) selectBackend(target);
+                    const target = providerId ?? selectedBackend;
+                    if (target === GEMINI_WEB) selectedGeminiModel = value;
+                    else if (target !== "mekugi") {
                       const cat = acpCatalogToModels(acpState?.agentConfigHints.get(target));
                       if (cat.modelConfigId) {
                         acpConfigs = { ...acpConfigs, [cat.modelConfigId]: value };
                       }
                     } else {
-                      if (activeAcpAgent) selectBackend("mekugi");
                       model = value;
                       effort = "";
                     }
@@ -1016,7 +1051,7 @@
                   }}
                 >
                   {#snippet extra()}
-                    {#if activeAcpAgent?.kind === "gemini" && geminiAccounts.length > 0}
+                    {#if isGeminiWeb && geminiAccounts.length > 0}
                       <Picker
                         label="Account"
                         title="Gemini account"
@@ -1026,7 +1061,7 @@
                             choices: geminiAccounts.map((acc) => ({
                               value: acc.id,
                               label: acc.email || acc.id,
-                              detail: formatGeminiAccountUsage(acc),
+                              detail: geminiQuota(acc),
                             })),
                           },
                         ]}
@@ -1034,6 +1069,7 @@
                         confirmed
                         onchange={(val) => {
                           selectedGeminiAccount = val;
+                          selectedGeminiModel = undefined;
                         }}
                       />
                     {/if}
@@ -1069,7 +1105,9 @@
           {:else if connected && !loadError}
             <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
           {/if}
-          {#if !models && !acpAgents.length}<span class="flex-1 max-sm:hidden"></span>{/if}
+          {#if !models && !acpAgents.length && !machine.gemini && !isGeminiWeb}<span
+              class="flex-1 max-sm:hidden"
+            ></span>{/if}
           {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
           {#if speech.available && !speech.phase}
             <Button
@@ -1079,7 +1117,11 @@
               label="Dictate"
               aria-keyshortcuts={shortcuts.keys("Dictate")}
               tooltip
-              onclick={() => speech.start()}
+              onclick={() => {
+                // Keep this recording on its chosen account across quota refreshes.
+                if (isGeminiWeb) selectedGeminiAccount = activeGeminiAccountId;
+                speech.start();
+              }}
             >
               <Mic class="size-5" aria-hidden="true" />
             </Button>
@@ -1091,9 +1133,11 @@
             icon="send"
             label={shell
               ? "Start thread and run shell command"
-              : activeAcpAgent
-                ? `Start ${activeAcpAgent.label} session`
-                : "Start thread"}
+              : isGeminiWeb
+                ? "Start Gemini thread"
+                : activeAcpAgent
+                  ? `Start ${activeAcpAgent.label} session`
+                  : "Start thread"}
             size="lg"
             disabled={!ready || !!speech.phase}
           />
@@ -1110,7 +1154,9 @@
           <p class={machine.state.tone === "alert" ? "text-negative" : "text-muted"}>
             {machine.label}: {machine.state.text}. {machine.error ?? ""}
           </p>
-        {:else if loadError}
+        {:else if isGeminiWeb && (geminiError || machine.gemini?.saved.length === 0)}
+          <Alert>{geminiError ?? "Connect a Gemini account in Settings → Agents."}</Alert>
+        {:else if loadError && selectedBackend === "mekugi"}
           <p class="text-negative">
             {loadError}
             <button type="button" class="underline" onclick={() => load()}>Retry</button>

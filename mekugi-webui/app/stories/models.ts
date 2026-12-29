@@ -44,3 +44,44 @@ export const models: Model[] = [
     supportedReasoningEfforts: [],
   },
 ];
+
+export const geminiCatalog = {
+  gemini: {
+    selectedId: "ada@example.org",
+    accounts: [
+      {
+        id: "ada@example.org",
+        email: "ada@example.org",
+        fiveHourRemaining: 85,
+        weeklyRemaining: 75,
+        resetAt: null,
+      },
+      {
+        id: "backup@example.org",
+        email: "backup@example.org",
+        fiveHourRemaining: 30,
+        weeklyRemaining: 50,
+        resetAt: null,
+      },
+    ],
+  },
+  nextCursor: null,
+  data: [
+    {
+      ...standard,
+      model: "1",
+      id: "1",
+      displayName: "Gemini 3 Flash",
+      supportedReasoningEfforts: [],
+      isDefault: false,
+    },
+    {
+      ...standard,
+      model: "2",
+      id: "2",
+      displayName: "Gemini 3 Pro",
+      supportedReasoningEfforts: [],
+      isDefault: true,
+    },
+  ],
+};

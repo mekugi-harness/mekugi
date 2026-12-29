@@ -18,7 +18,7 @@
   import Check from "@lucide/svelte/icons/check";
   import Search from "@lucide/svelte/icons/search";
   import Star from "@lucide/svelte/icons/star";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import AgyMark from "./AgyMark.svelte";
   import Mark from "./Mark.svelte";
@@ -67,6 +67,7 @@
     activeProvider,
     providerKind = "mekugi",
     onprovider,
+    onopen,
     onmodel,
     oneffort,
     onfast,
@@ -86,6 +87,7 @@
     activeProvider?: string;
     providerKind?: ModelProviderKind;
     onprovider?: (providerId: string) => void;
+    onopen?: () => void;
     onmodel: (model: string, providerId?: string) => void;
     oneffort: (effort: string) => void;
     onfast?: () => void;
@@ -134,6 +136,7 @@
   $effect(() => {
     if (open) {
       favorites = loadFavorites();
+      untrack(() => onopen?.());
     } else {
       search = "";
       railTab = undefined;
@@ -163,7 +166,9 @@
   );
   const name = $derived(current?.displayName || model || "Model");
   const levels = $derived(
-    current?.supportedReasoningEfforts?.map((item) => item.reasoningEffort) ?? [],
+    currentKind === "gemini"
+      ? []
+      : (current?.supportedReasoningEfforts?.map((item) => item.reasoningEffort) ?? []),
   );
   const defaultEffort = $derived(current?.defaultReasoningEffort);
   const implicitDefault = $derived(

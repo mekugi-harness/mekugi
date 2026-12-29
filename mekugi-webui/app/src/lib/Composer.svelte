@@ -29,6 +29,7 @@
   import CompletionMenu from "./CompletionMenu.svelte";
   import type { ComposerPreset, Input, Model, ThreadPresetsListResponse } from "./protocol";
 
+  import { GEMINI_WEB } from "./protocol";
   import Rewind from "./Rewind.svelte";
   import { semantic, skillsAfterEdit, type SelectedSkill } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
@@ -123,6 +124,7 @@
   let replacing = $state(false);
   let threadModels = $state.raw<Model[]>([]);
   let modelsLoaded = $state(false);
+  let geminiAccountId = $state<string>();
   let persistentPicker = $state<{
     thread: string;
     machine: Machine;
@@ -254,13 +256,14 @@
     unavailable ? undefined : (activeStream.retryNotice ?? activeStream.notice),
   );
   let composing = $state(false);
+  const geminiThread = $derived(stream.session?.modelProvider === GEMINI_WEB);
   function dictationTarget() {
     if (!thread) return;
     if (acpStream) {
-      const { agentKind, agentId, threadId } = acpStream;
-      if (agentKind === "gemini") return { agentId, sessionId: threadId };
+      const { agentKind, agentId } = acpStream;
       return agentKind === "agy" ? { agentId } : undefined;
     }
+    if (geminiThread) return geminiAccountId ? { geminiAccountId } : undefined;
     return { thread };
   }
   function applyDictation(value: string, submit: boolean, caret?: number) {
@@ -736,6 +739,7 @@
     bind:fileRequest
     bind:error
     thread={acpStream ? undefined : thread}
+    session={stream.session}
     disabled={disabled || !!speech.phase}
     bind:wantsSkills
     {presetsAvailable}
@@ -929,7 +933,8 @@
             {acpStream}
             shellTarget={shell ? machine.label : undefined}
             onerror={(message) => (settingsError = message)}
-            onmodels={(models, loaded) => {
+            onmodels={(models, loaded, accountId) => {
+              geminiAccountId = accountId;
               threadModels = models;
               modelsLoaded = loaded;
             }}

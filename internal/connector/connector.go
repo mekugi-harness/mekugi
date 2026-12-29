@@ -65,6 +65,8 @@ type Options struct {
 	EnsureServer func(context.Context) error
 	// ACPBridge enables /api/acp and its resources when non-nil.
 	ACPBridge *acpbridge.Bridge
+	// GeminiRunner enables account sync and dictation, not chat execution.
+	GeminiRunner string
 }
 
 // Connector owns authentication and its upstream connections, never sessions.
@@ -81,6 +83,8 @@ type Connector struct {
 	initializeTimeout time.Duration
 	ensureServer      func(context.Context) error
 	acp               *acpbridge.Bridge
+	geminiRunner      string
+	geminiSync        sync.Mutex
 	recoverUntil      time.Time
 	connections       int
 	unauthenticated   int
@@ -112,6 +116,7 @@ func New(options Options) (*Connector, error) {
 	c.transport = controlapi.ControlTransport(options.SocketPath)
 	c.ensureServer = options.EnsureServer
 	c.acp = options.ACPBridge
+	c.geminiRunner = options.GeminiRunner
 	return c, nil
 }
 

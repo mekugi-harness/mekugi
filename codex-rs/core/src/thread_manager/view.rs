@@ -35,7 +35,13 @@ pub fn thread_from_stored_thread(
     );
     let history = thread.history;
     let thread_id = thread.thread_id.to_string();
+    let model_provider = if thread.model_provider.is_empty() {
+        fallback_provider.to_string()
+    } else {
+        thread.model_provider
+    };
     let thread = Thread {
+        capabilities: crate::gemini::capabilities(&model_provider),
         id: thread_id.clone(),
         environments: None,
         extra: None,
@@ -60,11 +66,7 @@ pub fn thread_from_stored_thread(
             .map(|entered_at| entered_at.timestamp()),
         project_id: thread.project_id,
         history_mode: thread.history_mode.into(),
-        model_provider: if thread.model_provider.is_empty() {
-            fallback_provider.to_string()
-        } else {
-            thread.model_provider
-        },
+        model_provider,
         model: thread.model,
         reasoning_effort: thread.reasoning_effort,
         service_tier: None,
@@ -106,6 +108,7 @@ pub fn build_thread_from_snapshot(
 ) -> Thread {
     let now = chrono::Utc::now().timestamp();
     Thread {
+        capabilities: crate::gemini::capabilities(&config_snapshot.model_provider_id),
         id: thread_id.to_string(),
         environments: Some(
             config_snapshot

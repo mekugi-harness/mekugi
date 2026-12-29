@@ -1,6 +1,7 @@
 import { untrack } from "svelte";
 import { EditReceipts, editReceipt, type Receipt } from "./edit-receipts";
 import { commandValues, resolveCommandPath } from "./command";
+import { GEMINI_WEB } from "./protocol";
 import { appendReply, replyContent, streamingProse } from "./follow-ups";
 import { patchUi } from "./figures/ui/patch";
 import { reasoningTitle } from "./kinds";
@@ -11,6 +12,7 @@ import { contextResetLabel, duration, wakeTime } from "./format";
 import {
   formatPathReference,
   selectionAppendix,
+  skillOffset,
   textUploadFrames,
   type InitialInput,
 } from "./attachments";
@@ -397,6 +399,7 @@ export function itemToEntry(
   agent = "/root",
   live = false,
   threadId?: string,
+  modelProvider?: string,
 ): ProjectedEntry | undefined {
   const base: Entry = {
     seq,
@@ -467,6 +470,11 @@ export function itemToEntry(
           offset += encoder.encode(display).length + 1;
         } else if (input.type === "skill" || input.type === "mention") {
           const display = `${input.type === "skill" ? "$" : "@"}${input.name}`;
+          if (
+            input.type === "skill" &&
+            parts.some((text) => skillOffset(text, display) !== undefined)
+          )
+            continue;
           parts.push(display);
           offset += encoder.encode(display).length + 1;
         }
@@ -518,7 +526,10 @@ export function itemToEntry(
         ...base,
         kind: "assistant",
         ...(live && item.ui ? { ui: item.ui } : {}),
-        text: live && !item.delivery ? streamingProse(item.text, false, item.scanFrom) : item.text,
+        text:
+          live && !item.delivery
+            ? streamingProse(item.text, modelProvider === GEMINI_WEB, item.scanFrom)
+            : item.text,
         running: live || undefined,
       };
     case "functionCallOutput": {
@@ -1184,15 +1195,18 @@ export function buildFeed(
     indexItem,
     commandRows,
     itemRows,
+    modelProvider,
     partialHistory = false,
   }: {
     commandRows?: WeakMap<ThreadItem, Entry>;
     itemRows?: WeakMap<ThreadItem, CachedFeedEntry>;
     indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void;
+    modelProvider?: string;
     partialHistory?: boolean;
   } = {},
 ): Feed {
   const entries: Record<number, Entry> = {};
+  const replyProvider = modelProvider === GEMINI_WEB ? "gemini" : "mekugi";
   let latestFollowUp: Entry | undefined;
   const order: number[] = [];
   const unsettled = new Map<
@@ -1288,7 +1302,7 @@ export function buildFeed(
           (!item.phase || item.phase === "final_answer") &&
           !liveItemIds?.has(item.id)
         ) {
-          if (replyContent(item.text, "mekugi").followUps) {
+          if (replyContent(item.text, replyProvider).followUps) {
             offerIndex = i;
             afterHookBlock = false;
           } else if (!afterHookBlock) {
@@ -1333,16 +1347,25 @@ export function buildFeed(
             ? commandRows?.get(item)
             : undefined;
       if (!entry || entry.seq !== nextSeq || entry.turnId !== turn.id) {
-        entry = itemToEntry(item, nextSeq, t + 1, turn.id, "/root", live, attachment);
+        entry = itemToEntry(
+          item,
+          nextSeq,
+          t + 1,
+          turn.id,
+          "/root",
+          live,
+          attachment,
+          modelProvider,
+        );
         if (entry) {
           if (entry.text && replyStatus === "completed") {
-            Object.assign(entry, replyContent(entry.text, "mekugi"));
+            Object.assign(entry, replyContent(entry.text, replyProvider));
           } else if (entry.text && replyStatus === "historical") {
             // An async answer can extend the same turn after a final reply.
             // Keep its prose, but never reactivate a superseded offer.
-            entry.text = replyContent(entry.text, "mekugi").text;
+            entry.text = replyContent(entry.text, replyProvider).text;
           } else if (entry.text && replyStatus === "inProgress") {
-            entry.text = streamingProse(entry.text);
+            entry.text = streamingProse(entry.text, modelProvider === GEMINI_WEB);
           }
           if (item.type === "commandExecution") commandRows?.set(item, entry);
           if (
@@ -2548,6 +2571,8 @@ export class Stream {
     this.input = { stoppable: !!activeTurn || !!status.running };
     this.session = {
       thread: thread.id,
+      modelProvider: thread.modelProvider,
+      capabilities: thread.capabilities,
       title: thread.name || thread.preview || undefined,
       workspace: thread.cwd || undefined,
       started: thread.createdAt ? thread.createdAt * 1000 : undefined,
@@ -3659,6 +3684,7 @@ export class Stream {
     let boundDelivery: { itemId: string; turn: Turn } | undefined;
     const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
       itemRows: this.#itemRows,
+      modelProvider: this.session?.modelProvider,
       partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
       indexItem: (turn, index, entry) => {
         const item = turn.items[index];
@@ -3844,6 +3870,7 @@ export class Stream {
       "/root",
       this.#liveItemIds.has(itemId),
       this.#id,
+      this.session?.modelProvider,
     );
     if (entry) {
       this.#deltas.set(seq, entry);

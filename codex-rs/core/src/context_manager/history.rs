@@ -96,6 +96,7 @@ use crate::config::ManagedFeatures;
 use crate::context::GuardianContextMode;
 use codex_features::Feature;
 
+#[derive(Default)]
 pub(crate) struct PromptHistory {
     pub items: Vec<ResponseItemEnvelope>,
     pub savings: super::OutputDeduplicationSavings,
@@ -157,6 +158,9 @@ pub(crate) struct ContextManager {
     /// History items at this index and later are estimated on top of the saved token count.
     /// Failed responses preserve this index. It is not saved in rollouts.
     last_server_reported_usage_item_count: usize,
+    /// Only a locally counted prefix has a reusable estimate. Replay restores
+    /// counts but not their boundary; replacements also invalidate the pair.
+    local_estimate_bound: bool,
     /// Index immediately after the latest model output, including failed responses.
     last_model_output_item_count: Option<usize>,
     /// Reference context snapshot used for diffing and producing model-visible
@@ -366,6 +370,7 @@ impl ContextManager {
             guardian_review_context_revision: next_guardian_review_context_revision(),
             token_info: None,
             last_server_reported_usage_item_count: 0,
+            local_estimate_bound: false,
             last_model_output_item_count: None,
             reference_context_item: None,
             world_state_baseline: None,
@@ -587,7 +592,13 @@ impl ContextManager {
     }
 
     pub(crate) fn set_token_info(&mut self, info: Option<TokenUsageInfo>) {
+        self.local_estimate_bound = false;
         self.token_info = info;
+    }
+
+    pub(crate) fn incremental_token_estimate(&self) -> Option<i64> {
+        self.local_estimate_bound
+            .then(|| self.get_total_token_usage())
     }
 
     /// Install a context count together with the history it covers.
@@ -596,6 +607,7 @@ impl ContextManager {
         info: Option<TokenUsageInfo>,
         covered_item_count: usize,
     ) {
+        self.local_estimate_bound = info.as_ref().is_some_and(|info| info.last_usage_estimated);
         self.last_server_reported_usage_item_count = covered_item_count;
         self.token_info = info;
     }
@@ -657,6 +669,7 @@ impl ContextManager {
     }
 
     pub(crate) fn set_token_usage_full(&mut self, context_window: i64) {
+        self.local_estimate_bound = false;
         match &mut self.token_info {
             Some(info) => info.fill_to_context_window(context_window),
             None => {
@@ -1214,6 +1227,7 @@ impl ContextManager {
 
     /// Align the context count after history changes or buffered model output is committed.
     pub(crate) fn reset_last_usage_boundary(&mut self) {
+        self.local_estimate_bound = false;
         self.last_model_output_item_count = self
             .items
             .iter()

@@ -68,6 +68,14 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.URL.Path == controlapi.ResourcePath+"gemini/accounts" {
+		if c.geminiRunner == "" {
+			http.NotFound(w, r)
+			return
+		}
+		c.syncGeminiAccounts(ctx, w, r)
+		return
+	}
 	// Construct the request from owned facts. Credentials and authority headers
 	// never reach the private socket, and redirects never forward this request.
 	upstream, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://session"+r.URL.Path, http.MaxBytesReader(w, r.Body, 128<<10))

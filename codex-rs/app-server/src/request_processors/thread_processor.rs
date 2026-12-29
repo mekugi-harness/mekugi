@@ -741,6 +741,10 @@ impl ThreadRequestProcessor {
             .await
             .map_err(|_| invalid_request("thread/sample requires a loaded source"))?;
         let config = parent.config().await;
+        if codex_core::gemini::capabilities(&config.model_provider_id).is_some_and(|cap| !cap.fork)
+        {
+            return Err(invalid_request("Gemini Web cannot fork a sample thread."));
+        }
         if automatic_prediction {
             if config.model_provider_id != codex_model_provider_info::OPENAI_PROVIDER_ID {
                 return Err(invalid_request(
@@ -2538,6 +2542,11 @@ impl ThreadRequestProcessor {
         let (thread_id, thread) = self.load_thread(&thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
         let config_snapshot = thread.config_snapshot().await;
+        if codex_core::gemini::capabilities(&config_snapshot.model_provider_id)
+            .is_some_and(|cap| !cap.revert)
+        {
+            return Err(invalid_request("Gemini Web cannot revert remote turns."));
+        }
         if config_snapshot.ephemeral {
             return Err(invalid_request(
                 "ephemeral threads do not support thread/revert",
@@ -5954,6 +5963,14 @@ impl ThreadRequestProcessor {
                 /*include_history*/ false,
             )
             .await?;
+        if codex_core::gemini::capabilities(&source_thread.model_provider)
+            .is_some_and(|cap| !cap.fork || (attach_to_source && !cap.side_thread))
+            || model_provider.as_deref() == Some(codex_model_provider_info::GEMINI_WEB_PROVIDER_ID)
+        {
+            return Err(invalid_request(
+                "Gemini Web cannot fork or attach a side thread.",
+            ));
+        }
         let loaded_parent = self
             .thread_manager
             .get_thread(source_thread.thread_id)

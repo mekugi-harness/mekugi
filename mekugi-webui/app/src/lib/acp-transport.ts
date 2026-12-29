@@ -42,7 +42,7 @@ export interface AcpAgentCatalog {
 export interface AcpAgentInfo {
   id: string;
   label: string;
-  kind: "agy" | "gemini" | "acp";
+  kind: "agy" | "acp";
   ready: boolean;
   error?: string;
   defaultCwd?: string;
@@ -67,7 +67,6 @@ export interface AcpSessionSummary {
   updatedAt?: string | number;
   _meta?: {
     pinned?: boolean;
-    remoteCid?: string;
     running?: boolean;
     alert?: boolean;
     unread?: boolean;
@@ -123,7 +122,6 @@ export interface AcpConfigOption {
 }
 
 export interface AcpSessionNewResult {
-  geminiContext?: boolean;
   sessionId: string;
   modes?: AcpModeState;
   models?: AcpModelState;
@@ -360,7 +358,7 @@ export interface AcpAgentQuotaGroup {
 export interface AcpAgentQuotaSnapshot {
   agentId: string;
   label: string;
-  kind: "agy" | "gemini" | "acp";
+  kind: "agy" | "acp";
   groups: AcpAgentQuotaGroup[];
   updatedAt: number;
 }

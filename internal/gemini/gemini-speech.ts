@@ -100,9 +100,9 @@ export class GeminiSpeech {
   }
 
   close() {
-    if (this.controller.signal.aborted) return;
+    if (this.controller.signal.aborted || this.complete) return;
     this.controller.abort();
-    if (!this.session || this.complete) return;
+    if (!this.session) return;
     void this.channel.request(this.query(this.rid++) + "&TYPE=terminate", AbortSignal.timeout(2000), "")
       .then((response) => response.body?.cancel()).catch(() => {});
   }
@@ -116,9 +116,13 @@ export class GeminiSpeech {
       for await (const { seq, payload } of packets(response)) {
         this.aid = seq;
         if (payload === "noop") continue;
+        if (payload === "close" || payload === "stop") {
+          this.complete = true;
+          return;
+        }
         const fields = parseProtoFields(Buffer.from(payload, "base64"));
         const status = pbFirstVarint(fields, 1);
-        if (payload === "close" || payload === "stop" || status === 2) {
+        if (status === 2) {
           throw new Error("Gemini speech ended unexpectedly.");
         }
         const result = nestedMessage(fields, 1253625, 1);
@@ -137,9 +141,81 @@ export class GeminiSpeech {
         }
         if (status === 1) {
           this.complete = true;
-          return { text: committed, done: true };
+          return;
         }
       }
     }
+  }
+}
+
+// A Google channel can finish an utterance before the user releases the
+// microphone. The recording, not that channel, owns Stop and the full text.
+export async function record(
+  client: GeminiWebClient,
+  lines: AsyncIterable<string>,
+  send: (event: { ready?: boolean; sent?: boolean; text?: string; done?: boolean }) => void,
+  signal: AbortSignal,
+) {
+  let channel: GeminiSpeech | undefined;
+  let reading: Promise<void>;
+  let failure: unknown;
+  let text = "";
+  let prefix = "";
+  const close = () => channel?.close();
+  signal.addEventListener("abort", close, { once: true });
+  const open = async () => {
+    const next = new GeminiSpeech(client);
+    channel = next;
+    await next.open();
+    reading = (async () => {
+      try {
+        for await (const part of next.events) {
+          if (part.text) {
+            text = prefix + part.text;
+            send({ text });
+          }
+        }
+      } catch (error) {
+        failure = error;
+      } finally {
+        next.close();
+        channel = undefined;
+        prefix = text ? text.trimEnd() + " " : "";
+      }
+    })();
+  };
+  try {
+    await open();
+    send({ ready: true });
+    for await (const line of lines) {
+      signal.throwIfAborted();
+      const { audio, stop } = JSON.parse(line);
+      if (!channel && audio?.length) {
+        await open();
+      }
+      if (channel) {
+        const active = channel;
+        try {
+          await active.send(audio ?? [], Boolean(stop));
+        } catch (error) {
+          if (channel === active) throw error;
+          if (audio?.length) {
+            await open();
+            await channel!.send(audio, Boolean(stop));
+          }
+        }
+      }
+      if (!stop) send({ sent: true });
+      if (stop) {
+        await reading!;
+        // A completed earlier utterance doesn't make a later failure a final.
+        if (failure) throw failure;
+        send({ text, done: true });
+        return;
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", close);
+    close();
   }
 }

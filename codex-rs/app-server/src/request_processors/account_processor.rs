@@ -1032,9 +1032,18 @@ impl AccountRequestProcessor {
             let thread = lookup_loaded_thread(&self.thread_manager, thread_id).await?;
             let config = thread.config().await;
             if !uses_codex_account_rate_limits(&config) {
+                let rate_limits = if config.model_provider_id
+                    == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+                {
+                    codex_core::gemini::rate_limits(&config)
+                        .await
+                        .map_err(|err| invalid_request(err.to_string()))?
+                } else {
+                    Default::default()
+                };
                 return Ok(GetAccountRateLimitsResponse {
                     ordinary_usage_allowed: None,
-                    rate_limits: Default::default(),
+                    rate_limits,
                     rate_limits_by_limit_id: None,
                     rate_limit_reset_credits: None,
                     account_id: None,

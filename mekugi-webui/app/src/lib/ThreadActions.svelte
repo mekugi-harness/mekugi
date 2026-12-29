@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Listed } from "./protocol";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Archive from "@lucide/svelte/icons/archive";
@@ -25,6 +26,7 @@
 
   let {
     placement,
+    native,
     machine,
     id,
     title,
@@ -39,6 +41,7 @@
     onarchive,
   }: {
     placement: "title" | "sidebar" | "workbench";
+    native?: Pick<Listed, "capabilities">;
     machine: Machine;
     id: string;
     title: string;
@@ -221,7 +224,7 @@
           <Pencil aria-hidden="true" /> Rename
         </DropdownMenu.Item>
       {/if}
-      {#if !agent || agent.canFork}
+      {#if agent ? agent.canFork : native?.capabilities?.fork !== false}
         <DropdownMenu.Item disabled={disabled || forking} onSelect={() => void forkThread()}>
           <GitFork aria-hidden="true" />
           {forking ? "Forking…" : "Fork"}

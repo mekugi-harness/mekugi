@@ -1,4 +1,9 @@
-import { selectionAppendix, textUploadFrames, type PendingAttachment } from "./attachments";
+import {
+  selectionAppendix,
+  skillOffset,
+  textUploadFrames,
+  type PendingAttachment,
+} from "./attachments";
 import type { UserInput } from "./protocol";
 import type { RecoveryDraft, SelectedSkill } from "./semantic.svelte";
 
@@ -97,8 +102,8 @@ export function restoreInput(draft: RecoveryDraft) {
     switch (part.type) {
       case "skill": {
         const token = "$" + part.name;
-        const start = text.indexOf(token);
-        if (start >= 0) {
+        const start = skillOffset(text, token);
+        if (start !== undefined) {
           skills.push({ name: part.name, path: part.path, start });
           break;
         }

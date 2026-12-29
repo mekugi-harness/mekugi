@@ -1,14 +1,29 @@
 import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  StaleContinuation,
-  type Provider,
-  type ProviderConfirmation,
-  type ProviderConfirmationOption,
-  type ProviderEvent,
-  type ProviderMention,
-} from "./provider";
 import { GoogleCookieJar, type CookieState } from "./gemini-cookies";
+
+type ProviderConfirmationOption = {
+  label: string;
+  replyText: string;
+  kind: "allow_once" | "reject_once";
+};
+
+export type ProviderConfirmation = {
+  cardUrl: string;
+  appName: string;
+  title: string;
+  details?: string;
+  options: ProviderConfirmationOption[];
+};
+
+type ProviderEvent =
+  | { type: "ready" | "tool" }
+  | { type: "answer" | "thought"; text: string }
+  | { type: "confirmation"; confirmation: ProviderConfirmation }
+  | { type: "cursor" | "done"; cursor: string };
 
 export type GeminiEndpoints = {
   geminiOrigin: string;
@@ -41,15 +56,10 @@ const CHROME_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 const GENERIC_BACKEND_REJECTION_RE =
   /^(?:I encountered an error doing what you asked\. Could you try again\?|I'm having a hard time fulfilling your request\. Can I help you with something else instead\?|I seem to be encountering an error\. Can I try something else for you\?)$/i;
-const SESSION_CONTEXT_START =
-  "\n\n<mekugi-session-context>\nStanding instructions already loaded for this session. Do not repeat them in your reply.\n\n";
-const SESSION_CONTEXT_END = "\n</mekugi-session-context>";
 export const AUTO_CONTINUE_MARKER = "[mekugi:continue]";
 export const AUTO_CONTINUE_PROMPT = "Continue.";
-export const AUTO_CONTINUE_CONTEXT_TAG = "[mekugi:auto-continue]";
 const CLIENT_FEATURES = [4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52];
 const HOST_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const GRAPHQL_LIST_CONVERSATIONS_SIGNATURE = "2/rBkzGjB6qy5rfbeDYKSDRzIhryTVO6zb7ACzjCRKEtQ=";
 const GRAPHQL_USAGE_LIMITS_SIGNATURE = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=";
 
 export type GeminiUsageWindow = {
@@ -74,17 +84,6 @@ export type GeminiModel = {
   isDefault: boolean;
 };
 
-export type GeminiConversationSummary = {
-  cid: string;
-  title: string;
-  updated: number;
-  rcid: string;
-  pinned?: boolean;
-  running?: boolean;
-  alert?: boolean;
-  unread?: boolean;
-};
-
 export type GeminiMention = {
   id: string;
   name: string;
@@ -98,13 +97,6 @@ export class GeminiAuthError extends Error {
   constructor(message = "Gemini Web session expired. Re-import Google cookies.") {
     super(message);
     this.name = "GeminiAuthError";
-  }
-}
-
-export class ConversationGoneError extends Error {
-  constructor(message = "Conversation no longer exists.") {
-    super(message);
-    this.name = "ConversationGoneError";
   }
 }
 
@@ -128,7 +120,7 @@ function noticeReset(notice?: string): number | undefined {
   if (seconds > 0 && seconds <= 7 * 86400) return Date.now() + seconds * 1000;
 }
 
-function exhaustedUntil(usage: GeminiUsageLimits | null): number {
+export function exhaustedUntil(usage: GeminiUsageLimits | null): number {
   let until = 0;
   for (const window of [usage?.fiveHour, usage?.weekly]) {
     if (window?.remainingPercent === 0 && window.resetsAt) {
@@ -153,36 +145,8 @@ export class GeminiRpcError extends Error {
 }
 
 function safeHttpsUrl(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  try {
-    return new URL(value).protocol === "https:" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function parseMentionableTools(payload: unknown): GeminiMention[] {
-  if (!Array.isArray(payload)) return [];
-  const enabled = Array.isArray(payload[0]) ? payload[0] : [];
-  const out: GeminiMention[] = [];
-  for (const row of enabled) {
-    if (!Array.isArray(row)) continue;
-    const identity = Array.isArray(row[0]) ? row[0] : [];
-    const toolName = typeof identity[0] === "string" ? identity[0].trim() : "";
-    const displayName = typeof row[1] === "string" ? row[1].trim() : "";
-    if (!displayName) continue;
-    const description = typeof row[4] === "string" && row[4].trim() ? row[4].trim() : undefined;
-    const iconUrl = safeHttpsUrl(row[3]) ?? safeHttpsUrl(row[2]);
-    out.push({
-      id: toolName || `tool:${displayName.toLowerCase()}`,
-      name: displayName,
-      insertText: displayName,
-      description,
-      category: "Connectors",
-      iconUrl,
-    });
-  }
-  return out;
+  if (typeof value !== "string" || !URL.canParse(value)) return;
+  return new URL(value).protocol === "https:" ? value : undefined;
 }
 
 export function parseCustomMcpServers(payload: unknown): GeminiMention[] {
@@ -209,60 +173,6 @@ export function parseCustomMcpServers(payload: unknown): GeminiMention[] {
   }
   return out;
 }
-
-export function parseManagedSkills(payload: unknown): GeminiMention[] {
-  if (!Array.isArray(payload)) return [];
-  const rows = Array.isArray(payload[0]) ? payload[0] : [];
-  const out: GeminiMention[] = [];
-  for (const row of rows) {
-    if (!Array.isArray(row)) continue;
-    if (row[4] === false || row[4] === 0) continue;
-    const skillId = typeof row[0] === "string" ? row[0].trim() : "";
-    const displayName = typeof row[1] === "string" ? row[1].trim() : "";
-    if (!displayName) continue;
-    const description = typeof row[2] === "string" && row[2].trim() ? row[2].trim() : undefined;
-    out.push({
-      id: skillId ? `skill:${skillId}` : `skill:${displayName.toLowerCase()}`,
-      name: displayName,
-      insertText: displayName,
-      description,
-      category: "Skills",
-    });
-  }
-  return out;
-}
-
-export type GeminiConversationTool = {
-  callId: string;
-  toolName: string;
-  serverName?: string;
-  args: Record<string, unknown>;
-  output?: string;
-  timestampMs?: number;
-  status: "pending" | "in_progress" | "completed" | "failed";
-};
-
-export type GeminiConversationStep =
-  | { type: "thought"; text: string }
-  | { type: "tool"; tool: GeminiConversationTool };
-
-type GeminiPreview = { mimeType: string; data: string };
-
-export type GeminiConversationDetail = {
-  cid: string;
-  messages: {
-    id: string;
-    role: "user" | "assistant";
-    text: string;
-    images?: GeminiPreview[];
-    thoughts?: string[];
-    tools?: GeminiConversationTool[];
-    receiptTicket?: string;
-    steps?: GeminiConversationStep[];
-  }[];
-  continuation: GeminiContinuation;
-  updated: number;
-};
 
 export type GeminiBootstrap = {
   snlM0e: string;
@@ -534,7 +444,15 @@ export function parseProtoFields(bytes: Uint8Array): Map<number, (number | Uint8
   return fields;
 }
 
+export type ToolActivityTracker = {
+  isActive: () => boolean;
+  subscribe: (listener: (active: boolean) => void) => () => void;
+};
+
+export type MediaTarget = { dir: string; limit: number };
+
 export type ProcessSessionFrame = {
+  videos?: [string, string][];
   done: boolean;
   modelHash?: string;
   modelName?: string;
@@ -544,9 +462,8 @@ export type ProcessSessionFrame = {
   rcid?: string;
   text?: string;
   thought?: string;
-  title?: string;
   token?: string;
-  tool?: { id: string; toolName: string; status: "in_progress" | "completed" };
+  hasTool?: boolean;
   confirmation?: ProviderConfirmation;
 };
 
@@ -588,13 +505,11 @@ function confirmationButtons(
   kind: ProviderConfirmationOption["kind"],
 ): ProviderConfirmationOption[] {
   const options: ProviderConfirmationOption[] = [];
-  const prefix = kind === "allow_once" ? "allow" : "deny";
   for (const button of repeatedMessages(card, tag)) {
     const label = pbFirstString(button, 1).trim();
     if (!label) continue;
     const reply = nestedMessage(button, 2);
     options.push({
-      id: options.length ? `${prefix}_${options.length}` : prefix,
       label,
       replyText: (reply && pbFirstString(reply, 4).trim()) || label,
       kind,
@@ -671,21 +586,21 @@ export function decodeProcessSessionFrame(b64: string): ProcessSessionFrame | nu
     if (cid) frame.cid = cid;
     if (rid) frame.rid = rid;
   }
-  const tool = nestedMessage(response, 7, 2);
-  if (tool) {
-    const id = pbFirstString(tool, 1);
-    const app = nestedMessage(tool, 2);
-    const name = (app && pbFirstString(app, 3).trim()) || id;
-    if (name) {
-      frame.tool = {
-        id: id || name,
-        toolName: name,
-        status: pbFirstVarint(tool, 3) === 4 ? "completed" : "in_progress",
-      };
-    }
-  }
+  frame.hasTool = Boolean(nestedMessage(response, 7, 2));
   const candidate = nestedMessage(response, 5);
   if (candidate) {
+    // Generated MP4s live in this candidate's file extension. Use only
+    // provider metadata, never fetch a URL taken from assistant prose.
+    const videos = nestedMessage(candidate, 13, 60);
+    if (videos) {
+      for (const video of repeatedMessages(videos, 1)) {
+        const file = nestedMessage(video, 1);
+        if (!file || pbFirstString(file, 12) !== "video/mp4") continue;
+        const id = /^generated_video_(\d+)\.mp4$/.exec(pbFirstString(file, 3))?.[1];
+        const resource = nestedMessage(file, 8);
+        if (id && resource) (frame.videos ??= []).push([id, pbFirstString(resource, 2)]);
+      }
+    }
     const confirmation = extractConfirmationCard(candidate);
     if (confirmation) frame.confirmation = confirmation;
     const rcid = pbFirstString(candidate, 1);
@@ -693,12 +608,10 @@ export function decodeProcessSessionFrame(b64: string): ProcessSessionFrame | nu
     const content = nestedMessage(candidate, 2);
     if (content?.has(1)) frame.text = pbFirstString(content, 1);
     const summary = nestedMessage(candidate, 37, 1);
-    const thought = summary && pbFirstString(summary, 1);
+    const step = nestedMessage(candidate, 38, 2, 5, 1, 2);
+    const thought = (step && pbFirstString(step, 3)) || (summary && pbFirstString(summary, 1));
     if (thought) frame.thought = thought;
   }
-  const metadata = nestedMessage(response, 11);
-  const title = metadata && pbFirstString(metadata, 1);
-  if (title) frame.title = title;
   const token = pbFirstString(response, 26);
   if (token) frame.token = token;
   return frame;
@@ -747,15 +660,6 @@ function withVariantAndTimezone(header: unknown[], variant = ""): unknown[] {
   if (variant) copy[24] = variant;
   copy.push(HOST_TIMEZONE);
   return copy;
-}
-
-function valueAt(value: unknown, ...path: number[]): unknown {
-  let cur: unknown = value;
-  for (const idx of path) {
-    if (!Array.isArray(cur) || idx < 0 || idx >= cur.length) return undefined;
-    cur = cur[idx];
-  }
-  return cur;
 }
 
 function hasInt(arr: unknown[], target: number): boolean {
@@ -826,9 +730,10 @@ function parseModelCatalog(payload: unknown[]): {
       (typeof rawRow[19] === "string" && rawRow[19]) ||
       "";
     const subtitle = typeof rawRow[12] === "string" ? rawRow[12] : "";
-    const mode = typeof rawRow[17] === "number" ? Math.trunc(rawRow[17]) : 0;
-    if (!hash || !title || !mode) continue;
+    const mode = rawRow[17];
+    if (!hash || !Number.isSafeInteger(mode) || mode < 0) continue;
     const { displayName, description } = normalizeModelLabel(shortName, title, subtitle);
+    if (!displayName) continue;
     models.push({
       hash,
       mode,
@@ -871,7 +776,7 @@ function extractBatchRpcPayload(body: string, rpcId: string): unknown[] {
   throw new Error(`Gemini Web batchexecute did not return a ${rpcId} payload.`);
 }
 
-export class GeminiWebClient implements Provider {
+export class GeminiWebClient {
   private jar: GoogleCookieJar;
   private endpoints: GeminiEndpoints;
   private onSave?: (state: CookieState) => Promise<void>;
@@ -885,8 +790,6 @@ export class GeminiWebClient implements Provider {
   private timerOrigin = performance.now();
   private timerLast = 0;
   private rotationBody: string | null = null;
-  private rotationTimer: ReturnType<typeof setTimeout> | null = null;
-  private rotationActive = false;
 
   constructor(
     state: CookieState,
@@ -953,7 +856,10 @@ export class GeminiWebClient implements Provider {
     if (!headers.has("accept-language")) headers.set("accept-language", "en-US,en;q=0.9");
     const cookieHeader = this.jar.headerFor(url);
     if (cookieHeader) headers.set("cookie", cookieHeader);
-    const resp = await fetch(urlStr, { ...init, headers, redirect: "manual" });
+    const resp = await fetch(urlStr, {
+      ...init, headers, redirect: "manual",
+      signal: init.signal ?? AbortSignal.timeout(25_000),
+    });
     if (this.jar.absorbResponse(url, resp.headers) && this.onSave) {
       await this.onSave(this.jar.state()).catch(() => {});
     }
@@ -1133,58 +1039,11 @@ export class GeminiWebClient implements Provider {
     return this.bootstrap;
   }
 
-  async listMentions(): Promise<GeminiMention[]> {
+  async listMcpServers(): Promise<GeminiMention[]> {
     const bootstrap = this.bootstrap ?? (await this.init());
-    const locale = bootstrap.language || "en-US";
-    const fetchTools = async () => {
-      return parseMentionableTools(
-        await this.batchExecute(bootstrap, "cYRIkd", JSON.stringify([locale]), locale),
-      );
-    };
-    const fetchMcp = async () =>
-      parseCustomMcpServers(await this.batchExecute(bootstrap, "SFvMZb", "[]", locale));
-    const fetchSkills = async () =>
-      parseManagedSkills(await this.batchExecute(bootstrap, "cCSu7", "[]", locale));
-
-    const [toolsRes, mcpRes, skillsRes] = await Promise.allSettled([
-      fetchTools(),
-      fetchMcp(),
-      fetchSkills(),
-    ]);
-    const rejected = [toolsRes, mcpRes, skillsRes].filter(
-      (r): r is PromiseRejectedResult => r.status === "rejected",
+    return parseCustomMcpServers(
+      await this.batchExecute(bootstrap, "SFvMZb", "[]", bootstrap.language || "en-US"),
     );
-    const authFailure = rejected.find(
-      (r) =>
-        r.reason instanceof GeminiAuthError ||
-        (r.reason instanceof GeminiRpcError && r.reason.isAuthError),
-    );
-    if (authFailure) {
-      throw authFailure.reason instanceof GeminiAuthError
-        ? authFailure.reason
-        : new GeminiAuthError(String(authFailure.reason));
-    }
-    const combined = [
-      ...(toolsRes.status === "fulfilled" ? toolsRes.value : []),
-      ...(mcpRes.status === "fulfilled" ? mcpRes.value : []),
-      ...(skillsRes.status === "fulfilled" ? skillsRes.value : []),
-    ];
-    if (combined.length === 0 && rejected.length > 0) {
-      const reason =
-        rejected[0]!.reason instanceof Error
-          ? rejected[0]!.reason.message
-          : String(rejected[0]!.reason);
-      throw new Error(`Gemini Web mentions failed: ${reason}`);
-    }
-    const seen = new Set<string>();
-    const deduped: GeminiMention[] = [];
-    for (const item of combined) {
-      const key = `${item.category.toLowerCase()}:${item.name.toLowerCase()}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      deduped.push(item);
-    }
-    return deduped;
   }
 
   async getUsageLimits(signal?: AbortSignal): Promise<GeminiUsageLimits | null> {
@@ -1230,20 +1089,36 @@ export class GeminiWebClient implements Provider {
     return parseUsageLimitsPayload(raw);
   }
 
-  async renameConversation(cid: string, title: string): Promise<string> {
-    const bootstrap = this.bootstrap ?? (await this.init());
-    // UpdateConversation: mask only the title, leaving pin and visibility untouched.
-    const payload = await this.batchExecute(
-      bootstrap,
-      "MUAZcd",
-      JSON.stringify([null, [["title"]], [cid, title]]),
-      bootstrap.language,
+  // processSession can go silent after a Devbox call even when Google has
+  // committed the answer. Read one recent page, never resubmit the prompt.
+  private async completedAnswer(
+    bootstrap: GeminiBootstrap,
+    requestID: string,
+    { cid, rid, rcid }: GeminiContinuation,
+    model: GeminiModel,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!cid || !rid || !rcid) return;
+    const timeout = AbortSignal.timeout(10_000);
+    const [turns] = await this.batchExecute(
+      bootstrap, "hNvQHb", JSON.stringify([cid, 4, null, 1, [0], [4], null, 1]),
+      bootstrap.language, false, signal ? AbortSignal.any([signal, timeout]) : timeout,
     );
-    const updated = payload[1];
-    if (!Array.isArray(updated) || updated[0] !== cid || typeof updated[1] !== "string" || !updated[1].trim()) {
-      throw new Error("Gemini did not confirm the conversation name.");
+    if (!Array.isArray(turns)) return;
+    for (const turn of turns) {
+      if (turn?.[15] !== requestID || turn[0]?.[0] !== cid || turn[0]?.[1] !== rid) continue;
+      const reply = turn[3];
+      // Both the requested and responding models must match. A candidate
+      // can have provisional text before the reply is marked complete.
+      if (reply?.[3] !== rcid || reply[9] !== true || reply[24] !== model.mode ||
+          reply[14] !== model.hash || reply[17] !== model.hash || !Array.isArray(reply[0])) continue;
+      const candidate = reply[0].find((row: unknown) => Array.isArray(row) && row[0] === rcid);
+      if (candidate?.[8]?.[0] !== 2 || !Array.isArray(candidate[1])) continue;
+      const text = candidate[1][0];
+      if (typeof text === "string" && text.trim() && !GENERIC_BACKEND_REJECTION_RE.test(text.trim())) {
+        return text;
+      }
     }
-    return updated[1];
   }
 
   async deleteConversation(cid: string): Promise<void> {
@@ -1251,415 +1126,6 @@ export class GeminiWebClient implements Provider {
     if (!clean) throw new Error("Conversation ID is required.");
     const bootstrap = this.bootstrap ?? (await this.init());
     await this.batchExecute(bootstrap, "GzXR5e", JSON.stringify([clean]), bootstrap.language);
-  }
-
-  async listConversations(limit = 100): Promise<GeminiConversationSummary[]> {
-    const bootstrap = this.bootstrap ?? (await this.init());
-    const cappedLimit = Math.min(Math.max(limit, 1), 100);
-    const gqlItems = await this.listConversationsGraphql(cappedLimit).catch(() => null);
-    if (gqlItems) return gqlItems;
-    const byCid = new Map<string, GeminiConversationSummary>();
-    const pageSize = Math.min(cappedLimit, 50);
-    const collect = (rows: unknown[]) => {
-      for (const row of rows) {
-        if (!Array.isArray(row)) continue;
-        const cid = typeof row[0] === "string" ? row[0] : "";
-        if (!cid || !cid.startsWith("c_")) continue;
-        const title = typeof row[1] === "string" && row[1].trim() ? row[1] : "Gemini conversation";
-        const tsSec = Array.isArray(row[5]) && typeof row[5][0] === "number" ? row[5][0] : 0;
-        const rcid = typeof row[21] === "string" ? row[21] : "";
-        const pinned = row[2] === true;
-        const running = row[9] === 1;
-        const updated = tsSec > 0 ? tsSec * 1000 : Date.now();
-        const prev = byCid.get(cid);
-        if (!prev || updated > prev.updated) {
-          byCid.set(cid, { cid, title, updated, rcid, pinned, running });
-        }
-      }
-    };
-    const fetchBucket = async (filterTuple: unknown[]) => {
-      let cursor: string | null = null;
-      for (let page = 0; page < 5 && byCid.size < cappedLimit; page++) {
-        const payload = await this.batchExecute(
-          bootstrap,
-          "MaZiqc",
-          JSON.stringify([pageSize, cursor, filterTuple]),
-          bootstrap.language,
-        );
-        if (Array.isArray(payload[2])) collect(payload[2] as unknown[]);
-        if (Array.isArray(payload[0])) collect(payload[0] as unknown[]);
-        const nextCursor = typeof payload[1] === "string" && payload[1] ? payload[1] : null;
-        if (!nextCursor || nextCursor === cursor) break;
-        cursor = nextCursor;
-      }
-    };
-    await fetchBucket([1, null, 1]).catch(() => {});
-    await fetchBucket([0, null, 1]);
-    return [...byCid.values()]
-      .toSorted(
-        (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updated - a.updated,
-      )
-      .slice(0, cappedLimit);
-  }
-
-  private async listConversationsGraphql(
-    limit: number,
-  ): Promise<GeminiConversationSummary[] | null> {
-    const variables = {
-      request: {
-        pageSize: limit,
-        filter: { includeBot: true, includeRemyGoals: true },
-      },
-    };
-    const query = new URLSearchParams({
-      query_signature: GRAPHQL_LIST_CONVERSATIONS_SIGNATURE,
-      variables: JSON.stringify(variables),
-    });
-    const url = `${this.pageUrl("/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery")}?${query}`;
-    const resp = await this.fetchWithCookies(url, {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        referer: this.pageUrl("/app"),
-      },
-    });
-    if (!resp.ok) return null;
-    const raw = await resp.json().catch(() => null);
-    const first = Array.isArray(raw) ? raw[0] : raw;
-    const rows = (
-      first as {
-        data?: {
-          viewer?: {
-            rpcs?: {
-              listConversations?: {
-                clientConversations?: unknown[];
-              };
-            };
-          };
-        };
-      } | null
-    )?.data?.viewer?.rpcs?.listConversations?.clientConversations;
-    if (!Array.isArray(rows)) return null;
-    const out: GeminiConversationSummary[] = [];
-    const seen = new Set<string>();
-    for (const entry of rows) {
-      if (!entry || typeof entry !== "object") continue;
-      const conv = entry as {
-        conversationId?: unknown;
-        title?: unknown;
-        timestamp?: unknown;
-        pinned?: unknown;
-        hidden?: unknown;
-        conversationState?: unknown;
-        unreadMetadata?: { unreadTurnCount?: unknown } | null;
-      };
-      if (conv.hidden === true) continue;
-      const cid = typeof conv.conversationId === "string" ? conv.conversationId : "";
-      if (!cid || !cid.startsWith("c_") || seen.has(cid)) continue;
-      seen.add(cid);
-      const title =
-        typeof conv.title === "string" && conv.title.trim()
-          ? conv.title.trim()
-          : "Gemini conversation";
-      const parsedTs = typeof conv.timestamp === "string" ? Date.parse(conv.timestamp) : NaN;
-      const updated = Number.isFinite(parsedTs) ? parsedTs : Date.now();
-      const state = typeof conv.conversationState === "string" ? conv.conversationState : "";
-      const running = state === "CLIENT_CONVERSATION_STATE_RUNNING";
-      const alert =
-        state === "CLIENT_CONVERSATION_STATE_WAITING_FOR_USER" ||
-        state === "CLIENT_CONVERSATION_STATE_FAILED";
-      const unreadCount = conv.unreadMetadata?.unreadTurnCount;
-      const unread = typeof unreadCount === "number" && unreadCount > 0;
-      out.push({
-        cid,
-        title,
-        updated,
-        rcid: "",
-        pinned: conv.pinned === true,
-        running,
-        alert,
-        unread,
-      });
-    }
-    return out
-      .toSorted(
-        (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updated - a.updated,
-      )
-      .slice(0, limit);
-  }
-
-  private async readMedia(source: string, kind: "image" | "video", signal: AbortSignal): Promise<GeminiPreview | null> {
-    let url = new URL(source);
-    const video = kind === "video";
-    const origin = video ? "https://contribution.usercontent.google.com" : "https://lh3.googleusercontent.com";
-    if (url.origin !== origin) return null;
-    if (!video) url.pathname += "=s512";
-    const slot = String(this.jar.authUser);
-    // Private uploads bounce through lh3.google.com for authorization.
-    // Check each hop before selecting cookies; never replay a signed URL.
-    for (let hop = 0; hop < 4; hop++) {
-      if (url.origin !== origin && (video || url.origin !== "https://lh3.google.com")) return null;
-      if (url.username || url.password) return null;
-      url.searchParams.set("authuser", slot);
-      const response = await this.fetchWithCookies(url.href, { signal });
-      const location = response.headers.get("location");
-      if (response.status >= 300 && response.status < 400 && location) {
-        await response.body?.cancel();
-        url = new URL(location, url);
-        continue;
-      }
-      const mimeType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-      const limit = video ? 20 << 20 : 1 << 20;
-      if (!response.ok || !response.body || !mimeType ||
-          (video ? mimeType !== "video/mp4" : !/^image\/(png|jpeg|webp|gif|avif)$/.test(mimeType)) ||
-          Number(response.headers.get("content-length")) > limit) {
-        await response.body?.cancel();
-        return null;
-      }
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for await (const bytes of response.body) {
-        size += bytes.length;
-        if (size > limit) return null;
-        chunks.push(bytes);
-      }
-      return size ? { mimeType, data: Buffer.concat(chunks).toString("base64") } : null;
-    }
-    return null;
-  }
-
-  // WebChannel sometimes identifies only the app. Read the current
-  // turn's tool metadata without downloading previews or earlier pages.
-  async getTurnTools(cid: string, rid: string, signal: AbortSignal): Promise<GeminiConversationTool[]> {
-    const bootstrap = this.bootstrap;
-    if (!bootstrap || !rid) return [];
-    const payload = await this.batchExecute(
-      bootstrap,
-      "hNvQHb",
-      JSON.stringify([cid, 1, null, 1, [0], [4], null, 1]),
-      bootstrap.language,
-      false,
-      signal,
-    );
-    const turn = valueAt(payload, 0, 0);
-    if (!Array.isArray(turn) || valueAt(turn, 0, 0) !== cid || valueAt(turn, 0, 1) !== rid) return [];
-    return extractTurnSteps(turn, undefined, rid).tools;
-  }
-
-  // Resolve the provider's placeholder against this conversation only. Never
-  // put signed URLs or video bytes into the transcript or its snapshots.
-  async readVideo(cid: string, path: string): Promise<GeminiPreview | null> {
-    const id = /^gemini-video\/(\d+)\.mp4$/.exec(path)?.[1];
-    if (!id) return null;
-    const signal = AbortSignal.timeout(30_000);
-    for await (const turns of this.conversationPages(cid, signal)) {
-      for (const turn of turns) {
-        const candidates = valueAt(turn, 3, 0);
-        if (!Array.isArray(candidates)) continue;
-        for (const candidate of candidates) {
-          // Unlike the surrounding positional arrays, extensions are keyed by field number.
-          const extensions = valueAt(candidate, 12, 0);
-          if (!extensions || typeof extensions !== "object" || !("60" in extensions)) continue;
-          const videos = valueAt(extensions[60], 0);
-          if (!Array.isArray(videos)) continue;
-          for (const video of videos) {
-            const file = valueAt(video, 0, 0);
-            const name = valueAt(file, 2);
-            const source = valueAt(file, 7, 1);
-            if (name === `generated_video_${id}.mp4` &&
-                valueAt(file, 11) === "video/mp4" && typeof source === "string") {
-              return this.readMedia(source, "video", signal);
-            }
-          }
-        }
-      }
-    }
-    return null;
-  }
-
-  private async *conversationPages(cid: string, signal?: AbortSignal) {
-    const bootstrap = this.bootstrap ?? (await this.init());
-    let cursor: string | null = null;
-    for (let page = 0; page < 4; page++) {
-      const payload = await this.batchExecute(
-        bootstrap,
-        "hNvQHb",
-        JSON.stringify([cid, 50, cursor, 1, [0], [4], null, 1]),
-        bootstrap.language,
-        !signal,
-        signal,
-      );
-      const pageTurns = Array.isArray(payload[0]) ? (payload[0] as unknown[]) : [];
-      yield pageTurns;
-      const nextCursor = typeof payload[1] === "string" && payload[1] ? payload[1] : null;
-      if (!nextCursor || nextCursor === cursor) break;
-      cursor = nextCursor;
-    }
-  }
-
-  async getConversation(cid: string): Promise<GeminiConversationDetail> {
-    const bootstrap = this.bootstrap ?? (await this.init());
-    const rawTurns: unknown[] = [];
-    for await (const page of this.conversationPages(cid)) rawTurns.push(...page);
-    if (rawTurns.length === 0) {
-      throw new ConversationGoneError("Conversation no longer exists.");
-    }
-    // History is newest first. Restore the last turn's mode only if this
-    // account still offers it.
-    const savedMode = valueAt(rawTurns, 0, 3, 24);
-    const model = bootstrap.models.find((m) => m.mode === savedMode) ?? bootstrap.defaultModel;
-    const turns = rawTurns.toReversed();
-    const messages: GeminiConversationDetail["messages"] = [];
-    const previews: { message: typeof messages[number]; sources: string[] }[] = [];
-    let lastRid = "";
-    let lastRcid = "";
-    let latestUpdated = 0;
-    for (const rawTurn of turns) {
-      if (!Array.isArray(rawTurn)) continue;
-      const ids = Array.isArray(rawTurn[0]) ? rawTurn[0] : [];
-      const rid = typeof ids[1] === "string" ? ids[1] : "";
-      if (rid) lastRid = rid;
-      const tsSec =
-        Array.isArray(rawTurn[4]) && typeof rawTurn[4][0] === "number" ? rawTurn[4][0] : 0;
-      if (tsSec > 0) latestUpdated = Math.max(latestUpdated, tsSec * 1000);
-
-      const promptParts = valueAt(rawTurn, 2, 0);
-      const userText = Array.isArray(promptParts)
-        ? promptParts
-            .filter((p): p is string => typeof p === "string")
-            .join("\n")
-            .trim()
-        : typeof promptParts === "string"
-          ? promptParts.trim()
-          : "";
-      const syntheticContinue = isSyntheticAutoContinuePrompt(userText);
-      const displayUserText = syntheticContinue ? "" : visibleGeminiPrompt(userText);
-      const files = valueAt(promptParts, 4, 0, 3);
-      const images = Array.isArray(files)
-        ? files.filter((file) => typeof file?.[11] === "string" && file[11].startsWith("image/"))
-        : [];
-      if (displayUserText || images.length) {
-        const message = { id: `${rid || crypto.randomUUID()}:u`, role: "user" as const, text: displayUserText };
-        messages.push(message);
-        if (images.length) {
-          previews.push({ message, sources: images.map((file) => file[3]).filter((url) => typeof url === "string") });
-        }
-      }
-
-      const candidates = valueAt(rawTurn, 3, 0);
-      const firstCand = Array.isArray(candidates)
-        ? candidates.find((c): c is unknown[] => Array.isArray(c))
-        : undefined;
-      let chosenRcid = "";
-      let replyText = "";
-      if (Array.isArray(candidates)) {
-        for (const cand of candidates) {
-          if (!Array.isArray(cand)) continue;
-          const rcid = typeof cand[0] === "string" ? cand[0] : "";
-          if (rcid) {
-            lastRcid = rcid;
-            if (!chosenRcid) chosenRcid = rcid;
-          }
-          const rawParts = cand[1];
-          const rawReplyText = Array.isArray(rawParts)
-            ? rawParts
-                .filter((p): p is string => typeof p === "string")
-                .join("\n")
-            : typeof rawParts === "string"
-              ? rawParts
-              : "";
-          const cleaned = cleanGeminiMarkdown(rawReplyText);
-          const stripped = stripAutoContinueMarker(cleaned);
-          if (stripped.text || stripped.continued) {
-            replyText = stripped.text;
-            if (rcid) chosenRcid = rcid;
-            break;
-          }
-        }
-      }
-      const { steps, thoughts, tools } = extractTurnSteps(rawTurn, firstCand, rid || chosenRcid);
-      const receiptTicket = userText.match(
-        /\nFor schedule_wakeup, pass ticket="([a-f0-9]{24}:[a-f0-9]{32})" for this turn only\.\n<\/mekugi-session-context>$/,
-      )?.[1];
-      if (replyText || thoughts.length > 0 || tools.length > 0 || receiptTicket) {
-        messages.push({
-          id: chosenRcid || `${rid || crypto.randomUUID()}:a`,
-          role: "assistant",
-          text: replyText,
-          thoughts: thoughts.length > 0 ? thoughts : undefined,
-          tools: tools.length > 0 ? tools : undefined,
-          receiptTicket,
-          steps: steps.length > 0 ? steps : undefined,
-        });
-      }
-    }
-    if (previews.length) {
-      // Prioritize recent turns. Leave room in the bridge's 16 MiB send
-      // queue for the transcript and preserve attachment order within a turn.
-      const signal = AbortSignal.timeout(8000);
-      let remaining = 8 << 20;
-      const jobs = previews.reverse().flatMap(({ message, sources }) =>
-        sources.map((source) => ({ message, source })),
-      );
-      for (let i = 0; i < jobs.length && remaining && !signal.aborted; i += 4) {
-        const batch = jobs.slice(i, i + 4);
-        const results = await Promise.all(batch.map(({ source }) =>
-          this.readMedia(source, "image", signal).catch(() => null),
-        ));
-        for (const [index, image] of results.entries()) {
-          if (!image || image.data.length > remaining) continue;
-          remaining -= image.data.length;
-          (batch[index]!.message.images ??= []).push(image);
-        }
-      }
-      for (const { message } of previews) {
-        if (!message.text && !message.images?.length) message.text = "[Image unavailable]";
-      }
-    }
-    return {
-      cid,
-      messages,
-      continuation: {
-        cid,
-        rid: lastRid,
-        rcid: lastRcid,
-        token: "",
-        turns: turns.length,
-        modelMode: model.mode,
-      },
-      updated: latestUpdated || Date.now(),
-    };
-  }
-
-  startRotation(intervalMs = 9 * 60_000): void {
-    this.stopRotation();
-    this.rotationActive = true;
-    const schedule = (delayMs: number) => {
-      if (!this.rotationActive) return;
-      this.rotationTimer = setTimeout(() => {
-        this.rotationTimer = null;
-        void this.rotateCookies()
-          .then((serverIntervalMs) => {
-            const nextMs = serverIntervalMs
-              ? Math.max(60_000, Math.min(intervalMs, serverIntervalMs))
-              : intervalMs;
-            schedule(nextMs);
-          })
-          .catch((err) => {
-            console.error("Gemini cookie rotation failed:", (err as Error).message);
-            schedule(intervalMs);
-          });
-      }, delayMs);
-    };
-    schedule(0);
-  }
-
-  stopRotation(): void {
-    this.rotationActive = false;
-    if (this.rotationTimer) {
-      clearTimeout(this.rotationTimer);
-      this.rotationTimer = null;
-    }
   }
 
   async rotateCookies(): Promise<number | null> {
@@ -1824,6 +1290,7 @@ export class GeminiWebClient implements Provider {
     bytes: Uint8Array<ArrayBuffer>,
     mimeType: string,
     filename?: string,
+    signal?: AbortSignal,
   ): Promise<GeminiUploadedAttachment> {
     const cleanMime = mimeType.trim() || "application/octet-stream";
     const ext = cleanMime.startsWith("image/") ? cleanMime.slice("image/".length).split("+")[0] || "png" : "bin";
@@ -1843,6 +1310,7 @@ export class GeminiWebClient implements Provider {
         referer: this.pageUrl("/"),
       },
       body: form,
+      signal,
     });
     if (!resp.ok) {
       throw new Error(`Gemini file upload failed (HTTP ${resp.status}).`);
@@ -1858,14 +1326,52 @@ export class GeminiWebClient implements Provider {
     };
   }
 
+  // Make the same local Markdown attachment as an ordinary Code Mode
+  // cell. The native session captures it for replay. Keep signed URLs
+  // and private video bytes out of both the transcript and the cursor.
+  private async stageVideo(source: string, target: MediaTarget, signal: AbortSignal) {
+    let url = new URL(source);
+    for (let hop = 0; hop < 4; hop++) {
+      if (url.origin !== "https://contribution.usercontent.google.com" || url.username || url.password) return;
+      url.searchParams.set("authuser", String(this.jar.authUser));
+      const response = await this.fetchWithCookies(url.href, { signal });
+      const location = response.headers.get("location");
+      if (response.status >= 300 && response.status < 400 && location) {
+        await response.body?.cancel();
+        url = new URL(location, url);
+        continue;
+      }
+      if (!response.ok || !response.body ||
+          response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "video/mp4" ||
+          Number(response.headers.get("content-length")) > target.limit) {
+        await response.body?.cancel();
+        return;
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > target.limit) return;
+        chunks.push(chunk);
+      }
+      if (!size) return;
+      const path = join(target.dir, `generated-${crypto.randomUUID()}.mp4`);
+      await writeFile(path, Buffer.concat(chunks), { flag: "wx", mode: 0o600, signal });
+      return pathToFileURL(path).href;
+    }
+  }
+
   async *stream(
     input: string,
     continuation: string | null,
     options?: {
       modelMode?: number;
+      media?: MediaTarget;
       onRetry?: (message: string, usage: GeminiUsageLimits | null) => void;
-      instructions?: string;
-      mentions?: ProviderMention[];
+      toolStarted?: () => boolean;
+      toolActivity?: ToolActivityTracker;
+      readIdleMs?: number;
+      noProgressMs?: number;
       attachments?: GeminiUploadedAttachment[];
       signal?: AbortSignal;
     },
@@ -1875,47 +1381,35 @@ export class GeminiWebClient implements Provider {
       ? bootstrap.defaultModel
       : bootstrap.models.find((m) => m.mode === options.modelMode);
     if (!selectedModel) throw new Error(`Gemini mode ${options?.modelMode} is unavailable.`);
-    let prev: GeminiContinuation | null = null;
-    if (continuation) {
-      try {
-        const parsed = JSON.parse(continuation) as Partial<GeminiContinuation>;
-        if (!parsed.cid || !parsed.rid) throw new StaleContinuation("Invalid continuation");
-        prev = {
-          cid: parsed.cid,
-          rid: parsed.rid,
-          rcid: parsed.rcid ?? "",
-          token: parsed.token ?? "",
-          turns: parsed.turns ?? 1,
-          modelMode: parsed.modelMode ?? selectedModel.mode,
-        };
-      } catch {
-        throw new StaleContinuation("Invalid saved Gemini Web continuation.");
-      }
-    }
-
-    const prompt = buildGeminiPrompt(input, options?.mentions);
-    const promptText = options?.instructions
-      ? `${prompt}${SESSION_CONTEXT_START}${options.instructions}${SESSION_CONTEXT_END}`
-      : prompt;
+    const prev = continuation ? JSON.parse(continuation) as GeminiContinuation : null;
+    if (prev && !prev.cid) throw new Error("Invalid Gemini Web cursor.");
     const signal = options?.signal;
     let unconfirmedRetries = 0;
     for (;;) {
       signal?.throwIfAborted();
-      // ACP cannot retract text, permissions, tools or draft mappings. Hold
-      // every event until the first model metadata identifies this attempt.
+      // Do not open the receipt route or publish a cursor for a downgraded model.
       const pending: ProviderEvent[] = [];
       let verified = false;
       let published = false;
       let toolStarted = false;
       try {
         const stream = this.streamProcessSession(
-          promptText, prev, this.bootstrap ?? bootstrap, selectedModel, options?.attachments, signal,
+          input, prev, this.bootstrap ?? bootstrap, selectedModel, options?.attachments, signal, options?.media, {
+            toolActivity: options?.toolActivity,
+            readIdleMs: options?.readIdleMs,
+            noProgressMs: options?.noProgressMs,
+          },
         );
         for await (const event of stream) {
           if (event.type === "model") {
             toolStarted ||= event.hasTool;
-            const media = /^(Nano Banana|Lyria)/.test(event.name);
-            if (!media && event.hash !== selectedModel.hash) {
+            // Ancillary media models don't identify the responding chat model.
+            if (/^(Nano Banana|Lyria)/.test(event.name)) continue;
+            const responding = this.bootstrap?.models.find((row) => row.mode === selectedModel.mode);
+            const expected = responding ?? selectedModel;
+            if (event.hash
+                ? event.hash !== expected.hash
+                : event.name.trim().toLowerCase() !== expected.displayName.trim().toLowerCase()) {
               throw new GeminiRetry(
                 `Gemini substituted ${event.name || "another model"} for ${selectedModel.displayName}.` +
                 (event.notice ? " " + event.notice : ""),
@@ -1924,6 +1418,7 @@ export class GeminiWebClient implements Provider {
             }
             if (verified) continue;
             verified = true;
+            yield { type: "ready" };
             if (pending.length) {
               published = true;
               yield* pending;
@@ -1941,7 +1436,7 @@ export class GeminiWebClient implements Provider {
         return;
       } catch (err) {
         if (!(err instanceof GeminiRetry)) throw err;
-        if (toolStarted) {
+        if (toolStarted || options?.toolStarted?.()) {
           throw new Error(`${err.message} Not retrying because a tool may have run.`);
         }
         if (published) throw err;
@@ -1974,6 +1469,12 @@ export class GeminiWebClient implements Provider {
     selectedModel: GeminiModel,
     attachments?: GeminiUploadedAttachment[],
     signal?: AbortSignal,
+    media?: MediaTarget,
+    watchdog?: {
+      toolActivity?: ToolActivityTracker;
+      readIdleMs?: number;
+      noProgressMs?: number;
+    },
   ): AsyncIterable<ProviderEvent | { type: "model"; hash: string; name: string; notice?: string; hasTool: boolean }> {
     if (!this.endpoints.processSessionUrl) {
       throw new Error("Gemini Web processSession endpoint is not configured.");
@@ -1992,7 +1493,19 @@ export class GeminiWebClient implements Provider {
       return this.channelRequest("POST", query, "count=0", false, signal);
     };
 
-    let openResp = await open();
+    // Only retry a failed empty handshake. Never resubmit a prompt POST.
+    const attempt = async () => {
+      try {
+        const response = await open();
+        if (response.status < 500) return response;
+        await response.body?.cancel();
+      } catch (error) {
+        if (signal?.aborted || !(error instanceof TypeError)) throw error;
+      }
+      await sleep(500, undefined, { signal });
+      return open();
+    };
+    let openResp = await attempt();
     // Refresh only the empty handshake. A poll can fail after Google has
     // accepted the prompt, even if no events reached the client yet.
     if ((openResp.status === 401 || openResp.status === 403) && !signal?.aborted) {
@@ -2096,10 +1609,11 @@ export class GeminiWebClient implements Provider {
       modelMode: selectedModel.mode,
     };
 
-    const tools = new Map<string, { callId: string; status: "in_progress" | "completed" }>();
     const seenCards = new Set<string>();
+    const videos = new Map<string, string>();
+    let videoAnswer = "";
+    let toolStarted = false;
     let lastText = "";
-    let candidateId: string | undefined;
     let lastThought = "";
     let lastContinuationKey = "";
     let receivedRid = false;
@@ -2108,15 +1622,22 @@ export class GeminiWebClient implements Provider {
     let sawTokenAfterDone = false;
     let finished = false;
     let timedOut = false;
+    let timedOutMs = 0;
+    let recovered: string | undefined;
     let doneAt = 0;
-    const STREAM_READ_IDLE_MS = 45_000;
+    const readIdleMs = watchdog?.readIdleMs ?? 45_000;
     // Neon can take over 90s to return a candidate while heartbeats continue.
-    const STREAM_NO_PROGRESS_MS = 240_000;
+    const noProgressMs = watchdog?.noProgressMs ?? 240_000;
     const POST_DONE_TOKEN_WAIT_MS = 2_500;
     let lastProgressAt = Date.now();
+    let toolActive = watchdog?.toolActivity?.isActive() ?? false;
+    const unsubscribeToolActivity = watchdog?.toolActivity?.subscribe((active) => {
+      toolActive = active;
+      lastProgressAt = Date.now();
+    });
 
     const readChunkWithTimeout = async (
-      reader: ReadableStreamDefaultReader<string>,
+      reader: ReadableStreamDefaultReader<Uint8Array>,
       timeoutMs: number,
     ) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -2135,9 +1656,15 @@ export class GeminiWebClient implements Provider {
     try {
       while (!finished && !signal?.aborted) {
         if (sendError) throw sendError;
-        if (Date.now() - lastProgressAt >= STREAM_NO_PROGRESS_MS) {
-          timedOut = true;
-          break;
+        if (toolActive) {
+          lastProgressAt = Date.now();
+        } else {
+          const elapsed = Date.now() - lastProgressAt;
+          if (elapsed >= noProgressMs) {
+            timedOut = true;
+            timedOutMs = elapsed;
+            break;
+          }
         }
         const pollQuery = `gsessionid=${channelEscape(gsessionid)}&VER=8&RID=rpc&SID=${channelEscape(sid)}&AID=${aid}&CI=0&TYPE=xmlhttp&zx=${channelZX()}&t=1`;
         let pollResp: Response;
@@ -2159,27 +1686,40 @@ export class GeminiWebClient implements Provider {
           throw new Error(`Gemini Web processSession stream failed (HTTP ${pollResp.status}).`);
         }
         if (!pollResp.body) break;
-        const reader = pollResp.body.pipeThrough(new TextDecoderStream()).getReader();
+        const reader = pollResp.body.getReader();
+        const decoder = new TextDecoder();
         let buf = "";
 
         try {
           while (!finished) {
+            if (toolActive) {
+              lastProgressAt = Date.now();
+            }
+            const remainingNoProgressMs = noProgressMs - (Date.now() - lastProgressAt);
             const timeoutMs = sawDone
               ? Math.max(100, POST_DONE_TOKEN_WAIT_MS - (Date.now() - doneAt))
-              : Math.min(STREAM_READ_IDLE_MS, Math.max(1000, STREAM_NO_PROGRESS_MS - (Date.now() - lastProgressAt)));
+              : toolActive
+                ? readIdleMs
+                : Math.min(readIdleMs, Math.max(1, remainingNoProgressMs));
             const readResult = await readChunkWithTimeout(reader, timeoutMs);
             if (readResult === "timeout") {
               if (sawDone) {
                 finished = true;
+              } else if (toolActive) {
+                lastProgressAt = Date.now();
               } else {
-                timedOut = true;
-                finished = true;
+                const elapsed = Date.now() - lastProgressAt;
+                if (elapsed >= noProgressMs) {
+                  timedOut = true;
+                  timedOutMs = elapsed;
+                  finished = true;
+                }
               }
               break;
             }
             const { done, value } = readResult;
             if (done) break;
-            buf += value;
+            buf += decoder.decode(value, { stream: true });
 
             while (!finished && buf.length > 0) {
               const trimmedStart = buf.replace(/^\s+/, "");
@@ -2208,10 +1748,10 @@ export class GeminiWebClient implements Provider {
                 if (!frame) continue;
 
                 lastProgressAt = Date.now();
-                if (frame.modelHash) {
+                if (frame.modelHash || frame.modelName) {
                   yield {
-                    type: "model", hash: frame.modelHash, name: frame.modelName ?? "",
-                    notice: frame.limitNotice, hasTool: !!frame.tool,
+                    type: "model", hash: frame.modelHash ?? "", name: frame.modelName ?? "",
+                    notice: frame.limitNotice, hasTool: !!frame.hasTool,
                   };
                 }
                 if (frame.cid) nextState.cid = frame.cid;
@@ -2223,23 +1763,13 @@ export class GeminiWebClient implements Provider {
                 if (frame.token) nextState.token = frame.token;
 
                 const contKey = `${nextState.cid}|${nextState.rid}|${nextState.rcid}|${nextState.token}`;
-                // A tool-only frame may still carry the preceding turn's
-                // saved continuation. Never use that RID for live hydration.
                 if (nextState.cid && (receivedRid || !prev) && contKey !== lastContinuationKey) {
                   lastContinuationKey = contKey;
-                  yield { type: "continuation", continuation: JSON.stringify(nextState) };
+                  yield { type: "cursor", cursor: JSON.stringify(nextState) };
                 }
-
-                if (frame.tool) {
-                  const { id, toolName, status } = frame.tool;
-                  const previous = tools.get(id);
-                  if (previous?.status !== status) {
-                    const callId = previous?.status === "in_progress"
-                      ? previous.callId
-                      : crypto.randomUUID();
-                    tools.set(id, { callId, status });
-                    yield { type: "tool", tool: { callId, toolName, status } };
-                  }
+                if (frame.hasTool && !toolStarted) {
+                  toolStarted = true;
+                  yield { type: "tool" };
                 }
 
                 if (frame.confirmation && !seenCards.has(frame.confirmation.cardUrl)) {
@@ -2255,25 +1785,21 @@ export class GeminiWebClient implements Provider {
                   if (delta) yield { type: "thought", text: delta };
                 }
 
+                for (const [id, url] of frame.videos ?? []) videos.set(id, url);
                 if (frame.text !== undefined) {
+                  videoAnswer = frame.text;
                   const cleaned = cleanGeminiMarkdown(frame.text);
                   // Gemini can send an error as a candidate, then repeat or revise
                   // it in the final frame. Don't publish it as an answer.
                   if (
-                    !lastText && !lastThought && !tools.size &&
+                    !lastText && !lastThought && !toolStarted &&
                     GENERIC_BACKEND_REJECTION_RE.test(cleaned.trim())
                   ) {
                     pendingRejectionText = cleaned.trim();
-                  } else {
-                    const switched = !!candidateId && !!frame.rcid && candidateId !== frame.rcid;
-                    candidateId = frame.rcid || candidateId;
-                    if (switched || cleaned !== lastText) {
-                      pendingRejectionText = "";
-                      const append = !switched && cleaned.startsWith(lastText);
-                      const text = append ? cleaned.slice(lastText.length) : cleaned;
-                      lastText = cleaned;
-                      yield { type: append ? "append" : "replace", text, candidateId };
-                    }
+                  } else if (cleaned !== lastText) {
+                    pendingRejectionText = "";
+                    lastText = cleaned;
+                    yield { type: "answer", text: cleaned };
                   }
                 }
 
@@ -2298,10 +1824,15 @@ export class GeminiWebClient implements Provider {
       }
       await sendPromise;
       if (sendError) throw sendError;
+      if (timedOut && receivedRid && !seenCards.size && !signal?.aborted) {
+        recovered = await this.completedAnswer(bootstrap, requestID, nextState, selectedModel, signal)
+          .catch(() => undefined);
+      }
     } catch (error) {
       // A rejected setup/prompt POST also aborts an in-progress poll read.
       throw sendError ?? error;
     } finally {
+      unsubscribeToolActivity?.();
       pollAbort.abort();
       if (signal) signal.removeEventListener("abort", onParentAbort);
       await disconnect();
@@ -2311,16 +1842,34 @@ export class GeminiWebClient implements Provider {
       const modelLabel = selectedModel.displayName || `mode ${selectedModel.mode}`;
       throw new Error(`Gemini Web rejected ${modelLabel} (${pendingRejectionText}).`);
     }
-    if (timedOut && !lastText && !lastThought) {
+    signal?.throwIfAborted();
+    if (recovered) {
+      videoAnswer = recovered;
+      const cleaned = cleanGeminiMarkdown(recovered);
+      if (cleaned !== lastText) yield { type: "answer", text: cleaned };
+    } else if (timedOut) {
       const modelLabel = selectedModel.displayName || `mode ${selectedModel.mode}`;
+      const waitedSeconds = Math.max(1, Math.round(timedOutMs / 1000));
       throw new Error(
-        `Gemini Web processSession stalled for ${modelLabel} (no response after ${Math.round(STREAM_NO_PROGRESS_MS / 1000)}s).`,
+        `Gemini Web processSession stalled for ${modelLabel} (no response after ${waitedSeconds}s).`,
       );
     }
     if (!nextState.cid) {
       throw new Error("Gemini Web processSession ended without a conversation ID.");
     }
-    yield { type: "done", continuation: JSON.stringify(nextState) };
+    if (media && videoAnswer && videos.size) {
+      const local = new Map<string, string>();
+      const timeout = AbortSignal.timeout(30_000);
+      const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      for (const [id, source] of videos) {
+        if (!videoAnswer.includes("/generated_video_content/" + id)) continue;
+        const url = await this.stageVideo(source, media, deadline).catch(() => undefined);
+        signal?.throwIfAborted();
+        if (url) local.set(id, url);
+      }
+      if (local.size) yield { type: "answer", text: cleanGeminiMarkdown(videoAnswer, local) };
+    }
+    yield { type: "done", cursor: JSON.stringify(nextState) };
   }
 }
 
@@ -2397,99 +1946,24 @@ export function parseUsageLimitsPayload(
   };
 }
 
-export function cleanGeminiMarkdown(text: string): string {
+export function cleanGeminiMarkdown(text: string, videos?: Map<string, string>): string {
   if (!text) return "";
   if (!text.includes("googleusercontent.com/")) return text;
   // Whitespace and URLs inside a code block are source, not citations.
   if (text.includes("```")) {
     return text.split(/(^[ ]{0,3}`{3,}[^\n]*\n[\s\S]*?(?:^[ ]{0,3}`{3,}[ \t]*$|(?![\s\S])))/m)
-      .map((part, i) => i % 2 ? part : stripCitationLinks(part)).join("");
+      .map((part, i) => i % 2 ? part : stripCitationLinks(part, videos)).join("");
   }
-  return stripCitationLinks(text).replace(/\n{3,}/g, "\n\n").trim();
+  return stripCitationLinks(text, videos).replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function stripCitationLinks(text: string): string {
+function stripCitationLinks(text: string, videos?: Map<string, string>): string {
   return text
     .replace(/https?:\/\/googleusercontent\.com\/generated_video_content\/(\d+)/g,
-      "![Generated video](gemini-video/$1.mp4)")
+      (_, id: string) => videos?.has(id) ? "![Generated video](" + videos.get(id) + ")" : "")
     .replace(/^[ \t]*https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[A-Za-z0-9_-]+[ \t]*$/gm, "")
     .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[A-Za-z0-9_-]+?\d+(?=[A-Z][a-z])/g, "")
     .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[^\s)\]]+/g, "");
-}
-
-function extractTurnSteps(
-  rawTurn: unknown[],
-  cand: unknown[] | undefined,
-  turnScope: string,
-): {
-  steps: GeminiConversationStep[];
-  thoughts: string[];
-  tools: GeminiConversationTool[];
-} {
-  const steps: GeminiConversationStep[] = [];
-  const thoughts: string[] = [];
-  const tools: GeminiConversationTool[] = [];
-  const seenCallIds = new Set<string>();
-  const rawSteps = valueAt(rawTurn, 3, 4);
-  if (Array.isArray(rawSteps)) {
-    let toolIndex = 0;
-    for (const rawStep of rawSteps) {
-      if (!Array.isArray(rawStep)) continue;
-      const payload = rawStep[12];
-      if (!Array.isArray(payload)) continue;
-      const thoughtText = typeof payload[3] === "string" ? payload[3].trim() : "";
-      if (thoughtText) {
-        thoughts.push(thoughtText);
-        steps.push({ type: "thought", text: thoughtText });
-      }
-      const toolEntries = payload[0];
-      if (Array.isArray(toolEntries)) {
-        for (const entry of toolEntries) {
-          if (!Array.isArray(entry)) continue;
-          const serverName = typeof entry[4] === "string" && entry[4].trim() ? entry[4].trim() : undefined;
-          const pair = Array.isArray(entry[7]) && Array.isArray(entry[7][0]) ? entry[7][0] : [];
-          const serverId = typeof pair[0] === "string" ? pair[0].trim() : "";
-          const rawToolName = typeof pair[1] === "string" && pair[1].trim() ? pair[1].trim() : "";
-          const toolName = rawToolName || serverName || serverId || "tool";
-          const rawCallId = typeof entry[9] === "string" && entry[9].trim() ? entry[9].trim() : "";
-          const callId = rawCallId || `${turnScope || "turn"}_tool_${toolIndex++}`;
-          if (seenCallIds.has(callId)) continue;
-          seenCallIds.add(callId);
-          const rawTs = rawStep[17];
-          let timestampMs: number | undefined;
-          if (typeof rawTs === "number" && Number.isFinite(rawTs) && rawTs > 0) {
-            timestampMs = rawTs > 1e14 ? Math.round(rawTs / 1000) : rawTs > 1e11 ? rawTs : rawTs * 1000;
-          } else if (Array.isArray(rawTs) && typeof rawTs[0] === "number" && rawTs[0] > 0) {
-            const nanos = typeof rawTs[1] === "number" ? rawTs[1] : 0;
-            timestampMs = rawTs[0] * 1000 + Math.round(nanos / 1e6);
-          }
-          const tool: GeminiConversationTool = {
-            callId,
-            toolName,
-            serverName,
-            args: {},
-            timestampMs,
-            status: "completed",
-          };
-          tools.push(tool);
-          steps.push({ type: "tool", tool });
-        }
-      }
-    }
-  }
-  if (thoughts.length === 0 && Array.isArray(cand)) {
-    const fallbackThoughts = valueAt(cand, 37, 0);
-    if (Array.isArray(fallbackThoughts)) {
-      for (const entry of fallbackThoughts) {
-        if (typeof entry === "string" && entry.trim()) {
-          const text = entry.trim();
-          thoughts.push(text);
-          steps.push({ type: "thought", text });
-        }
-      }
-    }
-  }
-  return { steps, thoughts, tools };
 }
 
 function tryParseLeadingJsonArray(text: string): { value: unknown[]; consumed: number } | null {
@@ -2520,43 +1994,6 @@ function tryParseLeadingJsonArray(text: string): { value: unknown[]; consumed: n
   return null;
 }
 
-const TOOL_HINT_RE = /^\[Use [^\]]+ for shell, files, and figures\]\s*/i;
-const WORKSPACE_HINT_RE = /^\[Workspace: [^\]]+\]\s*/i;
-
-export function prependWorkspaceContext(input: string, cwd?: string): string {
-  const trimmedCwd = (cwd ?? "").trim();
-  if (!trimmedCwd || input.includes(trimmedCwd)) return input;
-  return `[Workspace: ${trimmedCwd}]\n\n${input}`;
-}
-
-function buildGeminiPrompt(input: string, mentions?: ProviderMention[]): string {
-  if (!mentions?.length) return input;
-  const connectorNames: string[] = [];
-  const seen = new Set<string>();
-  for (const m of mentions) {
-    const id = (m.id ?? "").trim();
-    const name = (m.name ?? "").trim();
-    if (!name || id.startsWith("skill:")) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    connectorNames.push(name);
-  }
-  if (!connectorNames.length) return input;
-
-  // A typed @Connector in plain text is not a Gemini mention chip.
-  let normalized = input;
-  for (const name of connectorNames) {
-    const escaped = name.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
-    normalized = normalized.replace(new RegExp(`@${escaped}`, "gi"), name);
-  }
-
-  const lower = normalized.toLowerCase();
-  const missing = connectorNames.filter((name) => !lower.includes(name.toLowerCase()));
-  if (!missing.length) return normalized;
-  return `[Use ${missing.join(", ")} for shell, files, and figures]\n\n${normalized}`;
-}
-
 export function stripAutoContinueMarker(text: string): { text: string; continued: boolean } {
   const trimmedEnd = text.trimEnd();
   if (!trimmedEnd.endsWith(AUTO_CONTINUE_MARKER)) {
@@ -2583,29 +2020,4 @@ export function isAutoContinueTailPrefix(text: string): boolean {
     if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") return false;
   }
   return true;
-}
-
-export function isSyntheticAutoContinuePrompt(rawUserText: string): boolean {
-  const context = rawUserText.lastIndexOf(SESSION_CONTEXT_START);
-  if (context < 0 || !rawUserText.endsWith(SESSION_CONTEXT_END)) return false;
-  const body = rawUserText.slice(context + SESSION_CONTEXT_START.length, -SESSION_CONTEXT_END.length);
-  const firstLine = body.split("\n", 1)[0]?.trim();
-  return firstLine === AUTO_CONTINUE_CONTEXT_TAG && visibleGeminiPrompt(rawUserText) === AUTO_CONTINUE_PROMPT;
-}
-
-export function visibleGeminiPrompt(text: string): string {
-  let out = text.trim();
-  // Only the provider wire contains the context, never the ACP transcript.
-  const context = out.lastIndexOf(SESSION_CONTEXT_START);
-  if (context >= 0 && out.endsWith(SESSION_CONTEXT_END)) {
-    out = out.slice(0, context);
-  }
-  while (true) {
-    const next = out
-      .replace(TOOL_HINT_RE, "")
-      .replace(WORKSPACE_HINT_RE, "")
-      .trim();
-    if (next === out) return out;
-    out = next;
-  }
 }

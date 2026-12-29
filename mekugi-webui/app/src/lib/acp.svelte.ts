@@ -68,75 +68,17 @@ export interface AcpDraftTextAttachment {
   source?: string;
 }
 
-export interface AcpUsageWindow {
-  usedPercent: number;
-  remainingPercent: number;
-  resetsAt?: string;
-}
-
-export interface AcpGeminiUsageLimits {
-  fiveHour?: AcpUsageWindow;
-  weekly?: AcpUsageWindow;
-  useOverageAiCredits?: boolean;
-  fetchedAt?: number;
-}
-
-export interface AcpGeminiAccountInfo {
-  id: string;
-  email: string;
-  connected: boolean;
-  devboxMcp?: { id: string; name: string };
-  usage?: AcpGeminiUsageLimits | null;
-  error?: string;
-}
-
-export interface AcpAgentAuthDetails {
-  email?: string;
-  devboxMcp?: { id: string; name: string };
-  defaultAccountId?: string;
-  accounts?: AcpGeminiAccountInfo[];
-}
-
-export function selectBestGeminiAccount(
-  accounts: readonly AcpGeminiAccountInfo[] | undefined,
-): AcpGeminiAccountInfo | undefined {
-  if (!accounts?.length) return undefined;
-  let best: AcpGeminiAccountInfo | undefined;
-  let bestCombined = -1;
-  let bestFive = -1;
-  let bestWeekly = -1;
-  for (const acc of accounts) {
-    if (!acc.connected) continue;
-    const five = acc.usage?.fiveHour?.remainingPercent ?? 100;
-    const weekly = acc.usage?.weekly?.remainingPercent ?? 100;
-    const combined = five + weekly;
-    if (
-      !best ||
-      combined > bestCombined ||
-      (combined === bestCombined && five > bestFive) ||
-      (combined === bestCombined && five === bestFive && weekly > bestWeekly)
-    ) {
-      best = acc;
-      bestCombined = combined;
-      bestFive = five;
-      bestWeekly = weekly;
-    }
-  }
-  return best;
-}
-
 export interface AcpListedRow {
   key: string;
   stateId: string;
   owner: Machine;
   agentId: string;
   agentLabel: string;
-  agentKind: "agy" | "gemini" | "acp";
+  agentKind: "agy" | "acp";
   sessionId: string;
   thread: Listed;
   pinned?: boolean;
   wakeAt?: number;
-  listedRunning?: boolean;
 }
 
 export class AcpThreadActions {
@@ -176,7 +118,7 @@ export class AcpThreadActions {
   }
 
   get localRename() {
-    return this.agentKind !== "gemini" && !this.sessionCapabilities?.setTitle;
+    return !this.sessionCapabilities?.setTitle;
   }
 
   get canRename() {
@@ -191,7 +133,7 @@ export class AcpThreadActions {
   }
 
   get canFork() {
-    return this.agentKind !== "gemini" && !!this.sessionCapabilities?.fork;
+    return !!this.sessionCapabilities?.fork;
   }
 
   async fork() {
@@ -209,7 +151,7 @@ export class AcpThreadActions {
     return this.fixture?.agentLabel ?? this.agentInfo?.label ?? "Antigravity";
   }
 
-  get agentKind(): "agy" | "gemini" | "acp" {
+  get agentKind(): "agy" | "acp" {
     return this.fixture?.agentKind ?? this.agentInfo?.kind ?? "agy";
   }
 }
@@ -349,14 +291,10 @@ export class AcpSessionState {
   loadingEarlier = $state(false);
   runtimeActivity = $state<string | undefined>();
   runtimeWorking = $state(false);
-  listedRunning = $state(false);
 
   get working(): boolean {
     return (
-      this.activeTurn ||
-      this.listedRunning ||
-      this.runtimeWorking ||
-      this.subagents.some((s) => s.state === "working")
+      this.activeTurn || this.runtimeWorking || this.subagents.some((s) => s.state === "working")
     );
   }
   subagents = $state.raw<AcpSessionSubagent[]>([]);
@@ -390,7 +328,6 @@ export class AcpMachineState {
   figures = new SvelteMap<string, AcpFigureState>();
   agentUsage = new SvelteMap<string, AcpAgentQuotaSnapshot>();
   agentUsageLoading = $state(false);
-  agentAuthDetails = new SvelteMap<string, AcpAgentAuthDetails>();
   // Remember latest advertised configOptions/models/modes per agent for NewThread pickers.
   agentConfigHints = new SvelteMap<
     string,
@@ -433,108 +370,6 @@ export class AcpMachineState {
   get readyAgents(): AcpAgentInfo[] {
     if (this.connection !== "open") return [];
     return this.agents.filter((agent) => agent.ready);
-  }
-
-  get selectableAgents(): AcpAgentInfo[] {
-    if (this.connection !== "open") return [];
-    return this.agents.filter((agent) => agent.ready || agent.kind === "gemini");
-  }
-
-  #storeAuthDetails(agentId: string, result: Record<string, unknown> | undefined): void {
-    if (!result) return;
-    if (result.authenticated === false) {
-      this.agentAuthDetails.delete(agentId);
-      return;
-    }
-    const email = typeof result.email === "string" && result.email ? result.email : undefined;
-    const rawMcp =
-      result.devboxMcp && typeof result.devboxMcp === "object"
-        ? (result.devboxMcp as { id?: unknown; name?: unknown })
-        : undefined;
-    const devboxMcp =
-      rawMcp && typeof rawMcp.id === "string" && typeof rawMcp.name === "string"
-        ? { id: rawMcp.id, name: rawMcp.name }
-        : undefined;
-    const defaultAccountId =
-      typeof result.defaultAccountId === "string" && result.defaultAccountId
-        ? result.defaultAccountId
-        : undefined;
-    const rawAccounts = Array.isArray(result.accounts) ? result.accounts : undefined;
-    const accounts: AcpGeminiAccountInfo[] | undefined = rawAccounts
-      ?.filter((a): a is Record<string, unknown> => Boolean(a) && typeof a === "object")
-      .map((a) => {
-        const mcp =
-          a.devboxMcp && typeof a.devboxMcp === "object"
-            ? (a.devboxMcp as { id?: unknown; name?: unknown })
-            : undefined;
-        return {
-          id: typeof a.id === "string" ? a.id : "",
-          email: typeof a.email === "string" ? a.email : "",
-          connected: a.connected === true,
-          ...(mcp && typeof mcp.id === "string" && typeof mcp.name === "string"
-            ? { devboxMcp: { id: mcp.id, name: mcp.name } }
-            : {}),
-          usage: (a.usage as AcpGeminiUsageLimits | null | undefined) ?? null,
-          ...(typeof a.error === "string" && a.error ? { error: a.error } : {}),
-        };
-      })
-      .filter((a) => Boolean(a.id));
-    if (email || devboxMcp || accounts?.length) {
-      this.agentAuthDetails.set(agentId, { email, devboxMcp, defaultAccountId, accounts });
-    }
-  }
-
-  async authenticateAgent(
-    agentId: string,
-    params: Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
-    const result = await this.#connector.request<Record<string, unknown>>("authenticate", {
-      agentId,
-      ...params,
-    });
-    this.#storeAuthDetails(agentId, result);
-    const list = await this.#connector.request<{ agents?: AcpAgentInfo[] }>("bridge/agents/list");
-    if (Array.isArray(list.agents)) {
-      this.agents = list.agents;
-    }
-    void this.refreshSessions(true);
-    void this.ensureCatalog(agentId);
-    return result;
-  }
-
-  async refreshAgentAuthStatus(
-    agentId: string,
-    refreshUsage = false,
-  ): Promise<AcpAgentAuthDetails | undefined> {
-    try {
-      const result = await this.#connector.request<Record<string, unknown>>("authenticate", {
-        agentId,
-        statusOnly: true,
-        ...(refreshUsage ? { refreshUsage: true } : {}),
-      });
-      this.#storeAuthDetails(agentId, result);
-      return this.agentAuthDetails.get(agentId);
-    } catch {
-      return this.agentAuthDetails.get(agentId);
-    }
-  }
-
-  async clearAgentAuth(agentId: string, accountId?: string): Promise<void> {
-    const result = await this.#connector.request<Record<string, unknown>>("authenticate", {
-      agentId,
-      clear: true,
-      ...(accountId ? { accountId } : {}),
-    });
-    if (accountId && result?.authenticated === true) {
-      this.#storeAuthDetails(agentId, result);
-    } else {
-      this.agentAuthDetails.delete(agentId);
-    }
-    const list = await this.#connector.request<{ agents?: AcpAgentInfo[] }>("bridge/agents/list");
-    if (Array.isArray(list.agents)) {
-      this.agents = list.agents;
-    }
-    void this.refreshSessions(true);
   }
 
   agent(agentId: string): AcpAgentInfo | undefined {
@@ -612,7 +447,7 @@ export class AcpMachineState {
   }
 
   #hasQuotaAgents(): boolean {
-    return this.agents.some((agent) => agent.kind === "agy" || agent.kind === "gemini");
+    return this.agents.some((agent) => agent.kind === "agy");
   }
 
   #clearUsagePollTimer(): void {
@@ -723,7 +558,6 @@ export class AcpMachineState {
         cwd: initial?.cwd ?? existingRow?.thread.workspace,
         updatedAt: initial?.updatedAt ?? existingRow?.thread.updated,
       });
-      session.listedRunning = !!existingRow?.listedRunning;
       this.sessions.set(key, session);
     } else {
       if (initial?.title && !session.title) session.title = initial.title;
@@ -775,10 +609,6 @@ export class AcpMachineState {
     const nextRows = this.rows.filter((row) => row.agentId !== agent.id);
     const seen = new Set<string>();
     for (const summary of result.sessions ?? []) {
-      const alias = summary["_meta"]?.remoteCid;
-      if (agent.kind === "gemini" && alias) {
-        this.#redirectAlias(agent.id, alias, summary.sessionId);
-      }
       const row = this.#summaryToRow(agent, summary, prevByKey);
       if (!seen.has(row.key)) {
         seen.add(row.key);
@@ -806,23 +636,6 @@ export class AcpMachineState {
     this.rows = nextRows;
   }
 
-  #redirectAlias(agentId: string, cid: string, draft: string): void {
-    if (!cid.startsWith("c_") || !draft.startsWith("gemini-draft:")) return;
-    const key = acpSessionKey(agentId, cid);
-    const alias = this.sessions.get(key);
-    if (alias) {
-      const target = this.getOrCreateSession(agentId, draft);
-      if (!target.draftText) target.draftText = alias.draftText;
-      if (!target.draftImages.length) target.draftImages = alias.draftImages;
-      this.sessions.delete(key);
-      this.#attachRefs.delete(key);
-      this.rows = this.rows.filter((row) => row.key !== this.#rowKey(agentId, cid));
-    }
-    if (view.machine === this.machine.id && view.acpAgent === agentId && view.acpSession === cid) {
-      selectAcp(this.machine.id, agentId, draft, true);
-    }
-  }
-
   #rowKey(agentId: string, sessionId: string): string {
     return `acp:${this.machine.id.length}:${this.machine.id}:${agentId}:${sessionId}`;
   }
@@ -835,26 +648,16 @@ export class AcpMachineState {
     const key = this.#rowKey(agent.id, summary.sessionId);
     const prev = prevByKey.get(key);
     const active = this.sessions.get(acpSessionKey(agent.id, summary.sessionId));
-    // Gemini publishes generated titles through session/list, not session/update.
     const title = summary.title?.trim() || active?.title || prev?.thread.title;
-    if (agent.kind === "gemini" && active && title) active.title = title;
     const parsedUpdated = parseAcpTimestamp(summary.updatedAt);
     const updated = Math.max(parsedUpdated ?? 0, prev?.thread.updated ?? 0, active?.updatedAt ?? 0);
     const meta = summary["_meta"];
-    const listedRunning = agent.kind === "gemini" && meta?.running === true;
-    if (active) {
-      const wasRunning = active.listedRunning;
-      active.listedRunning = listedRunning;
-      // A remote provider turn has no local turn/ended notification.
-      if (wasRunning && !active.working && active.attached) void this.#refreshSnapshot(active);
-    }
     return this.#buildRow(agent, {
       sessionId: summary.sessionId,
       cwd: summary.cwd || active?.cwd || prev?.thread.workspace,
       title,
       updatedAt: updated || undefined,
       running: meta?.running,
-      listedRunning,
       pinned: meta?.pinned === true ? true : undefined,
     });
   }
@@ -867,7 +670,6 @@ export class AcpMachineState {
       title?: string;
       updatedAt?: number;
       running?: boolean;
-      listedRunning?: boolean;
       waiting?: number;
       pinned?: boolean;
     },
@@ -877,8 +679,7 @@ export class AcpMachineState {
       summary.waiting !== undefined
         ? summary.waiting || undefined
         : active?.projection.pendingPermissions.length || undefined;
-    const listedRunning = summary.listedRunning ?? active?.listedRunning;
-    const running = !!(summary.running || listedRunning || active?.working);
+    const running = !!(summary.running || active?.working);
     const stateId = acpThreadStateId(agent.id, summary.sessionId);
     return {
       key: this.#rowKey(agent.id, summary.sessionId),
@@ -889,7 +690,6 @@ export class AcpMachineState {
       agentKind: agent.kind,
       sessionId: summary.sessionId,
       pinned: summary.pinned || undefined,
-      listedRunning,
       thread: {
         id: stateId,
         title: summary.title || undefined,
@@ -932,7 +732,6 @@ export class AcpMachineState {
       cwd: patch?.cwd ?? active?.cwd ?? existing?.thread.workspace,
       updatedAt: updated || undefined,
       running: patch?.running ?? active?.working ?? existing?.thread.status.running,
-      listedRunning: active?.listedRunning ?? existing?.listedRunning,
       waiting: patch?.waiting,
       pinned: existing?.pinned,
     });
@@ -1006,7 +805,7 @@ export class AcpMachineState {
           this.agentCatalogErrors.delete(incoming.id);
           void this.ensureCatalog(incoming.id);
           void this.refreshSessions(true);
-          if (incoming.kind === "agy" || incoming.kind === "gemini") {
+          if (incoming.kind === "agy") {
             void this.refreshUsage(false);
             this.#startUsagePolling();
           }
@@ -1289,17 +1088,7 @@ export class AcpMachineState {
         }),
       ]);
       if (connection !== this.#connectionRevision) return session;
-      if (
-        agent?.kind === "gemini" &&
-        sessionId.startsWith("c_") &&
-        snap?.sessionId?.startsWith("gemini-draft:")
-      ) {
-        this.#redirectAlias(agentId, sessionId, snap.sessionId);
-        sessionId = snap.sessionId;
-        session = this.getOrCreateSession(agentId, sessionId);
-      } else if (this.sessions.get(loadKey) !== session) {
-        return session;
-      }
+      if (this.sessions.get(loadKey) !== session) return session;
       const snapItems = projection.snapshotItemsToProjectedItems(snap?.items ?? []);
       const preserveOptimistic =
         snapItems.length === 0 &&
@@ -1333,11 +1122,7 @@ export class AcpMachineState {
       let proj: AcpProjectionState = {
         ...createAcpProjectionState(),
         items,
-        // Gemini bridge snapshots can still carry the first prompt after naming.
-        title:
-          (agent?.kind === "gemini" ? session.title : undefined) ??
-          snap?.title ??
-          session.projection.title,
+        title: snap?.title ?? session.projection.title,
         modes: snap?.modes ?? session.projection.modes,
         models: snap?.models ?? session.projection.models,
         configOptions: snap?.configOptions ?? session.projection.configOptions,
@@ -1469,7 +1254,6 @@ export class AcpMachineState {
     session.activeTurn = false;
     session.activeTurnId = undefined;
     session.turnStartedAt = undefined;
-    session.listedRunning = false;
     session.runtimeWorking = false;
     session.runtimeActivity = undefined;
     this.#detachIfIdle(session);
@@ -1810,8 +1594,6 @@ export class AcpMachineState {
       textAttachments?: AcpDraftTextAttachment[];
       files?: AcpContentBlock[];
       modeId?: string;
-      accountId?: string;
-      geminiContext?: boolean;
       configSelections?: Record<string, string>;
     },
   ): Promise<{ sessionId: string } | { error: string }> {
@@ -1820,14 +1602,9 @@ export class AcpMachineState {
         agentId,
         cwd,
         mcpServers: [],
-        ...(options?.geminiContext === false ? { geminiContext: false } : {}),
-        ...(options?.accountId ? { accountId: options.accountId } : {}),
       });
       if (!created?.sessionId) {
         return { error: "ACP agent did not return a session ID." };
-      }
-      if (options?.geminiContext === false && created.geminiContext !== false) {
-        return { error: "Update the Gemini connector to start a chat without Mekugi context." };
       }
       const sessionId = created.sessionId;
       const now = Date.now();
@@ -1888,8 +1665,7 @@ export class AcpMachineState {
   localTitle(agentId: string, alias: string | undefined) {
     if (!alias) return;
     const agent = this.agent(agentId);
-    if (agent && agent.kind !== "gemini" && !agent.agentCapabilities?.sessionCapabilities?.setTitle)
-      return alias;
+    if (agent && !agent.agentCapabilities?.sessionCapabilities?.setTitle) return alias;
   }
 
   async forkSession(
@@ -1927,8 +1703,6 @@ export class AcpMachineState {
       // List-only clients are not subscribed to session_info_update.
       const key = this.#rowKey(agentId, sessionId);
       const saved = result?.title ?? title;
-      const active = this.sessions.get(acpSessionKey(agentId, sessionId));
-      if (active && this.agent(agentId)?.kind === "gemini") active.title = saved;
       if (this.rows.some((row) => row.key === key))
         this.upsertListing(agentId, sessionId, { title: saved });
     } catch (error) {
@@ -1943,9 +1717,6 @@ export class AcpMachineState {
       this.sessions.delete(key);
       const rowKey = this.#rowKey(agentId, sessionId);
       this.rows = this.rows.filter((r) => r.key !== rowKey);
-      const stateId = acpThreadStateId(agentId, sessionId);
-      if (this.agent(agentId)?.kind === "gemini")
-        void hub.forgetThreadState(this.machine.id, stateId);
       if (
         view.machine === this.machine.id &&
         view.acpAgent === agentId &&

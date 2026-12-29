@@ -789,6 +789,15 @@ pub(super) fn record_code_mode_figure_use(
 /// Publish transcript media without copying image payloads into notifications.
 #[tracing::instrument(skip_all)]
 async fn emit_media_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
+    // The out-of-band wait route needs the typed cell ID, never parsed stdout.
+    if let RuntimeResponse::Yielded { cell_id, .. } = response
+        && exec.turn.config.model_provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+    {
+        exec.turn.extension_data.insert(crate::gemini::Yielded(
+            call_id.to_owned(),
+            cell_id.to_string(),
+        ));
+    }
     exec.session
         .feature_history
         .script(&exec.turn.sub_id, response);

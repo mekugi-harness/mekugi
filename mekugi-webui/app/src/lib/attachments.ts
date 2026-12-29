@@ -201,6 +201,16 @@ export function attachmentOffsets(text: string, label: string): number[] {
   return offsets;
 }
 
+export function skillOffset(text: string, token: string, at?: number): number | undefined {
+  const offsets = at === undefined ? attachmentOffsets(text, token) : [at];
+  return offsets.find(
+    (start) =>
+      text.startsWith(token, start) &&
+      (start === 0 || /\s/.test(text[start - 1])) &&
+      !/[\w:-]/.test(text[start + token.length] ?? ""),
+  );
+}
+
 export function attachmentRanges(text: string, items: PendingAttachment[]) {
   return items.flatMap((item) => {
     const label = attachmentPlaceholder(item);

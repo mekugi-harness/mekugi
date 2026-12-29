@@ -10,7 +10,7 @@
   import { acp, listedActions, type AcpListedRow } from "./acp.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import type { Listed } from "./protocol";
-  import { projectLabels, workspaceGroups } from "./listings";
+  import { nativeBackend, providerKey, projectLabels, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
   import SidebarUsage from "./SidebarUsage.svelte";
   import { buildSidebarUsageState, type SidebarUsageState } from "./usage";
@@ -90,7 +90,7 @@
       stateId: row.thread.id,
       owner: row.owner,
       thread: row.thread,
-      backend: { kind: "mekugi", label: "Mekugi" },
+      backend: nativeBackend(row.thread),
     }));
     const acpRows: UnifiedRow[] = acp.listedRows(scopeMachines).map((row) => ({
       key: row.key,
@@ -107,8 +107,8 @@
   const providers = $derived.by(() => {
     const map = new Map<string, { id: string; label: string; count: number }>();
     for (const item of threads) {
-      const id = item.acp ? `acp:${item.acp.agentId}` : "mekugi";
-      const label = item.acp ? item.acp.agentLabel : "Mekugi";
+      const id = providerKey(item);
+      const label = item.backend.label;
       const existing = map.get(id);
       if (existing) existing.count += 1;
       else map.set(id, { id, label, count: 1 });
@@ -121,11 +121,7 @@
     }
   });
   const filteredThreads = $derived(
-    provider === "all"
-      ? threads
-      : threads.filter((item) =>
-          provider === "mekugi" ? !item.acp : `acp:${item.acp?.agentId}` === provider,
-        ),
+    provider === "all" ? threads : threads.filter((item) => providerKey(item) === provider),
   );
   const SIDEBAR_PAGE_SIZE = 50;
   let visibleLimit = $state(SIDEBAR_PAGE_SIZE);

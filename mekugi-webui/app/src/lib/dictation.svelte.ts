@@ -17,13 +17,8 @@ const unavailable = "Could not record. Check microphone access and try again.";
 function targetKey(target: DictationTarget | undefined): string {
   if (!target) return "";
   if ("thread" in target) return `thread:${target.thread}`;
-  if ("agentId" in target) {
-    if ("sessionId" in target && target.sessionId)
-      return `gemini-session:${target.agentId}:${target.sessionId}`;
-    if ("accountId" in target && target.accountId)
-      return `gemini-account:${target.agentId}:${target.accountId}`;
-    return `agy:${target.agentId}`;
-  }
+  if ("geminiAccountId" in target) return `gemini-account:${target.geminiAccountId}`;
+  if ("agentId" in target) return `agy:${target.agentId}`;
   return `profile:${target.profile ?? ""}`;
 }
 
@@ -109,7 +104,13 @@ export class Dictation {
   }
 
   cancel(error = "") {
-    if (error && this.editor && this.editor.value !== this.text) {
+    // Preserve a partial on any Gemini failure, including a Stop timeout.
+    // Explicit cancel and target changes still discard the recording.
+    const target = error && this.text ? this.target() : undefined;
+    const partial =
+      target && "geminiAccountId" in target ? (this.editor?.value ?? this.text) : undefined;
+    const caret = this.editor?.selectionStart;
+    if (error && partial === undefined && this.editor && this.editor.value !== this.text) {
       error += " Your edits: " + this.editor.value;
     }
     this.#takeWarm()?.close();
@@ -134,6 +135,7 @@ export class Dictation {
     this.seconds = 0;
     this.text = "";
     this.error = error;
+    if (partial) this.insert(partial, false, caret);
   }
 
   // Meter the same 16 kHz PCM that goes to the provider, in 50 ms bars.
@@ -172,6 +174,7 @@ export class Dictation {
       this.#warm ||
       !target ||
       "agentId" in target ||
+      "geminiAccountId" in target ||
       !window.isSecureContext ||
       !navigator.mediaDevices?.getUserMedia
     )

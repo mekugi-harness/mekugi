@@ -282,6 +282,10 @@ class NativeRunnerTests(unittest.TestCase):
         usage = patch.object(build.shutil, "disk_usage", return_value=SimpleNamespace(free=8 * 1024**3))
         usage.start()
         self.addCleanup(usage.stop)
+        self.enterContext(patch.object(
+            build, "_bundle_gemini",
+            side_effect=lambda dst: (dst / "gemini-web.ts").write_bytes(b"fixture"),
+        ))
 
     def test_replace_read_only_binaries_after_both_copies_succeed(self):
         binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]

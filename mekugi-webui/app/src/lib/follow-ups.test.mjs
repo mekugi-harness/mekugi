@@ -77,6 +77,18 @@ test("Gemini keeps separate prompts and labels and never interprets Mekugi marku
 
 const project = (items, status = "completed") => buildFeed([{ id: "t", status, items }]).entries[1];
 
+test("native Gemini offers ride the same feed through streaming and replay", () => {
+  const item = { type: "agentMessage", id: "a", phase: "final_answer", text: "Done\n" + gemini };
+  const turn = { id: "t", status: "inProgress", items: [item] };
+  const feed = (live) =>
+    buildFeed([turn], "chat", new Set(live ? ["a"] : []), [], { modelProvider: "gemini-web" });
+  assert.equal(feed(true).entries[1].text, "Done");
+  assert.equal(feed(true).latestFollowUp, undefined);
+  turn.status = "completed";
+  assert.equal(feed(false).latestFollowUp.followUps.actions[1].query, "Run again");
+  assert.equal(buildFeed([turn]).entries[1].text, item.text);
+});
+
 test("only the last eligible assistant reply in a completed turn projects actions", () => {
   const item = { type: "agentMessage", id: "a", text: "Done\n" + frame };
   assert.equal(project([item]).text, "Done");
@@ -114,7 +126,7 @@ test("answering a question in the same turn retires actions without exposing XML
 
 test("ACP projection excludes tools, unfinished output and unrelated agents", () => {
   let state = appendAcpUserMessage(createAcpProjectionState(), "Investigate the crash.");
-  const text = "Answer\n" + gemini;
+  const text = "Answer\n" + frame;
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "tool_call",
     toolCallId: "notice",
@@ -127,7 +139,7 @@ test("ACP projection excludes tools, unfinished output and unrelated agents", ()
       args: { message: text },
     },
   });
-  const projectAcp = (agent = "gemini") =>
+  const projectAcp = (agent = "agy") =>
     projectAcpTranscript(state, {}, undefined, "chat", undefined, agent).entries;
   assert.equal(projectAcp().at(-1).followUps, undefined);
   state = applyAcpSessionUpdate(state, {
@@ -138,7 +150,6 @@ test("ACP projection excludes tools, unfinished output and unrelated agents", ()
   assert.equal(projectAcp().at(-1).followUps, undefined);
   state = finalizeAcpStreaming(state);
   assert.equal(projectAcp().at(-1).followUps.actions.length, 2);
-  assert.equal(projectAcp("agy").at(-1).text, text);
   assert.equal(projectAcp("acp").at(-1).text, text);
 });
 
@@ -151,24 +162,19 @@ const projectActions = (state, agent = "agy") =>
   projectAcpTranscript(state, {}, undefined, "chat", undefined, agent).entries;
 
 test("a tool after an ACP reply retires the offer without exposing its frame", () => {
-  for (const [agent, trailer] of [
-    ["agy", frame],
-    ["gemini", gemini],
-  ]) {
-    const reply = assistant(createAcpProjectionState(), "Checked.\n" + trailer);
-    const tool = applyAcpSessionUpdate(reply, {
-      sessionUpdate: "tool_call",
-      toolCallId: "verify",
-      title: "git log",
-      status: "completed",
-    });
-    for (const state of [tool, finalizeAcpStreaming(assistant(tool, "Verified."))]) {
-      const [first] = projectActions(state, agent);
-      assert.equal(first.text, "Checked.");
-      assert.equal(first.followUps, undefined);
-    }
-    assert.equal(projectActions(tool, "acp")[0].text, "Checked.\n" + trailer);
+  const reply = assistant(createAcpProjectionState(), "Checked.\n" + frame);
+  const tool = applyAcpSessionUpdate(reply, {
+    sessionUpdate: "tool_call",
+    toolCallId: "verify",
+    title: "git log",
+    status: "completed",
+  });
+  for (const state of [tool, finalizeAcpStreaming(assistant(tool, "Verified."))]) {
+    const [first] = projectActions(state);
+    assert.equal(first.text, "Checked.");
+    assert.equal(first.followUps, undefined);
   }
+  assert.equal(projectActions(tool, "acp")[0].text, "Checked.\n" + frame);
 });
 
 test("AGY validates the whole reply before splitting out figures and reuses settled actions", () => {
@@ -183,10 +189,6 @@ test("AGY validates the whole reply before splitting out figures and reuses sett
   assert.equal(choices.actions[0].query, "Deploy to staging");
   const next = assistant(appendAcpUserMessage(settled, "More."), "Next reply");
   assert.equal(projectActions(next).find((entry) => entry.followUps)?.followUps, choices);
-  assert.equal(
-    projectActions(next, "gemini").find((entry) => entry.followUps),
-    undefined,
-  );
   const duplicate = assistant(createAcpProjectionState(), prose + frame + "\n" + prose + frame);
   assert.equal(projectActions(finalizeAcpStreaming(duplicate)).at(-1).followUps, undefined);
 });

@@ -85,6 +85,7 @@ impl CodeModeExecuteHandler {
             .config
             .code_mode
             .tool_input_schema_max_bytes;
+        let allow_deadline_pause = allows_cell_deadline_pause(&exec.turn.config.model_provider_id);
         let mut enabled_tools = Vec::with_capacity(self.nested_tool_specs.len());
         for (spec, cached_runtime, pauses_cell_deadline) in &self.nested_tool_specs {
             let mut definitions = prepare_code_mode_tool_definitions(
@@ -93,7 +94,7 @@ impl CodeModeExecuteHandler {
                 code_mode_input_schema_max_bytes,
                 self.catalog_format,
             );
-            if *pauses_cell_deadline {
+            if allow_deadline_pause && *pauses_cell_deadline {
                 for definition in definitions.to_mut() {
                     definition.pauses_cell_deadline = true;
                 }
@@ -321,6 +322,13 @@ impl CoreToolRuntime for CodeModeExecuteHandler {
     }
 }
 
+// Gemini Web invokes exec through Devbox MCP, which has a hard tool
+// deadline. Keep the cell yield timer running so long shell commands
+// yield a cell_id instead of hitting MCP DEADLINE_EXCEEDED.
+fn allows_cell_deadline_pause(model_provider_id: &str) -> bool {
+    model_provider_id != codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+}
+
 pub(super) const MAX_PREVIEW_SOURCE_BYTES: usize = 256 << 10;
 
 #[derive(Default)]
@@ -346,5 +354,17 @@ impl ToolArgumentDiffConsumer for CodeModeInputPreview {
             offset,
             delta: diff.to_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allows_cell_deadline_pause;
+    use codex_model_provider_info::GEMINI_WEB_PROVIDER_ID;
+
+    #[test]
+    fn gemini_web_disables_cell_deadline_pauses() {
+        assert!(!allows_cell_deadline_pause(GEMINI_WEB_PROVIDER_ID));
+        assert!(allows_cell_deadline_pause("openai"));
     }
 }

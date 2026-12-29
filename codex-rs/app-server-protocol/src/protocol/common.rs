@@ -3467,6 +3467,7 @@ mod tests {
             response: v2::ThreadStartResponse {
                 disabled_plugin_ids: Vec::new(),
                 thread: v2::Thread {
+                    capabilities: None,
                     originator: None,
                     environments: None,
                     id: "67e55044-10b1-426f-9247-bb680e5fe0c8".to_string(),
@@ -3563,6 +3564,7 @@ mod tests {
                     "cliVersion": "0.0.0",
                     "originator": null,
                     "source": "exec",
+                    "capabilities": null,
                     "canAcceptDirectInput": null,
                     "threadSource": null,
                     "agentNickname": null,
@@ -3876,6 +3878,7 @@ mod tests {
                     "includeHidden": null,
                     "profile": null,
                     "modelProvider": null,
+                    "geminiAccountId": null,
                     "threadId": null
                 }
             }),

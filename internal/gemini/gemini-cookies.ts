@@ -473,33 +473,19 @@ export class MultiAccountCookieStore {
     });
   }
 
-  upsertAccount(account: StoredGeminiAccount): Promise<void> {
-    const snapshot = cloneStoredAccount(account);
+  upsertAccounts(...accounts: StoredGeminiAccount[]): Promise<void> {
+    const updates = accounts.map(cloneStoredAccount);
     return this.serial.run(async () => {
       await this.ensureLoaded();
-      const normEmail = snapshot.email.trim().toLowerCase();
-      this.memory = this.memory.filter((existing) => {
-        if (existing.id === snapshot.id) return false;
-        if (normEmail && existing.email.trim().toLowerCase() === normEmail) return false;
-        if (existing.id === "legacy" && snapshot.id !== "legacy") return false;
-        return true;
-      });
-      this.memory.push(snapshot);
-      await this.persist();
-    });
-  }
-
-  updateAccountState(id: string, state: CookieState): Promise<void> {
-    const snapshot = cloneCookieState(state);
-    return this.serial.run(async () => {
-      await this.ensureLoaded();
-      const idx = this.memory.findIndex((a) => a.id === id);
-      if (idx < 0) return;
-      this.memory[idx] = {
-        ...this.memory[idx]!,
-        state: snapshot,
-        updatedAt: Date.now(),
-      };
+      for (const snapshot of updates) {
+        const normEmail = snapshot.email.trim().toLowerCase();
+        this.memory = this.memory.filter((existing) => {
+          if (existing.id === snapshot.id) return false;
+          if (normEmail && existing.email.trim().toLowerCase() === normEmail) return false;
+          return existing.id !== "legacy" || snapshot.id === "legacy";
+        });
+        this.memory.push(snapshot);
+      }
       await this.persist();
     });
   }

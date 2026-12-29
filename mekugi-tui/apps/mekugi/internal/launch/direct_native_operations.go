@@ -359,6 +359,10 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 		verb = "/approval"
 	}
 	c.mu.Lock()
+	if !c.supportsCommandLocked(verb) {
+		c.mu.Unlock()
+		return fmt.Errorf("%s is unavailable for this provider", verb)
+	}
 	if len(c.hookReviews) != 0 && (verb == "/oneoff" || verb == "/btw" || verb == "/compact") {
 		c.mu.Unlock()
 		return errHookReviewPending

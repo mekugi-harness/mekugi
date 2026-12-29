@@ -912,6 +912,19 @@ impl ConfigManager {
             .as_ref()
             .is_some_and(|family| family.overrides("model_provider"))
             || (typesafe_overrides.family.is_some() && requested_provider.is_some());
+        let gemini = codex_model_provider_info::GEMINI_WEB_PROVIDER_ID;
+        if saved_provider.is_some()
+            && (saved_provider == Some(gemini) || requested_provider.as_deref() == Some(gemini))
+            && (family_provider
+                || requested_provider
+                    .as_deref()
+                    .is_some_and(|p| Some(p) != saved_provider))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Cannot change the provider on a Gemini Web conversation.",
+            ));
+        }
         // A newly admitted family can select a different route on cold resume.
         let saved_provider = saved_provider.filter(|_| !family_provider);
         if let Some(saved) = saved_provider {

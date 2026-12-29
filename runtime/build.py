@@ -22,7 +22,7 @@ import tempfile
 CODEX = Path(__file__).resolve().parent.parent
 RUST = CODEX / "codex-rs"
 STAGED_IDENTITY_FILE = ".staged-identity"
-STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8")
+STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "internal/gemini", "scripts/codex_package", "third_party/v8")
 FORK_LIB_PACKAGES = ("codex-models-manager", "codex-features", "codex-prompts")
 CORE_LIB_TEST_FILTERS = ("context_sources::tests", "mekugi_guidance::tests")
 # Own test target so the runtime selection does not compile the whole `all` suite.
@@ -462,15 +462,26 @@ def _run_nextest_with_runtime_env(
             )
 
 
+def _bundle_gemini(output: Path) -> None:
+    subprocess.run(
+        [
+            "bun", "build", "internal/gemini/runner.ts", "--target", "bun",
+            "--outfile", str(output / "gemini-web.ts"),
+        ],
+        cwd=CODEX, check=True, stdout=subprocess.DEVNULL,
+    )
+
+
 def _stage_binaries(source: Path, output: Path, binaries: list[tuple[str, str]]) -> None:
     # Copy both before publishing. Replacing each file works even when the
     # previous executable is read-only or running.
     with tempfile.TemporaryDirectory(dir=output) as directory:
         stage = Path(directory)
+        _bundle_gemini(stage)
         for _, binary in binaries:
             shutil.copy2(source / binary, stage / binary)
-        for _, binary in binaries:
-            (stage / binary).replace(output / binary)
+        for asset in stage.iterdir():
+            asset.replace(output / asset.name)
 
 
 def main():
@@ -543,7 +554,7 @@ def main():
     spec = TARGET_SPECS[target]
     binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
     output = args.output.resolve()
-    staged_names = {*(binary for _, binary in binaries), "mekugi-models.json"}
+    staged_names = {*(binary for _, binary in binaries), "mekugi-models.json", "gemini-web.ts"}
     env = dict(os.environ)
     release_configs = _release_configs(args.action, profile, args.profile, env)
     # run() forwards explicit LTO separately. Include it in both stamp paths.
@@ -562,7 +573,7 @@ def main():
         env["STABLE_GIT_COMMIT"] = revision
         staged_configs += ("STABLE_GIT_COMMIT=" + revision,)
     if args.reuse_staged:
-        required = [*(binary for _, binary in binaries), "mekugi-models.json"]
+        required = sorted(staged_names)
         missing = [name for name in required if not (output / name).is_file() or (output / name).stat().st_size == 0]
         if missing:
             raise RuntimeError(
@@ -920,7 +931,8 @@ def package_archive(archive: Path, output: Path, binaries, is_linux: bool, revis
     with tarfile.open(archive, "w:gz") as bundle:
         for _, binary in binaries:
             bundle.add(output / binary, arcname=binary)
-        bundle.add(output / "mekugi-models.json", arcname="mekugi-models.json")
+        for name in ("mekugi-models.json", "gemini-web.ts"):
+            bundle.add(output / name, arcname=name)
         for name in ("LICENSE", "NOTICE"):
             bundle.add(CODEX / name, arcname=name)
         bundle.add(RUST / "app-server-protocol/schema", arcname="protocol")

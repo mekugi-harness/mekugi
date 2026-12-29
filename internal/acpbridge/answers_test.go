@@ -16,7 +16,7 @@ func answerTestBridge(t *testing.T, bin string) (*Bridge, sessionKey, *sessionSt
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.Close() })
-	key := sessionKey{"gemini", "test"}
+	key := sessionKey{"acp", "test"}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	client := &wsClient{ctx: ctx, cancel: cancel, notifyCh: make(chan struct{}, 1)}

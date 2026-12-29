@@ -12,6 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import net from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
+import { subprotocol } from "../mekugi-webui/app/src/lib/protocol";
 
 export const TOOL_ITEM_TYPES = new Set([
   "commandExecution",
@@ -820,16 +821,22 @@ interface Transport {
   onerror?: (err: Error) => void;
 }
 
+function viaConnector(opts: SmokeOptions): boolean {
+  return !!opts.url && new URL(opts.url).pathname.endsWith("/api/control");
+}
+
 async function openTransport(opts: SmokeOptions): Promise<Transport> {
   if (opts.url) {
     const headers: Record<string, string> = {};
-    if (opts.tokenFile) {
+    if (opts.tokenFile && !viaConnector(opts)) {
       headers.Authorization = `Bearer ${readFileSync(opts.tokenFile, "utf8").trim()}`;
     }
     const wsOpts: Record<string, unknown> = { headers };
     if (opts.subprotocol) wsOpts.protocols = [opts.subprotocol];
     return await new Promise<Transport>((resolvePromise, rejectPromise) => {
-      const ws = new WebSocket(opts.url!, wsOpts as unknown as string[]);
+      const ws = viaConnector(opts)
+        ? new WebSocket(opts.url!, opts.subprotocol ?? subprotocol)
+        : new WebSocket(opts.url!, wsOpts as unknown as string[]);
       let settled = false;
       const transport: Transport = {
         send: (text) => ws.send(text),
@@ -979,11 +986,15 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
   let reasoningTextDeltas = 0;
   let turnStatus: string | undefined;
   let turnError: string | undefined;
+  let turnTimeout: ReturnType<typeof setTimeout> | undefined;
 
   try {
     await rpc.request("initialize", {
       clientInfo: { name: "mekugi-preview-gemini-smoke", version: "0.1.0" },
       capabilities: { experimentalApi: true },
+      ...(viaConnector(opts) && opts.tokenFile
+        ? { token: readFileSync(opts.tokenFile, "utf8").trim() }
+        : {}),
     });
     rpc.notify("initialized");
 
@@ -1001,7 +1012,7 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
     threadId = thread.id;
 
     const turnDone = new Promise<void>((resolveDone, rejectDone) => {
-      const timer = setTimeout(() => {
+      turnTimeout = setTimeout(() => {
         rejectDone(new Error(`turn did not complete within ${opts.timeoutSec}s`));
       }, opts.timeoutSec * 1000);
 
@@ -1036,7 +1047,7 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
           if (typeof errObj?.message === "string" && errObj.message) {
             turnError = errObj.message;
           }
-          clearTimeout(timer);
+          clearTimeout(turnTimeout);
           resolveDone();
         }
       });
@@ -1044,7 +1055,7 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
 
     const promptText =
       opts.prompt ??
-      `Run a read-only shell command to echo "${nonce}" (using your shell or code execution tool), then reply with ONLY that exact token "${nonce}".`;
+      `Use Mekugi Devbox to run the shell command echo "${nonce}" in the selected project, then reply with ONLY that exact token.`;
 
     const turnResp = await rpc.request("turn/start", {
       threadId,
@@ -1136,6 +1147,7 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
       },
     );
   } finally {
+    clearTimeout(turnTimeout);
     rpc.close();
   }
 }

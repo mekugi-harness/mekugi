@@ -18,7 +18,8 @@
     ThreadPresetsListResponse,
   } from "./protocol";
   import { PERSISTENT_EFFORT, persistentModels } from "./persistent";
-  import { SLASH_COMMANDS, type SelectedSkill } from "./semantic.svelte";
+  import { GEMINI_WEB, type Session } from "./protocol";
+  import { SLASH_COMMANDS, supportsCommand, type SelectedSkill } from "./semantic.svelte";
   import { newIdentity } from "./transport";
 
   let {
@@ -31,6 +32,8 @@
     models,
     presetsAvailable = false,
     presetSlots,
+    geminiDraft = false,
+    session,
     acpMode = false,
     acpCommands,
     acpSearchFiles,
@@ -52,6 +55,8 @@
     models?: Model[];
     presetsAvailable?: boolean;
     presetSlots?: ThreadPresetsListResponse["presets"];
+    geminiDraft?: boolean;
+    session?: Session;
     acpMode?: boolean;
     acpCommands?: readonly AcpAvailableCommand[];
     acpSearchFiles?: (query: string, signal: AbortSignal) => Promise<string[]>;
@@ -173,7 +178,7 @@
   });
   $effect(() => {
     const target = completionTarget;
-    if (target?.kind !== "@" || !target.query || !searchThread) {
+    if (target?.kind !== "@" || (acpMode && !target.query) || !searchThread) {
       fileChoices = undefined;
       return;
     }
@@ -274,6 +279,8 @@
               };
             })
           : SLASH_COMMANDS.flatMap<Omit<CompletionChoice, "start" | "end">>((c) => {
+              if (!supportsCommand(c.name, geminiDraft ? { modelProvider: GEMINI_WEB } : session))
+                return [];
               if (c.name === "/persistent") {
                 const active = effort === PERSISTENT_EFFORT;
                 if (!active && models && !persistentModels(models).length) return [];
@@ -441,7 +448,7 @@
       ? "Choose a workspace"
       : !searchThread
         ? "Type a path to attach"
-        : !completionTarget.query
+        : acpMode && !completionTarget.query
           ? "Type to search for files"
           : !fileChoices
             ? "Searching…"

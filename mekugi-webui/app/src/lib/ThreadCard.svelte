@@ -168,6 +168,7 @@
         placement="sidebar"
         {...actions}
         id={thread.id}
+        native={thread}
         title={name}
         available={!!href}
       />

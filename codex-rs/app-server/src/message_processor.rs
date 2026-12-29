@@ -1759,6 +1759,7 @@ impl MessageProcessor {
                     .files
                     .into_iter()
                     .map(|result| result.path)
+                    .filter(|path| !path.is_empty())
                     .collect();
                 Ok(Some(
                     codex_app_server_protocol::ThreadFileSearchResponse { paths }.into(),

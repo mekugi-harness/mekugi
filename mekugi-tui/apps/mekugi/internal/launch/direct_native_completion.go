@@ -64,6 +64,26 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/reload", Description: "Restart Mekugi from installed binaries; app-server too when idle"},
 }
 
+// Use the native Thread.capabilities keys for both typed and offered commands.
+// Omitted restrictions keep the ordinary Codex command set.
+func (c *directNativeConnection) supportsCommandLocked(verb string) bool {
+	switch verb {
+	case "/fork":
+		return c.capabilities == nil || c.capabilities["fork"]
+	case "/oneoff", "/btw":
+		return c.capabilities == nil || c.capabilities["fork"] && c.capabilities["sideThread"]
+	case "/rewind":
+		return c.capabilities == nil || c.capabilities["revert"]
+	case "/compact":
+		return c.capabilities == nil || c.capabilities["reset"]
+	case "/predictions", "/tier":
+		return c.modelProvider != geminiWebProvider
+	case "/effort", "/reasoning", "/persistent":
+		return c.modelProvider != geminiWebProvider || c.sideThread != "" && c.sideThread == c.inputThread
+	}
+	return true
+}
+
 // slashCommandsForState returns the commands completion offers for the active thread state.
 func slashCommandsForState(mainThread, effort string, models []directWireModel, modelsLoaded bool) []completion.Choice {
 	choices := make([]completion.Choice, 0, len(directSlashCommands))
@@ -363,6 +383,11 @@ func (c *directNativeConnection) handleCompletion(ctx context.Context, in sessio
 	}
 	if target.Kind == '@' && threadID != cmp.Or(c.inputThread, c.mainThread) {
 		return
+	}
+	if target.Kind == '/' {
+		choices = slices.DeleteFunc(choices, func(choice completion.Choice) bool {
+			return !c.supportsCommandLocked(choice.Name)
+		})
 	}
 	if len(choices) == 0 {
 		c.completionTarget = conversation.EditorTarget{}

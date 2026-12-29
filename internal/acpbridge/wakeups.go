@@ -484,9 +484,7 @@ func (b *Bridge) overlaySessionList(agentID string, raw jsontext.Value) jsontext
 		return raw
 	}
 	changed := false
-	var managedChanged bool
 	b.mu.Lock()
-	agent := b.agents[agentID]
 	for i := range sessions {
 		var sid string
 		if json.Unmarshal(sessions[i]["sessionId"], &sid) != nil || sid == "" {
@@ -494,24 +492,11 @@ func (b *Bridge) overlaySessionList(agentID string, raw jsontext.Value) jsontext
 		}
 		key := sessionKey{agentID: agentID, sessionID: sid}
 		sess := b.sessions[key]
-		active := sess != nil && sess.activeTurn
-		draft := agent != nil && agent.cfg.Kind == "gemini" && strings.HasPrefix(sid, "gemini-draft:")
-		var meta map[string]jsontext.Value
-		if rawMeta := sessions[i]["_meta"]; (active || draft) && len(rawMeta) != 0 {
-			_ = json.Unmarshal(rawMeta, &meta)
-		}
-		if draft {
-			var cid string
-			if json.Unmarshal(meta["remoteCid"], &cid) == nil && strings.HasPrefix(cid, "c_") {
-				alias := sessionKey{agentID: agentID, sessionID: cid}
-				if ts, exists := b.managedSessions[alias]; exists {
-					b.managedSessions[key] = max(ts, b.managedSessions[key])
-					delete(b.managedSessions, alias)
-					managedChanged = true
-				}
+		if sess != nil && sess.activeTurn {
+			var meta map[string]jsontext.Value
+			if raw := sessions[i]["_meta"]; len(raw) != 0 {
+				_ = json.Unmarshal(raw, &meta)
 			}
-		}
-		if active {
 			if meta == nil {
 				meta = make(map[string]jsontext.Value)
 			}
@@ -534,12 +519,7 @@ func (b *Bridge) overlaySessionList(agentID string, raw jsontext.Value) jsontext
 			}
 		}
 	}
-	var managed []managedSessionRecord
-	if managedChanged {
-		managed = b.snapshotManagedSessionsLocked()
-	}
 	b.mu.Unlock()
-	b.persistManagedSessions(managed)
 	if !changed {
 		return raw
 	}

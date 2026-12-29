@@ -239,10 +239,24 @@ pub struct ThreadSectionAppearance {
     pub color: Option<String>,
 }
 
+/// Provider restrictions, independent of whether the thread is currently busy.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadCapabilities {
+    pub reset: bool,
+    pub rollback: bool,
+    pub revert: bool,
+    pub fork: bool,
+    pub side_thread: bool,
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct Thread {
+    /// Null means no additional provider restrictions.
+    pub capabilities: Option<ThreadCapabilities>,
     /// Identifier for this thread. Codex-generated thread IDs are UUIDv7.
     pub id: String,
     /// Current environments for a loaded thread, in priority order, primary first.
@@ -365,6 +379,7 @@ pub struct Thread {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadCompatibility {
+    capabilities: Option<ThreadCapabilities>,
     id: String,
     #[serde(default)]
     environments: Option<Vec<ThreadEnvironment>>,
@@ -422,6 +437,7 @@ impl<'de> Deserialize<'de> for Thread {
     {
         let thread = ThreadCompatibility::deserialize(deserializer)?;
         Ok(Self {
+            capabilities: thread.capabilities,
             id: thread.id,
             environments: thread.environments,
             extra: thread.extra,

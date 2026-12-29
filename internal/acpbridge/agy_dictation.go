@@ -255,9 +255,9 @@ func (b *Bridge) ServeDictation(ctx context.Context, agentID string, conn *webso
 }
 
 func (d agyDaemon) sendAudio(ctx context.Context, transport *http.Transport, id string, conn *websocket.Conn, stopping chan<- struct{}) error {
-	var recording pcmRecording
+	var recording controlapi.PCMRecording
 	for {
-		frame, err := recording.read(ctx, conn)
+		frame, err := recording.Read(ctx, conn)
 		if err != nil {
 			return errAgyDictation
 		}
@@ -266,14 +266,14 @@ func (d agyDaemon) sendAudio(ctx context.Context, transport *http.Transport, id 
 			_, err = d.audioRPC(ctx, transport, "EndAudioSession", struct {
 				ID   string `json:"sessionId"`
 				Last int    `json:"lastSequenceNumber"`
-			}{id, recording.frames - 1})
+			}{id, recording.Frames - 1})
 			return err
 		}
 		_, err = d.audioRPC(ctx, transport, "SendAudioChunk", struct {
 			ID   string `json:"sessionId"`
 			Data []byte `json:"data"`
 			Seq  int    `json:"sequenceNumber"`
-		}{id, frame.Audio, recording.frames - 1})
+		}{id, frame.Audio, recording.Frames - 1})
 		if err != nil {
 			return err
 		}

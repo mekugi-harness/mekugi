@@ -137,26 +137,29 @@ pub(crate) fn build_context_breakdown(
     }
 
     let raw_total: i64 = raw_buckets.iter().copied().fold(0i64, i64::saturating_add);
-    let (scaled_buckets, used_tokens, estimated, scale_num, scale_den) =
-        if input.active_context_tokens > 0 {
-            if raw_total > 0 {
-                let scaled = scale_buckets_exact(&raw_buckets, input.active_context_tokens);
-                (
-                    scaled,
-                    input.active_context_tokens,
-                    false,
-                    input.active_context_tokens,
-                    raw_total,
-                )
-            } else {
-                let mut fallback = [0i64; 8];
-                fallback[category_index(ContextBreakdownCategoryId::SystemInstructions)] =
-                    input.active_context_tokens;
-                (fallback, input.active_context_tokens, false, 1, 1)
-            }
+    let estimated = input.active_context_tokens <= 0
+        || input
+            .history
+            .token_info()
+            .is_some_and(|info| info.last_usage_estimated);
+    let (scaled_buckets, used_tokens, scale_num, scale_den) = if input.active_context_tokens > 0 {
+        if raw_total > 0 {
+            let scaled = scale_buckets_exact(&raw_buckets, input.active_context_tokens);
+            (
+                scaled,
+                input.active_context_tokens,
+                input.active_context_tokens,
+                raw_total,
+            )
         } else {
-            (raw_buckets, raw_total, true, 1, 1)
-        };
+            let mut fallback = [0i64; 8];
+            fallback[category_index(ContextBreakdownCategoryId::SystemInstructions)] =
+                input.active_context_tokens;
+            (fallback, input.active_context_tokens, 1, 1)
+        }
+    } else {
+        (raw_buckets, raw_total, 1, 1)
+    };
 
     let mut categories = Vec::with_capacity(ACTIVE_CATEGORIES.len() + 1);
     for (idx, (id, label)) in ACTIVE_CATEGORIES.iter().enumerate() {
