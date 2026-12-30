@@ -25,6 +25,7 @@ use codex_model_provider::SharedModelProvider;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
+use codex_protocol::config_types::TrustLevel;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
@@ -38,8 +39,9 @@ use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::sandbox::SandboxOverride;
 use codex_protocol::turn_input::CyberAccessProgram;
 use codex_skills_extension::HostSkillsSnapshot;
+use codex_skills_extension::ManagedSkillsAuthority;
+use codex_skills_extension::ManagedSkillsTrust;
 use codex_skills_extension::SkillLoadOutcome;
-use codex_skills_extension::TrustedManagedSkillsWorkspace;
 use codex_utils_path_uri::PathUri;
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -963,9 +965,7 @@ impl Session {
         ));
         extension_data.insert(skills_snapshot);
         let original_config = &session_configuration.original_config_do_not_use;
-        if original_config.active_project.is_trusted() {
-            extension_data.insert(TrustedManagedSkillsWorkspace(original_config.cwd.clone()));
-        }
+        extension_data.insert(managed_skills_trust_for_config(original_config));
         TurnContext {
             sub_id,
             trace_id: None,
@@ -1413,4 +1413,20 @@ impl Session {
         let state = self.state.lock().await;
         state.session_configuration.clone()
     }
+}
+
+fn managed_skills_trust_for_config(config: &Config) -> ManagedSkillsTrust {
+    let project_trust = crate::config::LocalProjectTrust::from_config(config);
+    ManagedSkillsTrust::new(move |cwd| {
+        let project_trust = project_trust.clone();
+        Box::pin(async move {
+            if project_trust.trust_level_for(&cwd).await == Some(TrustLevel::Trusted) {
+                ManagedSkillsAuthority::Trusted
+            } else if project_trust.started_trusted() {
+                ManagedSkillsAuthority::InventoryOnly
+            } else {
+                ManagedSkillsAuthority::Disabled
+            }
+        })
+    })
 }

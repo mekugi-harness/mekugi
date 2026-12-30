@@ -1,5 +1,6 @@
+use std::future::Future;
 use std::path::Path;
-use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
@@ -10,8 +11,39 @@ use skills_mgr::Error;
 use skills_mgr::SkillsManager;
 use tokio::sync::OnceCell;
 
-/// The original local workspace whose project configuration the host explicitly trusts.
-pub struct TrustedManagedSkillsWorkspace(pub AbsolutePathBuf);
+type TrustAuthorityFuture = Pin<Box<dyn Future<Output = ManagedSkillsAuthority> + Send>>;
+
+/// Read-only authority for managed `skills-mgr` discovery at a local directory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ManagedSkillsAuthority {
+    /// Destination is explicitly trusted: evaluate process-free and command predicates.
+    Trusted,
+    /// Destination is not trusted, but the session already uses managed discovery:
+    /// allow process-free inventory without executing external commands.
+    InventoryOnly,
+    /// Neither startup nor destination is trusted: keep stock discovery and deny commands.
+    Disabled,
+}
+
+/// Evaluates read-only local project trust for managed `skills-mgr` discovery across `cd(path)`.
+#[derive(Clone)]
+pub struct ManagedSkillsTrust {
+    evaluator: Arc<dyn Fn(AbsolutePathBuf) -> TrustAuthorityFuture + Send + Sync>,
+}
+
+impl ManagedSkillsTrust {
+    pub fn new(
+        evaluator: impl Fn(AbsolutePathBuf) -> TrustAuthorityFuture + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            evaluator: Arc::new(evaluator),
+        }
+    }
+
+    pub async fn authority(&self, cwd: AbsolutePathBuf) -> ManagedSkillsAuthority {
+        (self.evaluator)(cwd).await
+    }
+}
 
 pub(crate) struct ManagedHostCatalog;
 
@@ -49,8 +81,9 @@ alone do not block routine work.";
 
 /// The optional local inventory shared by accepted sources and host catalog rendering.
 pub struct ManagedSkills {
-    project: PathBuf,
-    trusted: Option<Arc<TrustedManagedSkillsWorkspace>>,
+    project: AbsolutePathBuf,
+    trust: Option<Arc<ManagedSkillsTrust>>,
+    authority: OnceCell<ManagedSkillsAuthority>,
     reader: OnceCell<Result<(Arc<SkillsManager>, bool), String>>,
     catalog: OnceCell<Result<String, String>>,
 }
@@ -79,7 +112,7 @@ impl ManagedSkills {
             return None;
         }
         #[allow(deprecated)]
-        let project = environment.cwd.to_abs_path().ok()?.into();
+        let project = environment.cwd.to_abs_path().ok()?;
         if let Some(current) = turn.get::<Self>()
             && current.project == project
         {
@@ -87,7 +120,8 @@ impl ManagedSkills {
         }
         let skills = Arc::new(Self {
             project,
-            trusted: turn.get::<TrustedManagedSkillsWorkspace>(),
+            trust: turn.get::<ManagedSkillsTrust>(),
+            authority: OnceCell::new(),
             reader: OnceCell::new(),
             catalog: OnceCell::new(),
         });
@@ -95,14 +129,26 @@ impl ManagedSkills {
         Some(skills)
     }
 
-    async fn reader(&self) -> Result<&(Arc<SkillsManager>, bool), String> {
-        self.reader
+    #[tracing::instrument(skip_all)]
+    async fn authority(&self) -> ManagedSkillsAuthority {
+        *self
+            .authority
             .get_or_init(|| async {
-                let project = self.project.clone();
-                let inventory_only = self
-                    .trusted
-                    .as_ref()
-                    .is_some_and(|trusted| project != trusted.0.as_path());
+                match &self.trust {
+                    Some(trust) => trust.authority(self.project.clone()).await,
+                    None => ManagedSkillsAuthority::Disabled,
+                }
+            })
+            .await
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn reader(&self) -> Result<&(Arc<SkillsManager>, bool), String> {
+        let authority = self.authority().await;
+        self.reader
+            .get_or_init(|| async move {
+                let project = self.project.to_path_buf();
+                let inventory_only = authority != ManagedSkillsAuthority::Trusted;
                 tokio::task::spawn_blocking(move || {
                     let manager = SkillsManager::for_project(project)?.with_strict_discovery();
                     let manager = if inventory_only {
@@ -156,8 +202,9 @@ impl ManagedSkills {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn catalog(&self) -> Result<Option<&str>, String> {
-        if self.trusted.is_none() {
+    pub(crate) async fn catalog(&self, allow_inventory_only: bool) -> Result<Option<&str>, String> {
+        let authority = self.authority().await;
+        if authority == ManagedSkillsAuthority::Disabled && !allow_inventory_only {
             return Ok(None);
         }
         let (manager, enabled) = self.reader().await?;

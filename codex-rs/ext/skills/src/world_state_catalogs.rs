@@ -525,8 +525,13 @@ pub(crate) async fn render_world_state_sections(
         .and_then(|environment| {
             crate::ManagedSkills::for_turn(context.input.turn_store, environment)
         });
+    let previous_host_skills = context
+        .input
+        .previous_world_state
+        .and_then(|state| state.get(crate::world_state::HOST_SKILLS_WORLD_STATE_ID));
+    let previous_managed = previous_host_skills.is_some_and(|snapshot| snapshot["managed"] == true);
     let managed = match &manager {
-        Some(manager) => match manager.catalog().await {
+        Some(manager) => match manager.catalog(previous_managed).await {
             Ok(catalog) => catalog,
             Err(message) => {
                 (context.warning_emitter)(message);
