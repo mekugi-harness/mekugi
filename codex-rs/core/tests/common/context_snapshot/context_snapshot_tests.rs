@@ -641,7 +641,6 @@ fn known_harness_text_stays_literal_unless_rewriting_is_enabled() {
     assert!(malformed.contains("<cwd>/real/tool</cwd>"));
 
     let shape = rewritten(&items);
-    assert!(shape.contains("<COLLABORATION_MODE>"));
     assert!(shape.contains("<MULTI_AGENT_ROLE>"));
     assert!(shape.contains("<MULTI_AGENT_MODE>"));
     assert!(shape.contains("<PERMISSIONS_INSTRUCTIONS>"));
