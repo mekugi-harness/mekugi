@@ -160,7 +160,7 @@ func runFakeACPServer() {
 					})
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 
-				case "session/load":
+				case "session/load", "session/resume":
 					var p struct {
 						SessionID string `json:"sessionId"`
 					}
@@ -874,6 +874,40 @@ EOF
 	}
 	if strings.Contains(loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_facts>") {
 		t.Fatalf("session/load should not inject environment_facts: %q", loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
+	}
+
+	// session/resume also merges mcpServers and _meta.antigravity
+	resumeResp := client.call("session/resume", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"cwd":       "/tmp",
+	})
+	if resumeResp.Error != nil {
+		t.Fatalf("session/resume error: %+v", resumeResp.Error)
+	}
+	var resumeOut struct {
+		Loaded     bool `json:"loaded"`
+		EchoParams struct {
+			MCPServers []MCPServerConfig `json:"mcpServers"`
+			Meta       struct {
+				Antigravity struct {
+					SystemPrompt struct {
+						Append string `json:"append"`
+					} `json:"systemPrompt"`
+					AutoReview *bool `json:"autoReview"`
+				} `json:"antigravity"`
+			} `json:"_meta"`
+		} `json:"echoParams"`
+	}
+	if err := json.Unmarshal(resumeResp.Result, &resumeOut); err != nil {
+		t.Fatalf("unmarshal session/resume: %v", err)
+	}
+	if !resumeOut.Loaded || len(resumeOut.EchoParams.MCPServers) != 1 || resumeOut.EchoParams.MCPServers[0].Name != "mekugi-devbox" ||
+		resumeOut.EchoParams.Meta.Antigravity.AutoReview == nil || !*resumeOut.EchoParams.Meta.Antigravity.AutoReview {
+		t.Fatalf("unexpected session/resume merge: %+v", resumeOut)
+	}
+	if strings.Contains(resumeOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_facts>") {
+		t.Fatalf("session/resume should not inject environment_facts: %q", resumeOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
 	}
 
 	// session/prompt streaming session/update notifications with agentId injected

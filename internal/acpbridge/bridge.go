@@ -820,7 +820,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		}
 	}
 	var pendingOwnerID string
-	if startedHere || msg.Method == "session/load" {
+	if startedHere || msg.Method == "session/load" || msg.Method == "session/resume" {
 		if startedHere {
 			pendingOwnerID = newPendingMCPSessionOwner()
 		}
