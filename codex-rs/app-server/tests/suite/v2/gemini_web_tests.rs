@@ -5,6 +5,7 @@ use anyhow::Context;
 use anyhow::Result;
 use app_test_support::TestAppServer;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ServerRequest;
 use codex_code_mode::devbox::Call;
 use codex_utils_cargo_bin::write_executable;
 use pretty_assertions::assert_eq;
@@ -13,6 +14,8 @@ use serde_json::json;
 use tempfile::TempDir;
 use tokio::time::timeout;
 use uuid::Uuid;
+
+use super::mcp_tool::start_mcp_server_with_tools;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -102,6 +105,100 @@ async fn send(app: &mut TestAppServer, thread: &str, text: &str) -> Result<()> {
     .await?;
     let completed = notification(app, "turn/completed").await?;
     assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_mcp_is_deferred_filtered_and_approved_by_the_native_turn() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    let (url, server) = start_mcp_server_with_tools(
+        &["echo_tool", "hidden_tool"],
+        /*sensitive_action*/ None,
+    )
+    .await?;
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("suspend"), "")?;
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            r#"
+approval_policy = "on-request"
+[features]
+tool_call_mcp_elicitation = false
+[mcp_servers.project]
+url = "{url}/mcp"
+required = true
+enabled_tools = ["echo_tool"]
+default_tools_approval_mode = "prompt"
+"#,
+        ),
+    )?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({"cwd":home, "modelProvider":"gemini-web"}),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    rpc(
+        &mut app,
+        "turn/start",
+        json!({"threadId":thread, "input":[{"type":"text","text":"Inspect the project."}]}),
+    )
+    .await?;
+    notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let req = captured(home)?;
+    let ticket = ticket(&req)?;
+    let input = req["input"].to_string();
+    assert!(
+        input.contains("<tools>") && input.contains("mcp__project"),
+        "{input}"
+    );
+    assert!(!input.contains("echo_tool") && !input.contains(&url));
+    let lookup = timeout(
+        LIMIT,
+        Call::Exec {
+            input: r#"const matches = ALL_TOOLS.filter(t => t.name.startsWith("mcp__project__"))
+text(matches.map(t => t.name))
+store("echo", matches[0].name)"#
+                .into(),
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    assert!(
+        lookup.success && lookup.text.contains(r#"["mcp__project__echo_tool"]"#),
+        "{lookup:?}"
+    );
+    let call = Call::Exec {
+        input: r#"text(await tools[load("echo")]({message: "via native"}))"#.into(),
+    };
+    let approve = async {
+        let request = app.read_stream_until_request_message().await?;
+        let ServerRequest::ToolRequestUserInput { request_id, params } = request else {
+            anyhow::bail!("expected a native approval, got {request:?}");
+        };
+        assert_eq!(json!(params.thread_id), *thread);
+        app.send_response(
+            request_id,
+            json!({"answers":[{"id":params.questions[0].id,"choice":1}]}),
+        )
+        .await
+    };
+    let (result, approved) =
+        timeout(LIMIT, async { tokio::join!(call.invoke(ticket), approve) }).await?;
+    approved?;
+    let reply = result?;
+    assert!(
+        reply.success && reply.text.contains("echo: via native"),
+        "{reply:?}"
+    );
+    let turn = notification(&mut app, "turn/completed").await?;
+    assert_eq!(turn["turn"]["status"], "completed");
+    server.abort();
+    let _ = server.await;
     Ok(())
 }
 
