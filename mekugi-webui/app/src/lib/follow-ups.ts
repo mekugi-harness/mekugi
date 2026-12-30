@@ -60,12 +60,13 @@ function elicitations(body: string): FollowUpActions | undefined {
 // the new chunk and the overlap where a split opening tag could begin.
 const nativeOpen = "<follow_up_actions>";
 const geminiOpen = "<ElicitationsGroup";
+const eitherFrame = /\n(?:<follow_up_actions>|<ElicitationsGroup)/;
 const overlap = Math.max(nativeOpen.length, geminiOpen.length);
 
 export function appendReply(previous: { text: string; scanFrom?: number }, chunk: string) {
   const text = previous.text + chunk;
   const from = previous.scanFrom ?? 0;
-  const start = text.slice(from).search(/\n(?:<follow_up_actions>|<ElicitationsGroup)/);
+  const start = text.slice(from).search(eitherFrame);
   return {
     text,
     scanFrom: start < 0 ? Math.max(0, text.length - overlap) : from + start,
@@ -73,14 +74,19 @@ export function appendReply(previous: { text: string; scanFrom?: number }, chunk
 }
 
 export function streamingProse(text: string, gemini = false, from = 0): string {
-  const tag = gemini ? geminiOpen : nativeOpen;
-  if (gemini && text.startsWith(tag)) return "";
-  const start = text.indexOf("\n" + tag, from);
-  if (start >= 0) return text.slice(0, start);
+  if (gemini && text.startsWith(geminiOpen)) return "";
+  const start = gemini
+    ? text.slice(from).search(eitherFrame)
+    : text.slice(from).indexOf("\n" + nativeOpen);
+  if (start >= 0) return text.slice(0, from + start);
   const tail = text.slice(-overlap);
   const line = tail.lastIndexOf("\n") + 1;
-  if ((line || (gemini && text.length === tail.length)) && tag.startsWith(tail.slice(line))) {
-    return text.slice(0, text.length - tail.length + line);
+  const prefix = tail.slice(line);
+  if (
+    (line && nativeOpen.startsWith(prefix)) ||
+    (gemini && (line || text.length === tail.length) && geminiOpen.startsWith(prefix))
+  ) {
+    return text.slice(0, text.length - prefix.length);
   }
   return text;
 }
@@ -89,17 +95,20 @@ export function replyContent(
   text: string,
   provider: "mekugi" | "agy" | "gemini",
 ): Pick<Entry, "text" | "followUps"> {
-  const gemini = provider === "gemini";
-  const open = gemini ? geminiOpen : nativeOpen;
-  const close = gemini ? "</ElicitationsGroup>" : "</follow_up_actions>";
   const end = text.trimEnd();
+  const group = provider === "gemini" && end.endsWith("</ElicitationsGroup>");
+  const open = group ? geminiOpen : nativeOpen;
+  const close = group ? "</ElicitationsGroup>" : "</follow_up_actions>";
   if (!end.endsWith(close)) return { text };
   const start = end.lastIndexOf(open);
   if (start < 0 || (start > 0 && end[start - 1] !== "\n")) return { text };
   const prose = end.slice(0, start).trimEnd();
-  if ((!gemini && !prose) || prose.startsWith(open) || prose.includes("\n" + open)) return { text };
+  if (!group && !prose) return { text };
+  if (prose.startsWith(nativeOpen) || prose.includes("\n" + nativeOpen)) return { text };
+  if (provider === "gemini" && (prose.startsWith(geminiOpen) || prose.includes("\n" + geminiOpen)))
+    return { text };
   if ((prose.includes("```") || prose.includes("~~~")) && endsInFence(end)) return { text };
-  const followUps = gemini
+  const followUps = group
     ? elicitations(end.slice(start, -close.length))
     : actions(end.slice(start + open.length, -close.length));
   return followUps ? { text: prose, followUps } : { text };
