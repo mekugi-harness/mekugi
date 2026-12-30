@@ -44,12 +44,14 @@ export function projectLabels(
   mode: "workspace" | "thread",
 ) {
   const paths = new Map<string, Set<string>>();
+  const rawToRoot = new Map<string, string>();
   for (const { workspace, machine } of entries) {
     if (!workspace) continue;
-    const path = mode === "workspace" ? workspaceRoot(workspace) : workspace;
-    const owners = paths.get(path) ?? new Set<string>();
+    const root = workspaceRoot(workspace);
+    if (mode === "thread") rawToRoot.set(workspace, root);
+    const owners = paths.get(root) ?? new Set<string>();
     owners.add(machine);
-    paths.set(path, owners);
+    paths.set(root, owners);
   }
 
   const projects = new Map<string, Map<string, string[]>>();
@@ -65,7 +67,7 @@ export function projectLabels(
     projects.set(name, machines);
   }
 
-  const labels = new Map<string, string>();
+  const rootLabels = new Map<string, string>();
   for (const [name, machines] of projects) {
     for (const [owner, siblings] of machines) {
       // Thread cards already show their machine on a separate line.
@@ -77,9 +79,15 @@ export function projectLabels(
         if (siblings.length > 1) {
           label = short && parents[index] ? `${parents[index]}/${name}` : path;
         }
-        labels.set(path, label + suffix);
+        rootLabels.set(path, label + suffix);
       });
     }
+  }
+  if (mode === "workspace") return rootLabels;
+  const labels = new Map<string, string>();
+  for (const [workspace, root] of rawToRoot) {
+    const label = rootLabels.get(root);
+    if (label !== undefined) labels.set(workspace, label);
   }
   return labels;
 }
@@ -101,7 +109,7 @@ export function parseWorktree(path: string): { parent: string; name: string } | 
   return { parent, name };
 }
 
-function workspaceRoot(workspace: string) {
+export function workspaceRoot(workspace: string) {
   return parseWorktree(workspace)?.parent ?? normalizeWorkspacePath(workspace);
 }
 

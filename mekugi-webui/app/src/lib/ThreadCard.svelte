@@ -16,6 +16,7 @@
   import AgyMark from "./AgyMark.svelte";
   import Bell from "@lucide/svelte/icons/bell";
   import Folder from "@lucide/svelte/icons/folder";
+  import GitBranch from "@lucide/svelte/icons/git-branch";
   import Laptop from "@lucide/svelte/icons/laptop";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MoonStar from "@lucide/svelte/icons/moon-star";
@@ -23,7 +24,7 @@
   import type { ComponentProps } from "svelte";
   import ThreadActions from "./ThreadActions.svelte";
   import { basename, date, duration, statusText } from "./format";
-  import { activity, threadName, updateAge } from "./listings";
+  import { activity, threadName, updateAge, workspaceRoot } from "./listings";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import type { Listed } from "./protocol";
@@ -61,7 +62,7 @@
 
   const name = $derived(threadName(thread));
   const mark = $derived.by(() => {
-    const label = basename(thread.workspace ?? "");
+    const label = basename(thread.workspace ? workspaceRoot(thread.workspace) : "");
     if (!label) return;
     let hash = 0;
     for (const char of label) hash = (Math.imul(hash, 37) + char.charCodeAt(0)) >>> 0;
@@ -77,6 +78,7 @@
     [
       name,
       thread.workspace || "No workspace",
+      thread.branch,
       backend && backend.kind !== "mekugi" ? backend.label || backend.kind : undefined,
       machine,
       updated,
@@ -146,16 +148,33 @@
       {:else}
         <Laptop aria-hidden="true" />
       {/if}
-      <span class="truncate">{machine}</span>
+      <span class={thread.branch ? "max-w-[45%] shrink-0 truncate" : "truncate"}>{machine}</span>
+      {#if thread.branch}
+        <span class="branch ml-auto inline-flex min-w-0 items-center gap-1" title={thread.branch}>
+          <GitBranch aria-hidden="true" />
+          <span class="truncate">{thread.branch}</span>
+        </span>
+      {/if}
       {#if href && activity(thread) === "attention"}
         <Bell
           aria-hidden="true"
-          class={thread.status.alert ? "ml-auto text-negative" : "ml-auto text-working-ink"}
+          class={[
+            !thread.branch && "ml-auto",
+            thread.status.alert ? "text-negative" : "text-working-ink",
+          ]}
         />
       {:else if href && thread.status.running}
-        <LoaderCircle aria-hidden="true" class="ml-auto text-positive motion-safe:animate-spin" />
+        <LoaderCircle
+          aria-hidden="true"
+          class={[!thread.branch && "ml-auto", "text-positive motion-safe:animate-spin"]}
+        />
       {:else if sleeping != null}
-        <span class="ml-auto inline-flex shrink-0 items-center gap-1 text-working-ink tabular-nums">
+        <span
+          class={[
+            !thread.branch && "ml-auto",
+            "inline-flex shrink-0 items-center gap-1 text-working-ink tabular-nums",
+          ]}
+        >
           <MoonStar aria-hidden="true" />
           {countdown}
         </span>
@@ -239,6 +258,11 @@
     height: 0.875rem;
     flex: none;
     stroke-width: 1.65;
+  }
+
+  .branch :global(svg) {
+    width: 0.75rem;
+    height: 0.75rem;
   }
 
   .thread-title {

@@ -229,6 +229,7 @@ function threadToListed(thread: Thread, page?: ThreadListResponse): Listed {
     title: thread.name || provisionalTitle(thread.preview) || undefined,
     description: thread.description || undefined,
     workspace: thread.cwd || undefined,
+    branch: thread.gitInfo?.branch || undefined,
     started: thread.createdAt ? thread.createdAt * 1000 : undefined,
     updated:
       thread.updatedAt > 0 && Number.isFinite(thread.updatedAt)

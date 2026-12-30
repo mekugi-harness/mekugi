@@ -269,6 +269,7 @@ export type Listed = {
   title?: string;
   description?: string;
   workspace?: string;
+  branch?: string;
   started?: number;
   updated?: number;
   status: Status;
