@@ -3251,6 +3251,7 @@ impl ThreadRequestProcessor {
             |thread| thread,
         )
         .await;
+        refresh_listed_thread_branches(data.as_mut_slice()).await;
         if compact {
             for thread in &mut data {
                 compact_listed_thread(thread);
@@ -7813,8 +7814,75 @@ fn is_internal_compact_excluded_thread(stored: &StoredThread) -> bool {
     )
 }
 
+async fn refresh_listed_thread_branches(threads: &mut [Thread]) {
+    let unique_cwds: Vec<PathBuf> = {
+        let mut seen = HashSet::new();
+        threads
+            .iter()
+            .filter_map(|thread| {
+                let cwd = thread.cwd.as_path();
+                (!cwd.as_os_str().is_empty() && seen.insert(cwd.to_path_buf()))
+                    .then(|| cwd.to_path_buf())
+            })
+            .collect()
+    };
+    if unique_cwds.is_empty() {
+        return;
+    }
+    let resolved = tokio::task::spawn_blocking(move || {
+        unique_cwds
+            .into_iter()
+            .filter_map(|cwd| {
+                if !cwd.exists() {
+                    return None;
+                }
+                let branch = codex_git_utils::read_current_git_branch(&cwd);
+                Some((cwd, branch))
+            })
+            .collect::<HashMap<PathBuf, codex_git_utils::LiveGitBranch>>()
+    })
+    .await
+    .unwrap_or_default();
+
+    for thread in threads {
+        let Some(live) = resolved.get(thread.cwd.as_path()) else {
+            continue;
+        };
+        match live {
+            codex_git_utils::LiveGitBranch::Branch(branch) => match thread.git_info.as_mut() {
+                Some(git_info) => git_info.branch = Some(branch.clone()),
+                None => {
+                    thread.git_info = Some(codex_app_server_protocol::GitInfo {
+                        sha: None,
+                        branch: Some(branch.clone()),
+                        origin_url: None,
+                    });
+                }
+            },
+            codex_git_utils::LiveGitBranch::Detached => {
+                if let Some(git_info) = thread.git_info.as_mut() {
+                    git_info.branch = None;
+                    if git_info.sha.is_none() && git_info.origin_url.is_none() {
+                        thread.git_info = None;
+                    }
+                }
+            }
+            codex_git_utils::LiveGitBranch::NotGit => {}
+        }
+    }
+}
+
 fn compact_listed_thread(thread: &mut Thread) {
-    thread.git_info = None;
+    thread.git_info = thread
+        .git_info
+        .take()
+        .and_then(|git_info| git_info.branch)
+        .filter(|branch| !branch.is_empty())
+        .map(|branch| codex_app_server_protocol::GitInfo {
+            sha: None,
+            branch: Some(branch),
+            origin_url: None,
+        });
     thread.path = None;
     if thread
         .name

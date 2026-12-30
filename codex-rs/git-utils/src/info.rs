@@ -41,6 +41,63 @@ pub fn get_git_repo_root(base_dir: &Path) -> Option<PathBuf> {
     find_ancestor_git_entry(base).map(|(repo_root, _)| repo_root)
 }
 
+/// Result of reading the current branch directly from a repository's `HEAD`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveGitBranch {
+    Branch(String),
+    Detached,
+    NotGit,
+}
+
+/// Read the checked-out Git branch for `base_dir` directly from `.git/HEAD`
+/// without spawning `git`. Supports both regular repositories and linked
+/// worktrees whose `.git` entry is a `gitdir:` file.
+pub fn read_current_git_branch(base_dir: &Path) -> LiveGitBranch {
+    let base = if base_dir.is_dir() {
+        base_dir
+    } else {
+        let Some(parent) = base_dir.parent() else {
+            return LiveGitBranch::NotGit;
+        };
+        if !parent.is_dir() {
+            return LiveGitBranch::NotGit;
+        }
+        parent
+    };
+    let Some((repo_root, dot_git)) = find_ancestor_git_entry(base) else {
+        return LiveGitBranch::NotGit;
+    };
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let Ok(contents) = std::fs::read_to_string(&dot_git) else {
+            return LiveGitBranch::NotGit;
+        };
+        let Some(raw) = contents
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("gitdir:"))
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        else {
+            return LiveGitBranch::NotGit;
+        };
+        let path = PathBuf::from(raw);
+        if path.is_absolute() {
+            path
+        } else {
+            repo_root.join(path)
+        }
+    };
+    let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) else {
+        return LiveGitBranch::NotGit;
+    };
+    match head.trim().strip_prefix("ref: refs/heads/") {
+        Some(branch) if !branch.is_empty() => LiveGitBranch::Branch(branch.to_string()),
+        _ => LiveGitBranch::Detached,
+    }
+}
+
 /// Timeout for git commands to prevent freezing on large repositories
 const GIT_COMMAND_TIMEOUT: TokioDuration = TokioDuration::from_secs(5);
 const DISABLED_HOOKS_PATH: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -854,5 +911,56 @@ mod tests {
                 format!("-c {disabled_hooks} -c core.fsmonitor=true status --porcelain"),
             ]
         );
+    }
+
+    #[test]
+    fn read_current_git_branch_handles_repo_worktree_detached_and_non_git() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        assert_eq!(read_current_git_branch(dir.path()), LiveGitBranch::NotGit);
+
+        let repo = dir.path().join("repo");
+        let nested = repo.join("sub/dir");
+        std::fs::create_dir_all(&nested).expect("create nested dir");
+        std::fs::create_dir_all(repo.join(".git/worktrees/feat")).expect("create git dir");
+        std::fs::write(
+            repo.join(".git/HEAD"),
+            "ref: refs/heads/main
+",
+        )
+        .expect("write HEAD");
+        assert_eq!(
+            read_current_git_branch(&nested),
+            LiveGitBranch::Branch("main".to_string())
+        );
+
+        let wt = repo.join(".worktrees/feat");
+        std::fs::create_dir_all(&wt).expect("create worktree dir");
+        std::fs::write(
+            wt.join(".git"),
+            format!(
+                "gitdir: {}
+",
+                repo.join(".git/worktrees/feat").display()
+            ),
+        )
+        .expect("write worktree .git");
+        std::fs::write(
+            repo.join(".git/worktrees/feat/HEAD"),
+            "ref: refs/heads/feat/branch-name
+",
+        )
+        .expect("write worktree HEAD");
+        assert_eq!(
+            read_current_git_branch(&wt),
+            LiveGitBranch::Branch("feat/branch-name".to_string())
+        );
+
+        std::fs::write(
+            repo.join(".git/worktrees/feat/HEAD"),
+            "0123456789abcdef0123456789abcdef01234567
+",
+        )
+        .expect("write detached HEAD");
+        assert_eq!(read_current_git_branch(&wt), LiveGitBranch::Detached);
     }
 }

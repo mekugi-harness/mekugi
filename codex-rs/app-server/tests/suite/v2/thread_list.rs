@@ -3737,9 +3737,14 @@ async fn thread_list_compact_strips_heavy_fields_and_excludes_internal_threads()
             .iter()
             .find(|t| t.id == named_id)
             .expect("named thread");
+        let expected_compact_git = Some(codex_app_server_protocol::GitInfo {
+            sha: None,
+            branch: Some("main".to_string()),
+            origin_url: None,
+        });
         assert_eq!(named.name.as_deref(), Some("Short title"));
         assert_eq!(named.preview, "");
-        assert!(named.git_info.is_none());
+        assert_eq!(named.git_info, expected_compact_git);
         assert!(named.path.is_none());
 
         let unnamed = compact_res
@@ -3748,7 +3753,7 @@ async fn thread_list_compact_strips_heavy_fields_and_excludes_internal_threads()
             .find(|t| t.id == unnamed_id)
             .expect("unnamed thread");
         assert_eq!(unnamed.preview.chars().count(), 240);
-        assert!(unnamed.git_info.is_none());
+        assert_eq!(unnamed.git_info, expected_compact_git);
         assert!(unnamed.path.is_none());
     }
 
