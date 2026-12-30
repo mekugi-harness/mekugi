@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import { itemToEntry } from "../src/lib/stream.svelte";
 import Transcript from "../src/lib/Transcript.svelte";
 
@@ -111,6 +111,44 @@ export const Exchange: Story = {
     await expect(canvas.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
   },
 };
+const start = new Date(2026, 11, 30, 6, 44).getTime();
+export const MinuteTimestamps: Story = {
+  args: {
+    entries: [
+      { ...prompt, observed: start },
+      {
+        position: 2,
+        seq: 2,
+        kind: "assistant",
+        text: "Checking reconnect behavior.",
+      },
+      { ...reply, position: 3, seq: 3, observed: start + 20_000 },
+      {
+        ...prompt,
+        position: 4,
+        seq: 4,
+        turn: 2,
+        text: "Run the tests.",
+        observed: start + 59_000,
+      },
+      {
+        ...reply,
+        position: 5,
+        seq: 5,
+        text: "All tests passed.",
+        observed: start + 60_000,
+      },
+    ],
+  },
+  async play({ canvas, canvasElement }) {
+    const rows = canvasElement.querySelectorAll("[data-entry]");
+    await expect(Array.from(rows, (row) => row.querySelector("time")?.textContent?.trim())).toEqual(
+      ["06:44", undefined, undefined, undefined, "06:45"],
+    );
+    await waitFor(() => expect(canvas.getAllByText("06:45")).toHaveLength(1));
+  },
+};
+
 const deploy = "Deploy to staging";
 const verify = "Investigate the flaky test";
 const offered = {

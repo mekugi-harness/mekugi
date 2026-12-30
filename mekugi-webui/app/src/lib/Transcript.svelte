@@ -1,5 +1,6 @@
 <script lang="ts">
   import { setContext, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { hub, type UnreadPosition } from "./hub.svelte";
   import { preferredScrollBehavior } from "./diff";
   import FollowUps from "./FollowUps.svelte";
@@ -206,7 +207,6 @@
     const grouped: {
       entry: Entry;
       structural: Entry;
-      rawAt: string;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
@@ -255,16 +255,14 @@
         (last.edits ??= [last.entry]).push(entry);
         continue;
       }
-      const rawAt = entry.observed ? date(entry.observed).slice(11) : "";
       grouped.push({
         entry,
         structural,
-        rawAt,
         views: isView(entry) ? [entry] : undefined,
         thoughts: entry.kind === "reasoning" ? [entry] : undefined,
       });
     }
-    let previous = "";
+    let previousMinute: number | undefined;
     const out: {
       entry: Entry;
       id: string;
@@ -277,13 +275,19 @@
       edits?: Entry[];
     }[] = [];
     for (const row of grouped) {
-      let rawAt = row.rawAt;
+      let observed = row.entry.observed;
       let thoughts = row.thoughts;
       if (thoughts && preferences.thoughts === "hidden") {
         thoughts = thoughts.filter((entry) => entry.running);
         const live = thoughts[0];
         if (!live) continue;
-        rawAt = live.observed ? date(live.observed).slice(11) : "";
+        observed = live.observed;
+      }
+      let at = "";
+      if (observed) {
+        const minute = Math.floor(observed / 60_000);
+        if (minute !== previousMinute) at = date(observed).slice(11);
+        previousMinute = minute;
       }
       const user = isUser(row.entry);
       // Adjacency changes only where the controls sit, never what is shown or copied.
@@ -310,12 +314,11 @@
         work,
         joined: work && joined,
         id: rowIdentity(row.entry),
-        at: user || rawAt !== previous ? rawAt : "",
+        at,
         views: row.views,
         thoughts,
         edits: row.edits,
       });
-      previous = rawAt;
     }
     return { rows: out, hiddenHooks };
   });
@@ -338,6 +341,22 @@
     new Map(landmarkEntries.map((entry) => [rowIdentity(entry), entry])),
   );
   let activeLandmarkIndex = $state(0);
+  const activeTime = $derived(landmarks[activeLandmarkIndex]?.at);
+  const visibleClocks = new SvelteSet<HTMLElement>();
+
+  function trackActiveClock(node: HTMLElement) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) visibleClocks.add(node);
+      else visibleClocks.delete(node);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      observer.takeRecords();
+      visibleClocks.delete(node);
+    };
+  }
+
   // Latest rows are already visible at the bottom on initial open.
   const eager = $derived(new Set(rows.slice(-12).map((row) => row.id)));
   $effect(() => {
@@ -1349,6 +1368,9 @@
       >
         {#if stamp}
           <time
+            {@attach row.at === activeTime && preferences.timestamps === "auto"
+              ? trackActiveClock
+              : undefined}
             class={[
               "pointer-events-none text-tiny text-muted tabular-nums @min-[54rem]:absolute @min-[54rem]:top-1 @min-[54rem]:right-full @min-[54rem]:mr-4",
               preferences.timestamps === "hover" && "clock",
@@ -1468,6 +1490,7 @@
     <TranscriptScrubber
       {landmarks}
       activeIndex={activeLandmarkIndex}
+      activeTimeVisible={visibleClocks.size > 0}
       {pinned}
       resolveSnippet={resolveLandmarkSnippet}
       onselect={selectLandmark}

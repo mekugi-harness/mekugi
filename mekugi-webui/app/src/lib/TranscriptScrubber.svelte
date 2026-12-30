@@ -9,6 +9,7 @@
   let {
     landmarks,
     activeIndex = 0,
+    activeTimeVisible = false,
     pinned = true,
     previewIndex,
     resolveSnippet,
@@ -17,6 +18,7 @@
   }: {
     landmarks: readonly ScrubberLandmark[];
     activeIndex?: number;
+    activeTimeVisible?: boolean;
     pinned?: boolean;
     previewIndex?: number;
     resolveSnippet?: (landmark: ScrubberLandmark) => string;
@@ -56,7 +58,7 @@
     (isLatestActive || !!activeLandmark) &&
       (previewIndex !== undefined || scrubbing || hoverIndex !== undefined || focused),
   );
-  const activeTime = $derived(!showReadout && !isLatestActive ? activeLandmark?.at : undefined);
+  const activeTime = $derived(!showReadout && !activeTimeVisible ? activeLandmark?.at : undefined);
   const activeSnippet = $derived(
     showReadout && !isLatestActive && activeLandmark
       ? resolveSnippet?.(activeLandmark) || activeLandmark.snippet
