@@ -1941,6 +1941,53 @@ function acpFixture(t) {
   return { machine, state, stream, notify };
 }
 
+test("AGY commands keep their wire prompt but render as activities across attach and queue", async (t) => {
+  const { state, stream, notify } = acpFixture(t);
+  const target = { agentId: "agy", sessionId: "chat" };
+  const reply = Promise.withResolvers();
+  const sent = [];
+  t.mock.method(AcpConnector.prototype, "request", async (method, params, options) => {
+    if (method === "bridge/session/snapshot")
+      return {
+        attached: true,
+        activeTurn: true,
+        availableCommands: [{ name: "/usage" }, { name: "plan" }],
+        items: [{ kind: "user", id: "restored", text: "/compact" }],
+      };
+    sent.push([method, params.prompt]);
+    options?.onSent?.();
+    return reply.promise;
+  });
+  assert.match((await state.createAndSend("agy", "/work", " /compact ")).error, /no conversation/);
+  await assert.rejects(stream.send("/compact"), /no conversation/);
+  await assert.rejects(stream.send("/compact", [], [], true), /no conversation/);
+  assert.deepEqual(sent, []);
+  await state.attachSession("agy", "chat");
+  const last = () => stream.transcriptEntries.at(-1);
+  assert.equal(last().values[0].label, "Compacting context");
+  notify({ method: "bridge/session/turn/ended", params: target });
+  assert.equal(last().running, false);
+  await stream.send("/compact");
+  assert.deepEqual(sent, [["session/prompt", [{ type: "text", text: "/compact" }]]]);
+  assert.equal(last().kind, "compaction");
+  assert.equal(last().running, true);
+  reply.resolve({ stopReason: "end_turn" });
+  await new Promise(setImmediate);
+  assert.equal(last().running, false);
+  notify({ method: "bridge/session/prompt/started", params: { ...target, text: "/usage" } });
+  assert.equal(last().kind, "system");
+  assert.equal(last().text, "Running /usage");
+  notify({ method: "bridge/session/turn/ended", params: target });
+  assert.equal(last().running, false);
+  await stream.send("/plan build tests");
+  assert.equal(stream.transcriptEntries.at(-2).kind, "system");
+  assert.equal(last().text, "build tests");
+  assert.equal(last().kind, "user");
+  await stream.send("/plan/file");
+  assert.equal(last().text, "/plan/file");
+  assert.equal(last().kind, "user");
+});
+
 test("a slow agent cannot block other listings or restore an older result", async (t) => {
   const { state } = acpFixture(t);
   state.agents.push({ id: "slow", kind: "agy", ready: true });

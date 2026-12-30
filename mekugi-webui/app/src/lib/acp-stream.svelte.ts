@@ -76,6 +76,7 @@ export class AcpStreamAdapter extends AcpThreadActions {
   readonly retryNotice = undefined;
   readonly input = undefined;
   #cachedProj?: AcpProjectionState;
+  #cachedActive = false;
   #cachedActiveTurnId?: string;
   #cachedAgentKind?: string;
   #cachedFigVersion = -1;
@@ -179,15 +180,26 @@ export class AcpStreamAdapter extends AcpThreadActions {
           (figVersion * 31 + (f.status === "ready" ? 3 : f.status === "error" ? 2 : 1)) | 0;
       }
     }
-    const activeTurnId = this.activeTurnId;
+    const active = this.activeTurn;
     if (
       this.#cachedTranscript &&
       this.#cachedProj === proj &&
       this.#cachedAgentKind === this.agentKind &&
-      this.#cachedActiveTurnId === activeTurnId &&
+      this.#cachedActive === active &&
+      this.#cachedActiveTurnId === this.activeTurnId &&
       this.#cachedFigVersion === figVersion
     ) {
       return this.#cachedTranscript;
+    }
+    // Bridge snapshots use different item IDs from optimistic sends. Keep
+    // RPC correlation on the session and use the visible turn for rendering.
+    let activeTurnId = this.activeTurnId;
+    if (active && this.agentKind === "agy") {
+      for (let i = proj.items.length - 1; i >= 0; i--) {
+        if (proj.items[i].kind !== "user") continue;
+        activeTurnId = proj.items[i].id;
+        break;
+      }
     }
     const computed = projectAcpTranscript(
       proj,
@@ -199,7 +211,8 @@ export class AcpStreamAdapter extends AcpThreadActions {
     );
     this.#cachedAgentKind = this.agentKind;
     this.#cachedProj = proj;
-    this.#cachedActiveTurnId = activeTurnId;
+    this.#cachedActive = active;
+    this.#cachedActiveTurnId = this.activeTurnId;
     this.#cachedFigVersion = figVersion;
     this.#cachedTranscript = computed;
     this.#cachedEntryBySeq = undefined;

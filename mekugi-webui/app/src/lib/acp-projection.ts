@@ -1520,6 +1520,13 @@ export function projectAcpTranscript(
       ? projection.items.length - visibleTail
       : 0;
 
+  // Keep prompt items as turn boundaries, including on replay. Only the
+  // transcript distinguishes AGY commands from the user's accompanying text.
+  const commands = new Set<string>();
+  if (agentKind === "agy") {
+    commands.add("compact");
+    for (const cmd of projection.availableCommands) commands.add(cmd.name.replace(/^\/+/, ""));
+  }
   const entries: Entry[] = [];
   const calls = new Map<string, QuestionCall>();
   const unsettled = new Map<
@@ -1793,6 +1800,32 @@ export function projectAcpTranscript(
         }
       }
       if (hidden) continue;
+      let text = item.text;
+      const match = commands.size && /^\/(\S+)(?:\s+|$)/.exec(text);
+      if (match && commands.has(match[1])) {
+        const name = match[1];
+        text = text.slice(match[0].length);
+        const running = item.id === activeTurnId;
+        const compact = name === "compact";
+        const label = compact
+          ? running
+            ? "Compacting context"
+            : "Context compaction"
+          : running
+            ? `Running /${name}`
+            : `/${name}`;
+        entries.push({
+          seq: seq++,
+          position: seq - 1,
+          turnId: currentTurnId,
+          itemId: text || images.length ? `${item.id}:command` : item.id,
+          kind: compact ? "compaction" : "system",
+          text: label,
+          running,
+          values: compact ? [{ kind: "compaction", label }] : undefined,
+        });
+        if (!text && !images.length) continue;
+      }
       entries.push({
         seq: seq++,
         position: seq - 1,
@@ -1800,7 +1833,7 @@ export function projectAcpTranscript(
         turnId: currentTurnId,
         itemId: item.id,
         kind: "user",
-        text: item.text,
+        text,
         images: images.length
           ? images.map((img) => `data:${img.mimeType};base64,${img.data}`)
           : undefined,

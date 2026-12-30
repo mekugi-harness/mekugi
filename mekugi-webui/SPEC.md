@@ -11,6 +11,9 @@
 - Play Markdown MP4 and WebM embeds inline and local video links in a
   dialog. Show generated Gemini videos in live and reopened replies.
   Fetch media through the execution machine, not transcript URLs.
+- Show Antigravity slash commands as transcript activities, not chat
+  bubbles. Show “Compacting context” during `/compact`. Keep accompanying
+  messages and attachments separate from the command.
 - Preview dictation in new and existing Codex, Antigravity and Gemini
   composers. Show interim text as the provider supplies it. Use Gemini
   Web speech with the draft's selected account or the chat's owner.

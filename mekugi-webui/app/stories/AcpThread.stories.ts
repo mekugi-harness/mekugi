@@ -316,6 +316,50 @@ export const IdleWithCodeModeAndFigure: Story = {
   },
 };
 
+export const Compacting: Story = {
+  args: {
+    sessionId: "compacting",
+    fixture: {
+      agentLabel: "Antigravity",
+      agentKind: "agy",
+      title: "Review the release plan",
+      cwd: "/workspace",
+      activeTurn: true,
+      projection: appendAcpUserMessage(
+        applyAcpSessionUpdate(appendAcpUserMessage(createAcpProjectionState(), "/usage"), {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "usage", description: "Show token usage" }],
+        }),
+        "/compact",
+      ),
+    },
+  },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("Compacting context")).toBeVisible();
+    await expect(canvas.queryByText("/compact")).toBeNull();
+    await expect(canvasElement.querySelector('[data-kind="user"]')).toBeNull();
+  },
+};
+
+export const ContinueAfterCompaction: Story = {
+  args: {
+    ...Compacting.args,
+    fixture: {
+      ...Compacting.args!.fixture!,
+      projection: appendAcpUserMessage(Compacting.args!.fixture!.projection, "continue"),
+    },
+  },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("Context compaction")).toBeVisible();
+    await expect(canvas.queryByText("/compact")).toBeNull();
+    const messages = canvasElement.querySelectorAll('[data-kind="user"]');
+    await expect(messages).toHaveLength(1);
+    await expect(messages[0]).toHaveTextContent("continue");
+  },
+};
+
 export const AgyActions: Story = {
   tags: ["webui-only"],
   args: {

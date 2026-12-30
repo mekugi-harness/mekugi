@@ -1273,7 +1273,26 @@ export class AcpMachineState {
     void this.#connector.request("bridge/session/detach", { agentId, sessionId }).catch(() => {});
   }
 
+  #compactionError(
+    agentId: string,
+    text: string,
+    images?: AcpDraftImage[],
+    textAttachments?: AcpDraftTextAttachment[],
+    files?: AcpContentBlock[],
+  ) {
+    // With no history AGY can pass a bare command through to the model.
+    if (
+      text.trim() === "/compact" &&
+      !images?.length &&
+      !textAttachments?.length &&
+      !files?.length &&
+      this.agent(agentId)?.kind === "agy"
+    )
+      return "There is no conversation to compact yet.";
+  }
+
   #buildPromptPayload(
+    session: AcpSessionState,
     text: string,
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
@@ -1282,6 +1301,10 @@ export class AcpMachineState {
     const trimmed = text.trim();
     if (!trimmed && !images.length && !textAttachments.length && !files.length) return undefined;
 
+    if (!session.projection.items.length && !session.hasEarlier && !session.activeTurn) {
+      const error = this.#compactionError(session.agentId, trimmed, images, textAttachments, files);
+      if (error) throw new Error(error);
+    }
     const textParts: string[] = [];
     if (trimmed) textParts.push(trimmed);
     for (const att of textAttachments) {
@@ -1314,9 +1337,9 @@ export class AcpMachineState {
     textAttachments: AcpDraftTextAttachment[] = [],
     files: AcpContentBlock[] = [],
   ): Promise<void> {
-    const built = this.#buildPromptPayload(text, images, textAttachments, files);
-    if (!built) return;
     const session = this.getOrCreateSession(agentId, sessionId);
+    const built = this.#buildPromptPayload(session, text, images, textAttachments, files);
+    if (!built) return;
     const res = await this.#connector.request<AcpQueueAddResult>("bridge/session/queue/add", {
       agentId,
       sessionId,
@@ -1363,7 +1386,7 @@ export class AcpMachineState {
     followUpSource?: string,
   ): Promise<void> {
     const session = this.getOrCreateSession(agentId, sessionId);
-    const built = this.#buildPromptPayload(text, images, textAttachments, files);
+    const built = this.#buildPromptPayload(session, text, images, textAttachments, files);
     if (!built) return;
     const { trimmed, blocks, userImages } = built;
 
@@ -1599,6 +1622,14 @@ export class AcpMachineState {
       configSelections?: Record<string, string>;
     },
   ): Promise<{ sessionId: string } | { error: string }> {
+    const compactionError = this.#compactionError(
+      agentId,
+      text,
+      images,
+      options?.textAttachments,
+      options?.files,
+    );
+    if (compactionError) return { error: compactionError };
     try {
       const created = await this.#connector.request<AcpSessionNewResult>("session/new", {
         agentId,
