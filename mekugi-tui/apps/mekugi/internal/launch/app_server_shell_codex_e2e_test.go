@@ -33,11 +33,11 @@ printf 'piped input\n' | mrun --max-tokens 1024 -- sh -c 'printf "%s|%s|%s|%s|" 
 const first = await tools.exec_command({cmd:%s,shell:%s,login:false,workdir:%s});
 if (first.exit_code !== 0) throw new Error(JSON.stringify(first));
 text(first.output);
-const started = await tools.exec_command({cmd:"IFS= read -r value; printf 'continued:%%s\\n' \"$value\"",shell:%s,login:false,tty:true});
-if (typeof started.session_id !== "number") throw new Error("PTY did not yield");
-const completed = await tools.write_stdin({session_id:started.session_id,chars:"codex-input\n"});
-if (completed.exit_code !== 0) throw new Error(JSON.stringify(completed));
-text(completed.output);
+const started = await tools.exec_command({cmd:"IFS= read -r value; printf 'continued:%%s\\n' \"$value\"",shell:%s,login:false,stdin:"codex-input\n",background:true});
+if (typeof started.session_id !== "number") throw new Error("background command did not return session_id");
+const waited = await tools.wait_command({session_ids:[started.session_id],wait_mode:"all"});
+if (waited.results.length !== 1 || waited.results[0].exit_code !== 0) throw new Error(JSON.stringify(waited));
+text(waited.results[0].output);
 text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(workspace), e2eMustMarshalJSON(bash)),
 		expected:  []string{workspace + "|inherited|one|two words|piped input", "continued:codex-input", "HOST_RESULT_VERIFIED"},
 		finalText: "Bundled command and PTY completed.",
@@ -83,7 +83,7 @@ case "$1:$2" in
     --version:) printf 'skill manager version reached\n' ;;
     get:middle|get:tail) printf 'loaded fixture %s\n' "$2" ;;
     get:skipped) printf 'unexpected skipped read\n' ;;
-    get:interrupted) printf 'interrupt ready\n'; read -r value ;;
+    get:interrupted) printf 'interrupt ready\n'; sleep 30 ;;
     *) printf 'missing fixture %s\n' "$2" >&2; exit 1 ;;
 esac
 `, 0700)
@@ -114,12 +114,10 @@ for (const [cmd, expected] of [
     throw new Error("unexpected dispatch for " + cmd + ": " + JSON.stringify(result));
   }
 }
-const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true});
-if (typeof running.session_id !== "number" || !running.output.includes("interrupt ready")) {
-  throw new Error(JSON.stringify(running));
+const stopped = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,timeout_ms:500});
+if (typeof stopped.session_id === "number" || stopped.exit_code === 0 || !stopped.output.includes("interrupt ready")) {
+  throw new Error(JSON.stringify(stopped));
 }
-const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003"});
-if (typeof stopped.session_id === "number" || stopped.exit_code === 0) throw new Error(JSON.stringify(stopped));
 text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(customArgv0),
 			e2eMustMarshalJSON(cleanArgv0), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
 		expected: []string{"loaded fixture middle", "loaded fixture tail", "missing fixture missing",

@@ -159,9 +159,6 @@ mod remote_models;
 mod request_compression;
 #[cfg(not(target_os = "windows"))]
 mod request_permissions;
-#[cfg(not(target_os = "windows"))]
-mod request_permissions_tool;
-mod request_plugin_install;
 mod request_user_input_async;
 #[path = "required_access_program_tests.rs"]
 mod required_access_program;
@@ -182,7 +179,6 @@ mod runtime_auth_denials;
 mod safety_buffering;
 mod safety_check_downgrade;
 mod scenarios;
-mod search_tool;
 mod settings_commits;
 mod settings_constraints;
 mod shell_snapshot;
@@ -213,8 +209,6 @@ mod unified_exec;
 #[path = "unified_exec_launch_failure_tests.rs"]
 mod unified_exec_launch_failure;
 mod unified_exec_process_events;
-mod unified_exec_stdin_approval;
-mod unified_exec_stdin_review_size;
 mod unstable_features_warning;
 mod user_notification;
 mod user_shell_cmd;
