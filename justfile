@@ -346,7 +346,7 @@ test-browser: test-browser-renders
         TestDetailLinksAndReferenceThroughNativeBrowser \
         TestContextResetThroughNativeBrowser \
         TestWaitingEditsAndPermissionsThroughNativeBrowser \
-        TestNestedNativeToolsExecuteWithoutChangeCapture \
+        TestNestedNativeToolsCaptureShellEditsOnExit \
         TestShellGuardBrowserAndTerminalNativeCodex \
         TestAsyncQuestionOptionThroughNativeBrowser
 
@@ -393,7 +393,7 @@ test-host:
         TestAppServerSteerAndQueueNativeCodex \
         TestAppServerNativeMRunAndPTY \
         TestAppServerNativeLoadedSkills \
-        TestNestedNativeToolsExecuteWithoutChangeCapture \
+        TestNestedNativeToolsCaptureShellEditsOnExit \
         TestAppServerNativeHookedShellGuard \
         TestAppServerNativeDashCommandDetails \
         TestAppServerNativeShellMovedWorkspace \
