@@ -38,8 +38,9 @@
   active turn, including after the final reply. Requests for input or
   approval take priority.
 - Offer follow-up actions on the latest completed reply while idle.
-  Mekugi and Antigravity use a trailing `follow_up_actions` frame with
-  one to three plain `action` labels. Gemini uses `ElicitationsGroup`.
+  Mekugi, Antigravity and Gemini accept a trailing `follow_up_actions`
+  frame with one to three plain `action` labels. Gemini also accepts
+  `ElicitationsGroup` with separate labels and queries.
   Send a matching label as literal user input. If the query differs,
   show it first and require Send. Shift-click any action or choose Edit
   beside Send to append the query to the draft and focus the composer

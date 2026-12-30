@@ -20,8 +20,11 @@ const gemini =
   '<ElicitationsGroup message="What happened?"> <Elicitation label="Freezes in every slot" query="It freezes in A2 &amp; B2. What now?"/> <Elicitation query="Run again" label="Run again"/> </ElicitationsGroup>';
 
 test("streaming only revisits a tag-sized overlap across ordinary deltas", () => {
-  for (const trailer of [frame, gemini]) {
-    const isGemini = trailer === gemini;
+  for (const [trailer, isGemini] of [
+    [frame, false],
+    [frame, true],
+    [gemini, true],
+  ]) {
     let item = { text: "" };
     for (let i = 0; i < 1000; i++) {
       item = appendReply(item, "ordinary text ");
@@ -53,7 +56,7 @@ test("native and AGY actions preserve literal text and prose", () => {
   assert.equal(replyContent(encoded, "mekugi").followUps.actions[0].query, "<ref> & 'release'");
 });
 
-test("Gemini keeps separate prompts and labels and never interprets Mekugi markup", () => {
+test("Gemini keeps separate prompts and labels and rejects mixed frames", () => {
   assert.deepEqual(replyContent("Compare slots.\n" + gemini, "gemini"), {
     text: "Compare slots.",
     followUps: {
@@ -65,7 +68,8 @@ test("Gemini keeps separate prompts and labels and never interprets Mekugi marku
     },
   });
   for (const text of [
-    "Done\n" + frame,
+    "Done\n" + frame + "\n" + gemini,
+    "Done\n" + gemini + "\n" + frame,
     gemini.replace("query=", "label="),
     gemini.replace("label=", "extra="),
     gemini.replace("Run again", ""),
@@ -87,6 +91,18 @@ test("native Gemini offers ride the same feed through streaming and replay", () 
   turn.status = "completed";
   assert.equal(feed(false).latestFollowUp.followUps.actions[1].query, "Run again");
   assert.equal(buildFeed([turn]).entries[1].text, item.text);
+
+  turn.status = "inProgress";
+  item.text = "Done\n" + frame;
+  assert.equal(feed(true).entries[1].text, "Done");
+  assert.equal(feed(true).latestFollowUp, undefined);
+  turn.status = "completed";
+  const replay = feed(false);
+  assert.equal(replay.entries[1].text, "Done");
+  assert.deepEqual(replay.latestFollowUp.followUps.actions, [
+    { label: "Deploy to staging", query: "Deploy to staging" },
+    { label: "Review logs & metrics", query: "Review logs & metrics" },
+  ]);
 });
 
 test("only the last eligible assistant reply in a completed turn projects actions", () => {
