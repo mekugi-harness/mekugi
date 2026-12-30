@@ -432,7 +432,6 @@
     "codex-api:sse_end_to_end",
     "codex-code-mode-host:capacity",
     "codex-code-mode-host:grpc",
-    "codex-code-mode-host:grpc_notifications",
     "codex-code-mode-host:grpc_tcp",
     "codex-code-mode-host:grpc_timing",
     "codex-code-mode-host:settled",
