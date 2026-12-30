@@ -1,8 +1,6 @@
 //! File-backed receipt storage for the built-in Code Mode MCP server.
 //!
-//! All event recording and native Codex `ThreadItemPayload` projection lives in
-//! `codex_code_mode::receipts` so `code_mode_mcp` and `mekugi-devbox` share
-//! one source of truth.
+//! `codex_code_mode::receipts` records and projects native thread items.
 
 use std::fs;
 use std::io::Write as _;

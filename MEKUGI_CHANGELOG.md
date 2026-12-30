@@ -29,9 +29,13 @@ git diff rust-v0.173.0 HEAD
   can refresh stale catalogs without replacing retained inputs.
 - Samples without provider counts refresh the context estimate without
   adding to cumulative usage or reporting estimated throughput.
-- A turn-scoped Devbox ticket admits local Code Mode calls through a
-  private socket. Only Devbox admits `receipt` in an `exec` pragma. The
-  native turn executes the call and retains the usual receipt IDs.
+- `--turn-bridge-listen` serves authenticated private Gemini tool specs
+  and forwards `exec`, `wait` and `schedule_wakeup` to a live native
+  turn. The bridge alone accepts `receipt` in an `exec` pragma.
+  Calls require workspace context, a current ticket and a request ID.
+  Cell handles are valid only with the issuing ticket. Gemini can yield
+  during a pending approval without authorizing the operation.
+  The native turn retains its ordinary MCP policy and receipt IDs.
   An empty workspace file query lists completion candidates.
 - Code mode is streamlined into a minimal harness: `code_mode_only` and
   `code_mode_tool_search` toggles are removed (code mode is always enabled
@@ -59,9 +63,11 @@ git diff rust-v0.173.0 HEAD
   not require a separate Codex executable.
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
-  `schedule_wakeup`). Async questions, messages and `cd(path)` are
+  `schedule_wakeup`, `title`). Async questions, messages and `cd(path)` are
   nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
-  sibling `codex-code-mode-host` for bundled ACP sessions. It persists
+  sibling `codex-code-mode-host` for bundled ACP sessions. Its `ALL_TOOLS`
+  signatures describe ACP's own PTY inputs and results, including
+  `argv`, polling and `write_stdin`. It persists
   structured execution receipts in `<figure_dir>/receipts/`. Frozen views
   travel in those receipts, not separate files or Markdown links. The
   helper does not expose a figure download route. Async
@@ -175,8 +181,9 @@ git diff rust-v0.173.0 HEAD
   silence, PTY output, user steering or a five-minute wake. Hook blocks
   affect individual results. Shell observations yield the live cell
   after at most 330 seconds without terminating commands.
-  PTYs batch output. Native JavaScript has no stdin tool. Both shell
-  calls reject `yield_time_ms`.
+  PTYs batch output without a native stdin tool. The shell signatures
+  track the command and wait payloads and omit unsupported policy options.
+  Both shell calls reject `yield_time_ms`.
   Large results return a tail and, when logging succeeds, a line count
   and normalized session log path.
   JavaScript shell results keep warnings out of `output`. Callers can check

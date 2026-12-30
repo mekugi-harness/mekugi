@@ -13,8 +13,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   usage (model client, `core/src/session/usage_metrics.rs`, and
   `app-server/src/request_processors/token_usage_replay.rs`),
   Gemini Web adaptation (`core/src/gemini/`), account and remote cursor
-  (`state/src/runtime/external_backends.rs`), turn-bound Devbox calls
-  (`code-mode/src/devbox.rs`),
+  (`state/src/runtime/external_backends.rs`), private Gemini bridge
+  (`app-server/src/turn_bridge.rs` and `turn_bridge/tools.rs`),
+  turn ticket and retry admission (`code-mode/src/devbox.rs`),
   local feature history (`core/src/session/feature_history.rs`,
   `app-server/src/feature_use.rs`, offline `launch/metrics.go`),
   retained edits and private Git tree comparison (`change-history`),
@@ -36,6 +37,7 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   shared MCP sessions, async validation and host file operations
   (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),
   ACP Code Mode tools and receipts (`app-server/src/code_mode_mcp`),
+  ACP shell contracts (`app-server/src/code_mode_mcp/pty.rs`),
   executor filesystem observations and effects (`exec-server`),
   thread cwd (`core/src/session/project_switch.rs`, `tools/src/code_mode_mcp_contract.rs`),
   cwd hooks (`core/src/hook_runtime.rs`, `hooks/src/registry.rs`,
@@ -45,8 +47,10 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   one-shot wake-ups (`core/src/tools/handlers/schedule_wakeup.rs`,
   `state/src/runtime/wakeups.rs`, `app-server/src/request_processors/wakeups.rs`),
   shell comparison, session waits, PTY batches and full command logs
-  (`core/src/unified_exec`), JS shell schemas and handlers
-  (`core/src/tools/handlers/{shell_spec,unified_exec}.rs`),
+  (`core/src/unified_exec`), JS shell handlers and schema policy
+  (`core/src/tools/handlers/{shell_spec,unified_exec}.rs`), result types
+  (`core/src/tools/context.rs`, `core/src/unified_exec/command_wait.rs`),
+  shared schema generation (`tools/src/code_mode_mcp_contract.rs`),
   model templates (`models-manager`), helper, child-reply and follow-up
   guidance (`core/src/mekugi_guidance`),
   native helper tools (`mcat`, `mchanges`, `mfinspect`, `msymbol`, `mrun`), native shell guard
