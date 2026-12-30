@@ -20,12 +20,13 @@ To find one, filter `ALL_TOOLS` by `name` and `description`.
 Tool availability can change between calls."#;
 const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Append a base64 `data:` image URL or MCP `ImageContent` block (`detail` overrides `_meta["codex/imageDetail"]`)."#;
 const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block."#;
+const EXEC_PRAGMA: &str = r#"Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer)."#;
 const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
 - Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
 - Filter large results in JS; print each result once. Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
-- Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer).
+- {{ exec_pragma }}
 - Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
 - Prefer command links to copying output: `[label](mekugi:run/<id>#L12-L18)` (range optional).
 
@@ -334,7 +335,8 @@ pub fn build_exec_tool_description_and_definitions(
             sections.push(all_tools.to_string());
         }
     } else {
-        let description = render(EXEC_DESCRIPTION_TEMPLATE).replace("{{ all_tools }}", all_tools);
+        let template = EXEC_DESCRIPTION_TEMPLATE.replace("{{ exec_pragma }}", EXEC_PRAGMA);
+        let description = render(&template).replace("{{ all_tools }}", all_tools);
         if !description.is_empty() {
             sections.push(description);
         }
@@ -474,6 +476,14 @@ fn deferred_tool_short_description(description: &str) -> String {
     let mut out: String = line.chars().take(MAX_SUMMARY_CHARS - 3).collect();
     out.push_str("...");
     out
+}
+
+/// The private turn bridge uses the stock JS interface but requires a
+/// receipt and cannot pause the provider deadline during nested calls.
+pub fn turn_exec_template() -> String {
+    EXEC_DESCRIPTION_TEMPLATE
+        .replace("{{ exec_pragma }}", "Required first line: copy the current turn's // @exec: receipt pragma. Shell waits and approvals can yield; use wait with the returned cell ID and this turn's ticket.")
+        .replace("{{ all_tools }}", LEGACY_ALL_TOOLS)
 }
 
 pub fn build_wait_tool_description() -> &'static str {

@@ -322,6 +322,8 @@ class AffectedPlanTests(unittest.TestCase):
         plan = AFFECTED.plan_affected(["internal/gemini/transport.ts"], ROOT)
         self.assertEqual(plan.commands(), [["just", "test-gemini-transport"]])
         for path in (
+            "app-server/src/turn_bridge.rs",
+            "app-server/src/turn_bridge/tools.rs",
             "code-mode/src/devbox.rs",
             "core/src/gemini/stream.rs",
             "protocol/src/gemini.rs",

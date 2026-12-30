@@ -89,19 +89,31 @@ account. Allow only one active turn per thread.
   files, selected `$skill` attaches its `SKILL.md`, and text references
   supply their contents. Forward local and inline images, files and other
   media through Gemini uploads. Do not reduce input to plain text.
-- Put the per-turn Devbox receipt pragma instruction **before** the user
-  request in an existing native context frame. Run Devbox in the selected
-  project's directory from the first call. Use the current `ui` tool, not
-  obsolete `figure` guidance. Keep the warning against dumping raw base64
-  via `text()` specific to Gemini Devbox, not in a model prompt.
+- Put the per-turn receipt pragma instruction **before** the user request
+  in an existing native context frame. Keep the warning against dumping
+  base64 via `text()` in the gateway description, not a model prompt.
 
 ### Execution and output
 
-Devbox runs Mekugi Code Mode. Deliver its native Rust receipts directly to
-the owning turn. The one-turn ticket routes them; it is not a replacement
-for native call or item IDs. Keep distinct calls across multiple cells and
-drain accepted events before closing the turn. Do not turn tools into
-assistant text or save just the final answer.
+Keep the single **Mekugi Devbox** Connected App. The public FastMCP
+gateway owns OAuth, account authorization, Streamable HTTP and Gemini
+schema adaptation. It forwards only `exec`, `wait` and `schedule_wakeup`
+to one authenticated private bridge. The bridge serves the native specs
+and submits calls through the same user's live turn socket. It cannot
+choose a machine, run JavaScript or start a session.
+
+Without workspace context there is no socket or ticket. Steer and retry
+rotate the ticket before a new exchange. A wait requires a cell handle
+bound to that ticket. Bound HTTP replies to 25 seconds, including nested
+waits and approvals. Yielding the cell does not approve its pending work.
+Reject expired requests and repeated request IDs without repeating
+effects. Keep only the latest reply for delivery retries in the turn.
+
+The native turn owns the selected directory, effective MCP catalog,
+permissions, execution and receipt IDs. Keep compact namespace guidance
+and discover configured tools lazily via `ALL_TOOLS`. Keep distinct calls
+across cells and drain accepted events before closing the turn. Do not
+turn tools into assistant text or save just the final answer.
 
 Forward provider reasoning summaries through the native summary stream
 and completed summary field. Do not clear them on completion or hide them
@@ -162,7 +174,7 @@ supplies context only when enabled and that the picker tracks changes
 to the provider catalog even when the account tier stays the same.
 
 Use matching builds of current `main` plus the changes in Mekugi and
-Mekugi MCP, including Devbox and the WebUI. A local preview does not
+Mekugi MCP, including the bridge and WebUI. A local preview does not
 require a push. Use HTTPS and WSS for microphone testing. Verify a real
 Gemini turn in the normal UI while streaming, after completion and after
 restart and reopen. Compare the same turn's summaries, tools, changes and

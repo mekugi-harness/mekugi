@@ -95,6 +95,21 @@ pub(crate) struct ExecContext {
     pub(super) turn: Arc<TurnContext>,
 }
 
+// Gemini's gateway deadline includes nested tools and approvals. Yield
+// running work and deliver completed observations without waiting for
+// unrelated cells. The operation requesting approval still waits for it.
+fn allows_cell_deadline_pause(model_provider_id: &str) -> bool {
+    model_provider_id != codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+}
+
+impl ExecContext {
+    async fn wait_for_elicitations(&self) {
+        if allows_cell_deadline_pause(&self.turn.config.model_provider_id) {
+            self.session.services.elicitations.wait_until_clear().await;
+        }
+    }
+}
+
 // Ready workspaces in dispatch order, keyed like TurnEnvironmentSelection::has_same_workspace.
 // Don't retain executor handles or permission settings between steps.
 type RecoveryWorkspace = Vec<(String, PathUri, Vec<PathUri>)>;

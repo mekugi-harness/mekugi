@@ -100,6 +100,11 @@ struct AppServerArgs {
     #[command(flatten)]
     plugin_mcp_launch: PluginMcpLaunchArgs,
 
+    /// Serve authenticated requests for live Gemini turns on a private address.
+    #[cfg(unix)]
+    #[arg(long, value_name = "IP:PORT", conflicts_with_all = ["listen", "code_mode_mcp"])]
+    turn_bridge_listen: Option<std::net::SocketAddr>,
+
     /// Run a localhost Streamable HTTP MCP server exposing Mekugi Code Mode
     /// (`exec`, `wait`, `fs`, `utils`, `figure`) backed by sibling `codex-code-mode-host`.
     #[arg(long = "code-mode-mcp", hide = true)]
@@ -159,6 +164,8 @@ fn main() -> anyhow::Result<()> {
             remote_control,
             managed_daemon,
             plugin_mcp_launch,
+            #[cfg(unix)]
+            turn_bridge_listen,
             code_mode_mcp,
             answer_ui_worker,
             code_mode_mcp_listen,
@@ -180,6 +187,10 @@ fn main() -> anyhow::Result<()> {
                 let _ = rendezvous_path;
                 anyhow::bail!("--protected-socket-path is only supported on Unix");
             }
+        }
+        #[cfg(unix)]
+        if let Some(addr) = turn_bridge_listen {
+            return codex_app_server::run_turn_bridge(addr).await;
         }
         if answer_ui_worker {
             return tokio::task::spawn_blocking(answer_ui_worker::run).await?;

@@ -447,7 +447,7 @@ async fn shutdown_all_sessions(state: &ServerState) {
     }
 }
 
-fn check_auth(headers: &HeaderMap, expected: Option<&str>) -> bool {
+pub(crate) fn check_auth(headers: &HeaderMap, expected: Option<&str>) -> bool {
     let Some(expected) = expected else {
         return true;
     };

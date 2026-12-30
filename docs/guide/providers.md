@@ -52,9 +52,11 @@ enforces permissions locally.
 The full context goes with the first request and after a reset, not with
 every follow-up. On resume, hooks run again, but Mekugi skips unchanged
 guidance the current Google conversation already received.
-Before the request, a per-turn ticket routes
-[Devbox](remote.md#gemini-web) calls to this thread. The transcript keeps
-your original message.
+A per-turn ticket routes [Mekugi Devbox](remote.md#gemini-web) calls
+to this thread. Google can see the available tool namespaces and
+the results returned to Gemini. One connection covers the MCP servers
+enabled for the turn. They need no separate Google connection.
+The transcript keeps your original message.
 
 Gemini Web uses Codex’s `model_context_window` and
 `model_auto_compact_token_limit` settings. The 1,000,000-token maximum
@@ -65,8 +67,9 @@ A reset starts a new Google conversation in the same Mekugi thread.
 Gemini Web does not report token counts. The context ring shows a local
 estimate, not billed usage. Output tokens per second are unavailable.
 
-To omit workspace context and the ticket, turn off **Mekugi context**
-before sending. That choice stays with the thread on resume.
+To omit workspace context and disable local tools, turn off
+**Mekugi context** before sending. That choice stays with the thread
+on resume.
 Google still receives your messages, explicit file and skill references,
 selected reload sources and uploaded attachments. Google may retain what
 you send.

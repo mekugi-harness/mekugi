@@ -219,7 +219,7 @@ impl CodeModeWaitHandler {
                 if let Some(code_mode_host_duration) = wait_response.code_mode_host_duration() {
                     telemetry.record_code_mode_host_duration(code_mode_host_duration);
                 }
-                exec.session.services.elicitations.wait_until_clear().await;
+                exec.wait_for_elicitations().await;
                 let wall_time = wait_response
                     .code_mode_host_duration()
                     .unwrap_or_else(|| started_at.elapsed());

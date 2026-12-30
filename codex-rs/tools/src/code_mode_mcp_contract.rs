@@ -21,6 +21,8 @@ use codex_code_mode::WAIT_TOOL_NAME;
 use codex_code_mode::build_exec_tool_description_and_definitions;
 use codex_code_mode::build_wait_tool_description;
 use codex_prompts::ResolvedModelMessages;
+use codex_protocol::openai_models::CodeModeToolMessages;
+use codex_protocol::openai_models::ToolMessage;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -570,8 +572,14 @@ pub fn build_mcp_exec_tool_description(
         default_exec_yield_time_ms,
         ImageDetailVisibility::Hidden,
         /*incremental_exec_enabled*/ false,
-        ToolCatalogFormat::Structured,
-        /*messages*/ None,
+        ToolCatalogFormat::Legacy,
+        Some(&CodeModeToolMessages {
+            exec: Some(ToolMessage {
+                description: Some(codex_code_mode::turn_exec_template()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
     );
     description
 }
