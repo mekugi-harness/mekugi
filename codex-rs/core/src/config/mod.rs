@@ -180,6 +180,8 @@ mod thread_family;
 pub use thread_family::ThreadFamily;
 pub mod edit;
 mod guardian_policy;
+mod local_project_trust;
+pub(crate) use local_project_trust::LocalProjectTrust;
 mod managed_features;
 mod permission_path;
 mod permission_profile_catalog;

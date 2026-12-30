@@ -461,6 +461,455 @@ print("directory transition: " + data["previous_cwd"] + " -> " + data["cwd"])
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_to_trusted_destination_reveals_command_gated_skills_in_same_skills_frame() -> Result<()>
+{
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use tempfile::TempDir;
+
+    skip_if_no_network!(Ok(()));
+    core_test_support::skip_if_remote!(Ok(()), "requires local cwd");
+    let server = start_mock_server().await;
+    let ws = TempDir::new()?;
+    let root = ws.path().join("root");
+    let next = root.join("next");
+    for dir in [&root, &next] {
+        let skills = dir.join(".agents/skills");
+        for name in ["common", "conditional"] {
+            let skill_dir = skills.join(name);
+            std::fs::create_dir_all(&skill_dir)?;
+            std::fs::write(
+                skill_dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: unique-{name} description\n---\n"),
+            )?;
+        }
+        let condition = if dir == &root {
+            "false"
+        } else {
+            "true && touch trusted-command-ran"
+        };
+        std::fs::write(
+            dir.join(".skills-mgr.json"),
+            serde_json::json!({"schema_revision":3,"skills":{
+                "common":{"enabled":true},
+                "conditional":{"enabled":condition}
+            }})
+            .to_string(),
+        )?;
+    }
+
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("enter"),
+                ev_custom_tool_call("enter", "exec", "cd('next')"),
+                ev_completed("enter"),
+            ]),
+            sse(vec![
+                ev_response_created("leave"),
+                ev_custom_tool_call("leave", "exec", "cd('..')"),
+                ev_completed("leave"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    let (warning_tx, _warnings) = std::sync::mpsc::channel();
+    let mut extensions = ExtensionRegistryBuilder::<Config>::with_event_sink(Arc::new(
+        CatalogWarningSink(warning_tx),
+    ));
+    codex_skills_extension::install(&mut extensions, |config| SkillsExtensionConfig {
+        include_instructions: config.include_skill_instructions,
+        catalog_deltas_enabled: true,
+        omit_descriptions: false,
+        max_context_tokens: None,
+        bundled_skills_enabled: false,
+        cloud_skill_enabled: false,
+    });
+    let root_for_hook = root.clone();
+    let next_for_hook = next.clone();
+    let root_for_config = root.clone();
+    let test = test_codex()
+        .with_pre_build_hook(move |home| {
+            std::fs::write(
+                home.join("config.toml"),
+                toml::to_string(&serde_json::json!({
+                    "projects": {
+                        root_for_hook.to_string_lossy().as_ref(): {"trust_level": "trusted"},
+                        next_for_hook.to_string_lossy().as_ref(): {"trust_level": "trusted"}
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        })
+        .with_config(move |config| {
+            config.cwd = AbsolutePathBuf::from_absolute_path(root_for_config).unwrap();
+            config.active_project.trust_level = Some(TrustLevel::Trusted);
+            let _ = config.features.enable(Feature::CodeModeOnly);
+        })
+        .with_extensions(Arc::new(extensions.build()))
+        .build(&server)
+        .await?;
+    test.submit_turn("Move between trusted directories.")
+        .await?;
+    assert!(next.join("trusted-command-ran").exists());
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+    let step0 = requests[0].message_input_texts("developer").join("\n");
+    assert_eq!(step0.matches("## Host skills (replaces").count(), 1);
+    assert!(step0.contains("unique-common description"));
+    assert!(!step0.contains("unique-conditional description"));
+
+    let skills_frame = |text: &str| -> String {
+        let (_, rest) = text
+            .split_once("<skills_instructions>")
+            .expect("missing <skills_instructions>");
+        let (frame, _) = rest
+            .split_once("</skills_instructions>")
+            .expect("missing </skills_instructions>");
+        frame.to_owned()
+    };
+
+    let step1_new = requests[1]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[0].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let step1_frame = skills_frame(&step1_new);
+    assert!(
+        step1_frame.contains("## Host skills update"),
+        "expected diff update inside skills frame: {step1_frame}"
+    );
+    assert!(
+        step1_frame
+            .lines()
+            .any(|line| line.starts_with('+') && line.contains("unique-conditional description")),
+        "expected revealed conditional skill line in diff inside <skills_instructions>: {step1_frame}"
+    );
+    assert!(!step1_frame.contains("## Host skills (replaces"));
+
+    let step2_new = requests[2]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[1].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let step2_frame = skills_frame(&step2_new);
+    assert!(
+        step2_frame.contains("## Host skills update")
+            && step2_frame.lines().any(
+                |line| line.starts_with('-') && line.contains("unique-conditional description")
+            ),
+        "expected removal diff inside <skills_instructions>: {step2_frame}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_from_untrusted_start_to_trusted_destination_and_back_to_untrusted() -> Result<()> {
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use tempfile::TempDir;
+
+    skip_if_no_network!(Ok(()));
+    core_test_support::skip_if_remote!(Ok(()), "requires local cwd");
+    let server = start_mock_server().await;
+    let ws = TempDir::new()?;
+    let start = ws.path().join("untrusted-start");
+    let trusted = ws.path().join("trusted-dest");
+    let other = ws.path().join("untrusted-other");
+    for (dir, extra_name, cmd) in [
+        (&start, "start-cmd", "true && touch start-cmd-ran"),
+        (&trusted, "revealed", "true && touch trusted-dest-ran"),
+        (&other, "forbidden", "true && touch untrusted-other-ran"),
+    ] {
+        for name in ["common", extra_name] {
+            let skill_dir = dir.join(".agents/skills").join(name);
+            std::fs::create_dir_all(&skill_dir)?;
+            std::fs::write(
+                skill_dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: desc-{name}\n---\n"),
+            )?;
+        }
+        std::fs::write(
+            dir.join(".skills-mgr.json"),
+            serde_json::json!({"schema_revision":3,"skills":{
+                "common":{"enabled":true},
+                extra_name:{"enabled":cmd}
+            }})
+            .to_string(),
+        )?;
+    }
+    // A project-layer .codex/config.toml must not grant trust to another directory.
+    std::fs::create_dir_all(start.join(".codex"))?;
+    std::fs::write(
+        start.join(".codex/config.toml"),
+        toml::to_string(&serde_json::json!({
+            "projects": {
+                other.to_string_lossy().as_ref(): {"trust_level": "trusted"}
+            }
+        }))?,
+    )?;
+
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("enter-trusted"),
+                ev_custom_tool_call("enter-trusted", "exec", "cd('../trusted-dest')"),
+                ev_completed("enter-trusted"),
+            ]),
+            sse(vec![
+                ev_response_created("enter-other"),
+                ev_custom_tool_call("enter-other", "exec", "cd('../untrusted-other')"),
+                ev_completed("enter-other"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    let (warning_tx, _warnings) = std::sync::mpsc::channel();
+    let mut extensions = ExtensionRegistryBuilder::<Config>::with_event_sink(Arc::new(
+        CatalogWarningSink(warning_tx),
+    ));
+    codex_skills_extension::install(&mut extensions, |config| SkillsExtensionConfig {
+        include_instructions: config.include_skill_instructions,
+        catalog_deltas_enabled: true,
+        omit_descriptions: false,
+        max_context_tokens: None,
+        bundled_skills_enabled: false,
+        cloud_skill_enabled: false,
+    });
+    let trusted_for_hook = trusted.clone();
+    let start_for_config = start.clone();
+    let test = test_codex()
+        .with_pre_build_hook(move |home| {
+            std::fs::write(
+                home.join("config.toml"),
+                toml::to_string(&serde_json::json!({
+                    "projects": {
+                        trusted_for_hook.to_string_lossy().as_ref(): {"trust_level": "trusted"}
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        })
+        .with_config(move |config| {
+            config.cwd = AbsolutePathBuf::from_absolute_path(start_for_config).unwrap();
+            config.active_project.trust_level = None;
+            let _ = config.features.enable(Feature::CodeModeOnly);
+        })
+        .with_extensions(Arc::new(extensions.build()))
+        .build(&server)
+        .await?;
+    test.submit_turn("Navigate across trust boundaries.")
+        .await?;
+
+    assert!(!start.join("start-cmd-ran").exists());
+    assert!(trusted.join("trusted-dest-ran").exists());
+    assert!(!other.join("untrusted-other-ran").exists());
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+    let step0 = requests[0].message_input_texts("developer").join("\n");
+    assert!(!step0.contains("## Host skills (replaces"));
+    assert!(!step0.contains("desc-revealed"));
+
+    let step1_new = requests[1]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[0].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        step1_new.contains("<skills_instructions>")
+            && step1_new.contains("## Host skills (replaces")
+            && step1_new.contains("desc-common")
+            && step1_new.contains("desc-revealed"),
+        "expected managed catalog in <skills_instructions> after entering trusted dir: {step1_new}"
+    );
+
+    let step2_new = requests[2]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[1].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        step2_new.contains("<skills_instructions>")
+            && step2_new.contains("## Host skills update")
+            && step2_new.contains("-")
+            && step2_new.contains("desc-revealed"),
+        "expected trusted-only skill removal diff after leaving to untrusted dir: {step2_new}"
+    );
+    assert!(!step2_new.contains("desc-forbidden"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_re_evaluates_managed_skills_trust_for_worktrees_and_untrusted_subdirs() -> Result<()> {
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use tempfile::TempDir;
+
+    skip_if_no_network!(Ok(()));
+    core_test_support::skip_if_remote!(Ok(()), "requires local cwd");
+    let server = start_mock_server().await;
+    let ws = TempDir::new()?;
+    let repo = ws.path().join("repo");
+    let admin = repo.join(".git/worktrees/real");
+    let registered = ws.path().join("registered-wt");
+    let forged = ws.path().join("forged-wt");
+    let untrusted_sub = repo.join("untrusted-sub");
+    std::fs::create_dir_all(&admin)?;
+    std::fs::create_dir_all(&registered)?;
+    std::fs::create_dir_all(&forged)?;
+    std::fs::create_dir_all(&untrusted_sub)?;
+    std::fs::write(
+        registered.join(".git"),
+        format!("gitdir: {}\n", admin.display()),
+    )?;
+    std::fs::write(
+        admin.join("gitdir"),
+        format!("{}\n", registered.join(".git").display()),
+    )?;
+    std::fs::write(admin.join("commondir"), "../..\n")?;
+    std::fs::copy(registered.join(".git"), forged.join(".git"))?;
+
+    for (dir, extra_name, cmd) in [
+        (&repo, "repo-cmd", "false"),
+        (&registered, "wt-cmd", "true && touch registered-wt-ran"),
+        (&forged, "forged-cmd", "true && touch forged-wt-ran"),
+        (&untrusted_sub, "sub-cmd", "true && touch untrusted-sub-ran"),
+    ] {
+        for name in ["common", extra_name] {
+            let skill_dir = dir.join(".agents/skills").join(name);
+            std::fs::create_dir_all(&skill_dir)?;
+            std::fs::write(
+                skill_dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: desc-{name}\n---\n"),
+            )?;
+        }
+        std::fs::write(
+            dir.join(".skills-mgr.json"),
+            serde_json::json!({"schema_revision":3,"skills":{
+                "common":{"enabled":true},
+                extra_name:{"enabled":cmd}
+            }})
+            .to_string(),
+        )?;
+    }
+
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("wt"),
+                ev_custom_tool_call("wt", "exec", "cd('../registered-wt')"),
+                ev_completed("wt"),
+            ]),
+            sse(vec![
+                ev_response_created("forged"),
+                ev_custom_tool_call("forged", "exec", "cd('../forged-wt')"),
+                ev_completed("forged"),
+            ]),
+            sse(vec![
+                ev_response_created("sub"),
+                ev_custom_tool_call("sub", "exec", "cd('../repo/untrusted-sub')"),
+                ev_completed("sub"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    let (warning_tx, _warnings) = std::sync::mpsc::channel();
+    let mut extensions = ExtensionRegistryBuilder::<Config>::with_event_sink(Arc::new(
+        CatalogWarningSink(warning_tx),
+    ));
+    codex_skills_extension::install(&mut extensions, |config| SkillsExtensionConfig {
+        include_instructions: config.include_skill_instructions,
+        catalog_deltas_enabled: true,
+        omit_descriptions: false,
+        max_context_tokens: None,
+        bundled_skills_enabled: false,
+        cloud_skill_enabled: false,
+    });
+    let repo_for_hook = repo.clone();
+    let sub_for_hook = untrusted_sub.clone();
+    let repo_for_config = repo.clone();
+    let test = test_codex()
+        .with_pre_build_hook(move |home| {
+            std::fs::write(
+                home.join("config.toml"),
+                toml::to_string(&serde_json::json!({
+                    "projects": {
+                        repo_for_hook.to_string_lossy().as_ref(): {"trust_level": "trusted"},
+                        sub_for_hook.to_string_lossy().as_ref(): {"trust_level": "untrusted"}
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        })
+        .with_config(move |config| {
+            config.cwd = AbsolutePathBuf::from_absolute_path(repo_for_config).unwrap();
+            config.active_project.trust_level = Some(TrustLevel::Trusted);
+            let _ = config.features.enable(Feature::CodeModeOnly);
+        })
+        .with_extensions(Arc::new(extensions.build()))
+        .build(&server)
+        .await?;
+    test.submit_turn("Check worktree and untrusted subdir trust.")
+        .await?;
+
+    assert!(registered.join("registered-wt-ran").exists());
+    assert!(!forged.join("forged-wt-ran").exists());
+    assert!(!untrusted_sub.join("untrusted-sub-ran").exists());
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 4);
+    let step1_new = requests[1]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[0].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        step1_new.contains("<skills_instructions>")
+            && step1_new.contains("## Host skills update")
+            && step1_new.contains("desc-wt-cmd"),
+        "expected registered worktree skill revealed in skills frame: {step1_new}"
+    );
+    let step2_new = requests[2]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[1].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        step2_new.contains("<skills_instructions>")
+            && step2_new.contains("## Host skills update")
+            && step2_new.contains("-")
+            && step2_new.contains("desc-wt-cmd"),
+        "expected worktree skill removed on forged worktree: {step2_new}"
+    );
+    assert!(!step2_new.contains("desc-forged-cmd"));
+    let step3_new = requests[3]
+        .message_input_texts("developer")
+        .into_iter()
+        .skip(requests[2].message_input_texts("developer").len())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!step3_new.contains("desc-sub-cmd"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cd_updates_compact_and_stop_hook_directories() -> Result<()> {
     use core_test_support::responses::ev_function_call;
 
