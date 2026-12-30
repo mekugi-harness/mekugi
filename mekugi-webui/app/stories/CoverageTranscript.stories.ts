@@ -217,6 +217,59 @@ export const LongToolRows: Story = {
   },
 };
 
+export const CompoundWorkdir: Story = {
+  args: {
+    entries: [
+      prompt,
+      {
+        ...command,
+        outcome: undefined,
+        values: [
+          {
+            kind: "reads",
+            verb: "Read",
+            reads: [{ path: "../runtime/build.py", ranges: ["791:820"] }],
+            workdir: "codex-rs",
+          },
+          {
+            kind: "op",
+            verb: "Ran",
+            code: "git status -sb | head -8",
+            lang: "bash",
+            workdir: "codex-rs",
+          },
+          {
+            kind: "op",
+            verb: "Ran",
+            batchExit: true,
+            exitCode: 0,
+            duration: 132,
+            workdir: "codex-rs",
+          },
+        ],
+      },
+      reply,
+    ],
+  },
+  async play({ canvas, canvasElement }) {
+    const dirs = canvas.getAllByText("codex-rs");
+    await expect(dirs).toHaveLength(2);
+    const timing = canvas.getByText("132ms");
+    if (canvasElement.clientWidth >= 640) {
+      const file = canvas.getByText(/791:820/);
+      for (const [label, dir] of [
+        [file, dirs[0]],
+        [timing, dirs[1]],
+      ]) {
+        const bounds = label.getBoundingClientRect();
+        const mid = dir.getBoundingClientRect().top + dir.offsetHeight / 2;
+        await expect(mid).toBeGreaterThan(bounds.top);
+        await expect(mid).toBeLessThan(bounds.bottom);
+      }
+    }
+  },
+};
+
 export const PendingCompoundCommand: Story = {
   beforeEach() {
     const previous = preferences.eventLabels;

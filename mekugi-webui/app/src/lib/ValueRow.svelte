@@ -96,7 +96,7 @@
   const exited = $derived(value.exitCode != null && value.exitCode !== 0);
   const normalizedWorkdir = $derived(normalizeWorkdir(value.workdir, workspace));
   const showWorkdir = $derived(
-    !!normalizedWorkdir && (!groupWorkdir || normalizedWorkdir !== groupWorkdir),
+    !result && !!normalizedWorkdir && (!groupWorkdir || normalizedWorkdir !== groupWorkdir),
   );
   const editRoot = $derived(groupWorkdir || workspace);
   const displayPath = $derived(
@@ -435,7 +435,8 @@
           )}
           <div
             class={[
-              "flex min-w-0 items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code",
+              "max-w-full min-w-0 items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code",
+              i === reads.length - 1 ? "inline-flex" : "flex",
               hasSeparateRanges && "flex-wrap",
             ]}
           >
@@ -557,7 +558,7 @@
           {/if}
         </span>
       {:else if value.path}
-        <div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <div class="inline-flex max-w-full min-w-0 flex-wrap items-baseline gap-x-2">
           <span class="min-w-0 font-mono text-code">
             {#if scriptOpen && value.foldSource}
               <bdi class="wrap-anywhere" style="direction: ltr">{value.path}</bdi>
@@ -653,8 +654,8 @@
         >
       {/if}
       {#if showWorkdir}
-        <span class="ml-1 text-muted">
-          {` in `}<span class="font-mono">
+        <span class="ml-1 inline-block max-w-full text-muted">
+          {`in `}<span class="font-mono">
             <Path path={normalizedWorkdir} title={value.workdir} />
           </span>
         </span>

@@ -65,16 +65,16 @@
   } = $props();
 
   const user = $derived(isUser(entry));
-  // A compound command's result row has nothing to show until it settles.
-  const pending = (value: Value) =>
+  const quietBatch = (value: Value) =>
     value.batchExit &&
     !value.code &&
     !value.codeLines &&
     !value.tailLines &&
-    !value.tail?.length &&
-    value.exitCode == null &&
-    !value.duration &&
-    !value.running;
+    !value.tail?.some((line) => line.trim()) &&
+    !value.running &&
+    !failed(value) &&
+    !value.approval;
+  const pending = (value: Value) => quietBatch(value) && value.exitCode == null && !value.duration;
   const first = $derived(entry.values?.[0]);
   // A run of file edits, all a command's effects or all captured on their
   // own, names the programs behind all of them once, above the run; each edit
@@ -141,6 +141,21 @@
     }[] = [];
     for (let i = 0; i < values.length;) {
       const value = values[i];
+      // A successful batch with no output only needs a time in the
+      // final step's status column. Keep captures ahead of their result.
+      const previous = out.at(-1);
+      if (
+        quietBatch(value) &&
+        value.exitCode === 0 &&
+        previous &&
+        !previous.value.batchExit &&
+        !previous.value.duration &&
+        !values[i + 1]?.effect
+      ) {
+        previous.value = { ...previous.value, duration: value.duration };
+        i++;
+        continue;
+      }
       const count = value.hiddenEdits ?? 0;
       if (count) {
         out.push({
