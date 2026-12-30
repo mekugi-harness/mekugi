@@ -18,7 +18,7 @@
 - `backends/codex/binding` decodes native notifications, items, transcripts, history, static
   transparent JS tool invocations, execution outcomes, and native-trace receipts into neutral
   values without executing effects or substituting printed output for host provenance.
-- Native runtime enforces JavaScript-only mode (`code_mode_only`), owns Responses transport
+- Native runtime enforces JavaScript-only mode, owns Responses transport
   ([Responses transport](../../../docs/contracts/responses-transport.md)) and V2
   collaboration/waits ([coordination contract](../../../docs/contracts/coordination.md)), and owns
   demand-read launch-local `featureUse/read` counters.
