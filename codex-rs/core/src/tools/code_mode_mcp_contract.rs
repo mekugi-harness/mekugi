@@ -3,6 +3,10 @@
 
 use codex_tools::ToolSpec;
 
+use crate::tools::handlers::ExecCommandHandler;
+use crate::tools::handlers::WaitCommandHandler;
+use crate::tools::registry::ToolExecutor;
+
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::handlers::view_image_spec::create_view_image_tool;
 
@@ -13,15 +17,19 @@ pub use codex_tools::code_mode_mcp_contract::validate_schedule_wakeup_args;
 pub use codex_tools::code_mode_mcp_contract::validate_title_args;
 pub use codex_tools::code_mode_mcp_contract::wait_tool_spec;
 
-/// Tools available inside the built-in MCP server's JavaScript cells.
-pub fn nested_code_mode_tool_specs() -> Vec<ToolSpec> {
-    let mut specs = codex_tools::code_mode_mcp_contract::nested_code_mode_core_tool_specs(
-        std::env::var_os("PATH").as_deref(),
-    );
-    specs.push(create_view_image_tool(ViewImageToolOptions {
+/// The static bridge advertises native defaults. Each active turn applies
+/// its own policy to the same handlers and publishes its effective catalog.
+pub fn native_shell_tool_specs() -> [ToolSpec; 2] {
+    [
+        ExecCommandHandler::default().spec(),
+        WaitCommandHandler.spec(),
+    ]
+}
+
+pub fn view_image_tool_spec() -> ToolSpec {
+    create_view_image_tool(ViewImageToolOptions {
         can_request_original_image_detail: false,
         unified_image_budget: true,
         include_environment_id: false,
-    }));
-    specs
+    })
 }

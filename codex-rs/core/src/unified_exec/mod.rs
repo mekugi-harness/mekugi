@@ -39,6 +39,7 @@ pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
 
 pub(crate) use command_sessions::command_sessions_state;
 pub(crate) use command_wait::ClaimedOutput;
+pub(crate) use command_wait::WaitCommandsOutput;
 pub(crate) use errors::UnifiedExecError;
 pub(crate) use process::UnifiedExecProcess;
 
@@ -129,7 +130,7 @@ impl From<&ProcessEntry> for TerminalSession {
     }
 }
 
-#[derive(Default, serde::Deserialize)]
+#[derive(Default, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum WaitMode {
     #[default]

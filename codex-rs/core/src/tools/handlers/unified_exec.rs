@@ -12,6 +12,7 @@ use crate::tools::registry::PostToolUsePayload;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_shell_command::shell_detect::detect_shell_type;
 use codex_utils_path_uri::PathUri;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,39 +20,45 @@ use std::sync::Arc;
 mod exec_command;
 pub(crate) mod preparation;
 mod wait_command;
+pub(super) use wait_command::WaitArgs;
 pub use wait_command::WaitCommandHandler;
 
 pub use exec_command::ExecCommandHandler;
 pub(crate) use exec_command::ExecCommandHandlerOptions;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExecCommandArgs {
     // Resolved separately before command preparation.
+    /// Working directory for the command. Defaults to the turn cwd.
     #[serde(rename = "workdir")]
     _workdir: Option<String>,
+    /// Environment id from <environment_context>. Omit for the primary environment.
     #[serde(rename = "environment_id")]
     _environment_id: Option<String>,
+    /// Shell command to execute.
     pub(crate) cmd: String,
-    #[serde(default)]
+    /// Shell binary. Defaults to the user's shell.
     shell: Option<String>,
-    #[serde(default)]
+    /// Request login-shell startup. Omit to inherit.
     login: Option<bool>,
-    #[serde(default = "default_tty")]
+    /// Open a PTY. Output arrives in batches. No stdin.
+    #[serde(default)]
     tty: bool,
+    /// Return a session_id immediately after launch.
     #[serde(default)]
     background: bool,
-    #[serde(default)]
+    /// Hard runtime limit in milliseconds. Expiry terminates the process group.
     timeout_ms: Option<u64>,
-    #[serde(default)]
+    /// Output token budget (default 10000, subject to policy).
     max_output_tokens: Option<usize>,
-    #[serde(default)]
+    /// Approval override. Omit for the default. Use `require_escalated` to request approval.
     sandbox_permissions: Option<SandboxPermissions>,
-    #[serde(default)]
+    /// Filesystem or network access, only with `with_additional_permissions`.
     additional_permissions: Option<AdditionalPermissionProfile>,
-    #[serde(default)]
+    /// User-facing approval question for `require_escalated`; omit otherwise.
     justification: Option<String>,
-    #[serde(default)]
+    /// Reusable approval prefix for `cmd`, only with `require_escalated`, e.g. ["git", "pull"].
     prefix_rule: Option<Vec<String>>,
 }
 
@@ -75,10 +82,6 @@ impl ExecCommandWorkdirArgs {
             )
             .map_err(|err| FunctionCallError::RespondToModel(err.to_string()))
     }
-}
-
-fn default_tty() -> bool {
-    false
 }
 
 #[derive(Debug)]

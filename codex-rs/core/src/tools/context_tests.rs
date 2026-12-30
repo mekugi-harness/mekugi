@@ -374,6 +374,7 @@ fn exec_command_tool_output_formats_truncated_response() {
         arguments: "{}".to_string(),
     };
     let output = ExecCommandToolOutput {
+        handoff_reason: None,
         details: Default::default(),
         event_call_id: "call-42".to_string(),
         chunk_id: "abc123".to_string(),
@@ -434,6 +435,7 @@ fn exec_command_tool_output_reserves_metadata_budget_and_preserves_policy_units(
         (TruncationPolicy::Tokens(50), "tokens truncated"),
     ] {
         let response = ExecCommandToolOutput {
+            handoff_reason: None,
             details: Default::default(),
             event_call_id: "call-42".to_string(),
             chunk_id: "abc123".to_string(),
@@ -481,6 +483,7 @@ fn exec_command_tool_output_preserves_omission_metadata_when_truncated() {
         "z".repeat(/*n*/ 100)
     );
     let mut output = ExecCommandToolOutput {
+        handoff_reason: None,
         details: Default::default(),
         event_call_id: "call-omitted".to_string(),
         chunk_id: "abc123".to_string(),

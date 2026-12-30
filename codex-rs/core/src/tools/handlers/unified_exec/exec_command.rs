@@ -21,7 +21,6 @@ use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::generate_chunk_id;
-use codex_tools::JsonSchema;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_utils_path_uri::PathUri;
@@ -111,18 +110,8 @@ impl ToolExecutor<ToolInvocation> for ExecCommandHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let spec = create_exec_command_tool(self.options);
-        let mut spec = match self.lifetime {
-            ExecCommandLifetime::Interactive => spec,
-            ExecCommandLifetime::OneShot => one_shot_exec_command_spec(spec),
-        };
+        let mut spec = create_exec_command_tool(self.options, self.lifetime);
         if let ToolSpec::Function(spec) = &mut spec {
-            if !self.options.allow_tty {
-                spec.parameters
-                    .properties
-                    .get_or_insert_default()
-                    .remove("tty");
-            }
             spec.description.push_str(
                 "\nRuns report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (first: `[r7]`). Print labeled plain output with `text(r.output)` or `text.lines(r.output, first, last?)` (1-based inclusive within returned output).",
             );
@@ -217,6 +206,7 @@ impl ExecCommandHandler {
             Ok(response) => Ok(boxed_tool_output(response)),
             Err(UnifiedExecError::SandboxDenied { output, exit_code }) => {
                 Ok(boxed_tool_output(ExecCommandToolOutput {
+                    handoff_reason: None,
                     details: Default::default(),
                     event_call_id: context.call_id.clone(),
                     chunk_id: generate_chunk_id(),
@@ -249,42 +239,6 @@ impl ExecCommandHandler {
             }
         }
     }
-}
-
-fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
-    let ToolSpec::Function(mut spec) = spec else {
-        unreachable!("exec_command has a function schema");
-    };
-    spec.description = spec.description.replacen(
-        super::super::shell_spec::EXEC_DESCRIPTION,
-        "Runs a command to completion and returns its output. The process is terminated on timeout or cancellation and cannot be resumed.",
-        1,
-    );
-    let properties = spec.parameters.properties.get_or_insert_default();
-    properties.remove("tty");
-    properties.remove("background");
-    properties.insert(
-        "timeout_ms".to_string(),
-        JsonSchema::number(Some(
-            "Maximum command runtime. Defaults to 10000 ms.".to_string(),
-        )),
-    );
-    spec.output_schema = spec.output_schema.map(|schema| {
-        let mut schema = schema.into_value();
-        if let Some(output_properties) = schema
-            .get_mut("properties")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            output_properties.remove("session_id");
-            output_properties.remove("handoff_reason");
-            output_properties.insert(
-                "status".into(),
-                serde_json::json!({"type":"string", "enum":["completed"]}),
-            );
-        }
-        schema.into()
-    });
-    ToolSpec::Function(spec)
 }
 
 impl CoreToolRuntime for ExecCommandHandler {

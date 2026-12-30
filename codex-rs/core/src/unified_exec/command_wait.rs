@@ -1,8 +1,10 @@
 //! One bounded observation of retained commands. Process lifetimes are independent.
+use std::path::PathBuf;
+
 use codex_tools::JsonToolOutput;
+use schemars::JsonSchema;
 
 use serde::Serialize;
-use serde_json::Value;
 use serde_json::json;
 use tokio::sync::watch;
 use tokio::time::Duration;
@@ -12,11 +14,14 @@ use tokio_util::sync::CancellationToken;
 use super::TerminalSession;
 use super::WaitMode;
 use super::process::UnifiedExecProcess;
+use crate::tools::context::CompletedCommand;
+use crate::tools::context::CompletionStatus;
+use crate::tools::context::ExecCommandToolOutput;
 
 const COMMAND_WAIT_MAX: Duration = Duration::from_secs(300);
 const COMMAND_IDLE_WAKE: Duration = Duration::from_secs(120);
 
-#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum WakeReason {
     Completed,
@@ -24,6 +29,52 @@ enum WakeReason {
     OutputIdle,
     InteractiveOutput,
     Steered,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum PendingStatus {
+    Running,
+    Interactive,
+    Finalizing,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PendingCommand {
+    session_id: i32,
+    status: PendingStatus,
+    elapsed_ms: u128,
+    idle_ms: u128,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_tail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_path: Option<PathBuf>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum WaitResult<'a> {
+    Delivered {
+        session_id: i32,
+        #[serde(flatten)]
+        command: CompletedCommand<'a>,
+    },
+    Blocked {
+        session_id: i32,
+        status: CompletionStatus,
+        event_call_id: &'a str,
+        result_blocked: bool,
+    },
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WaitCommandsOutput<'a> {
+    wake_reason: WakeReason,
+    waited_ms: u128,
+    results: Vec<WaitResult<'a>>,
+    pending: Vec<PendingCommand>,
 }
 
 #[derive(Default)]
@@ -168,35 +219,58 @@ impl TerminalSession {
         (delivery.delivered.clone(), delivery.claims.subscribe())
     }
 
-    pub(super) fn reviewed_value(&self, budget: usize) -> Value {
-        if matches!(self.completion_review().get(), Some(Ok(())))
-            && let Some(mut result) = self.completed_result(budget)
-        {
-            result.process_id = Some(self.process_id);
-            return result.command_value();
+    fn reviewed_command(&self, budget: usize) -> Option<ExecCommandToolOutput> {
+        match self.completion_review().get() {
+            Some(Ok(())) => self.completed_result(budget),
+            _ => None,
         }
-
-        json!({
-            "session_id": self.process_id, "status": "completed",
-            "event_call_id": self.call_id, "result_blocked": true
-        })
     }
 
-    fn pending_value(&self, reason: WakeReason, start: Instant, remaining: &mut usize) -> Value {
+    fn result<'a>(&'a self, command: Option<&'a ExecCommandToolOutput>) -> WaitResult<'a> {
+        match command {
+            Some(command) => WaitResult::Delivered {
+                session_id: self.process_id,
+                command: command.completed_command(),
+            },
+            None => WaitResult::Blocked {
+                session_id: self.process_id,
+                status: CompletionStatus::Completed,
+                event_call_id: &self.call_id,
+                result_blocked: true,
+            },
+        }
+    }
+
+    pub(super) fn reviewed_value(&self, budget: usize) -> serde_json::Value {
+        json!(self.result(self.reviewed_command(budget).as_ref()))
+    }
+
+    fn pending_value(
+        &self,
+        reason: WakeReason,
+        start: Instant,
+        remaining: &mut usize,
+    ) -> PendingCommand {
         let process = &self.process;
         let activity = &process.activity.0;
         let last_output = activity
             .borrow()
             .last_output_at
             .unwrap_or(process.started_at);
-        let mut value = json!({
-            "session_id": self.process_id,
-            "status": if process.interactive { "interactive" } else { "running" },
-            "elapsed_ms": process.started_at.elapsed().as_millis(),
-            "idle_ms": last_output.elapsed().as_millis(),
-        });
+        let mut value = PendingCommand {
+            session_id: self.process_id,
+            status: if process.interactive {
+                PendingStatus::Interactive
+            } else {
+                PendingStatus::Running
+            },
+            elapsed_ms: process.started_at.elapsed().as_millis(),
+            idle_ms: last_output.elapsed().as_millis(),
+            output_tail: None,
+            log_path: None,
+        };
         if process.has_exited() || *process.finished.borrow() {
-            value["status"] = "finalizing".into();
+            value.status = PendingStatus::Finalizing;
             return value;
         }
         if reason == WakeReason::Steered {
@@ -216,12 +290,10 @@ impl TerminalSession {
         }
         if let Ok(buffers) = process.output_handles().output_buffer.try_lock() {
             if process.has_exited() {
-                value["status"] = "finalizing".into();
+                value.status = PendingStatus::Finalizing;
                 return value;
             }
-            if let Some(path) = buffers.log.available_path() {
-                value["log_path"] = json!(path);
-            }
+            value.log_path = buffers.log.available_path().cloned();
             activity.send_if_modified(|p| {
                 if *remaining > 0 && p.previewed_generation != p.output_generation {
                     let budget = super::output::output_budget(Some((*remaining).min(256)));
@@ -229,7 +301,7 @@ impl TerminalSession {
                     let text = String::from_utf8_lossy(&bytes);
                     let tail = super::output::tail(&text, budget);
                     *remaining -= tail.len().div_ceil(4);
-                    value["output_tail"] = tail.into();
+                    value.output_tail = Some(tail.to_owned());
                     p.previewed_generation = p.output_generation;
                 }
                 false
@@ -295,17 +367,26 @@ pub(super) async fn observe(
         .map(|(terminal, _)| terminal.pending_value(reason, started, &mut remaining))
         .collect::<Vec<_>>();
     let budget = super::resolve_max_tokens(max_tokens) / completed.len().max(1);
-    let mut results = Vec::with_capacity(completed.len());
-    let mut claims = Vec::with_capacity(completed.len());
-    for (terminal, claim) in completed {
-        results.push(terminal.reviewed_value(budget));
-        claims.push(claim);
-    }
+    // Keep the budgeted captures alive until the batch has been serialized.
+    // The borrowed projection never duplicates the full retained transcript.
+    let reviewed: Vec<_> = completed
+        .iter()
+        .map(|(terminal, _)| terminal.reviewed_command(budget))
+        .collect();
+    let results = completed
+        .iter()
+        .zip(&reviewed)
+        .map(|((terminal, _), command)| terminal.result(command.as_ref()))
+        .collect();
+    let output = JsonToolOutput::new(json!(WaitCommandsOutput {
+        wake_reason: reason,
+        waited_ms,
+        results,
+        pending,
+    }));
     ClaimedOutput {
-        output: JsonToolOutput::new(
-            json!({"wake_reason": reason, "waited_ms": waited_ms, "results": results, "pending": pending}),
-        ),
-        claims,
+        output,
+        claims: completed.into_iter().map(|(_, claim)| claim).collect(),
     }
 }
 

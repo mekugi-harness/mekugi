@@ -10,11 +10,11 @@ use codex_code_mode::WAIT_TOOL_NAME;
 use codex_code_mode::devbox::Call;
 use codex_code_mode::devbox::Request;
 use codex_code_mode::parse_exec_source_with_receipt;
+use codex_core::code_mode_mcp_contract::native_shell_tool_specs;
 use codex_tools::ToolSpec;
 use codex_tools::code_mode_mcp_contract as contract;
 use codex_tools::collect_code_mode_tool_definitions;
 use schemars::JsonSchema;
-use schemars::r#gen::SchemaSettings;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -146,19 +146,13 @@ pub(super) fn parse(
     }
 }
 
-fn schema<T: JsonSchema>() -> Value {
-    let mut settings = SchemaSettings::draft07();
-    settings.option_add_null_type = false;
-    settings.inline_subschemas = true;
-    json!(settings.into_generator().into_root_schema_for::<T>().schema)
-}
-
 pub(super) fn specs() -> Value {
     // A static connection must not reveal per-project MCP configuration.
     // The native turn supplies its effective catalog lazily via ALL_TOOLS.
+    let [exec_command, wait_command] = native_shell_tool_specs();
     let nested = [
-        contract::create_exec_command_tool(contract::ExecCommandSpecOptions::default()),
-        contract::create_wait_command_tool(),
+        exec_command,
+        wait_command,
         contract::default_request_user_input_async_tool_spec(),
         contract::send_message_to_user_async_tool_spec(),
         contract::title_tool_spec(),
@@ -173,7 +167,7 @@ pub(super) fn specs() -> Value {
         unreachable!()
     };
     let mut alarm = json!(wakeup.parameters);
-    let wait_schema = schema::<Wait>();
+    let wait_schema = contract::schema::<Wait>();
     alarm["properties"]["ticket"] = wait_schema["properties"]["ticket"].clone();
     alarm["required"] = json!(["ticket"]);
     json!({"tools":[
@@ -182,7 +176,7 @@ pub(super) fn specs() -> Value {
             "description": format!(
                 "Run shell commands, edit files, inspect git repos, build, test and deploy in the active Mekugi turn.\n{exec}\nGemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed. Only after a tool step limit, end with [mekugi:continue] on its own line to continue."
             ),
-            "inputSchema": schema::<Exec>(),
+            "inputSchema": contract::schema::<Exec>(),
         },
         {
             "name": WAIT_TOOL_NAME,

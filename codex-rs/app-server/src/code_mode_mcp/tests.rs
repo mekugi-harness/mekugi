@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use codex_code_mode::ProcessOwnedGrpcCodeModeSessionProvider;
+use core_test_support::validate_tool_schema;
 use reqwest::StatusCode;
 use serde_json::Value;
 use serde_json::json;
@@ -300,6 +301,12 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
 await fs.writeFile("hello.txt", "hello world\n");
 await utils.replaceFile("hello.txt", "world", "mekugi");
 const content = await fs.readFile("hello.txt", "utf8");
+const signature = name => ALL_TOOLS.find(t => t.name === name).signature;
+if (!signature("exec_command").includes("argv") ||
+    !signature("write_stdin").includes("close_stdin") ||
+    !signature("wait_command").includes("yield_time_ms") ||
+    signature("wait_command").includes("wake_reason"))
+  throw Error("ACP PTY signatures missing or replaced by native ones");
 const sh = await tools.exec_command({ cmd: "printf 'shell-ok'" });
 const bg = await tools.exec_command({ cmd: "printf 'bg-ok'", background: true });
 const waited = await tools.wait_command({ session_ids: [bg.session_id], wait_mode: "all" });
@@ -739,6 +746,78 @@ text("done");
     shutdown_all_sessions(&state).await;
     shutdown.cancel();
     let _ = server_task.await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pty_handlers_match_the_acp_catalog() {
+    let tmp = TempDir::new().unwrap();
+    let pty = super::pty::PtyManager::new();
+    let tools = super::nested_tool_definitions();
+    let check = |name: &str, input: &Value, output: &Value| {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        validate_tool_schema(tool.input_schema.as_ref().unwrap(), input).unwrap();
+        validate_tool_schema(tool.output_schema.as_ref().unwrap(), output).unwrap();
+    };
+    let exec = json!({"argv":["sh", "-c", "cat; printf %s \"$EXTRA\""], "stdin":"piped", "env":{"EXTRA":"!"}});
+    let result = pty
+        .exec_command(&exec, tmp.path(), CancellationToken::new())
+        .await
+        .unwrap();
+    check("exec_command", &exec, &result);
+    assert_eq!(result, json!({"output":"piped!", "exit_code":0}));
+
+    let start = json!({"cmd":"printf waited", "background":true, "login":false});
+    let job = pty
+        .exec_command(&start, tmp.path(), CancellationToken::new())
+        .await
+        .unwrap();
+    check("exec_command", &start, &job);
+    let wait = json!({"session_ids":[job["session_id"]], "wait_mode":"all"});
+    let result = pty
+        .wait_command(&wait, CancellationToken::new())
+        .await
+        .unwrap();
+    check("wait_command", &wait, &result);
+    assert_eq!(result["results"][0]["output"], "waited");
+
+    let start = json!({"cmd":"read word; printf 'got:%s' \"$word\"", "tty":true, "background":true, "shell":"/bin/sh", "login":false});
+    let job = pty
+        .exec_command(&start, tmp.path(), CancellationToken::new())
+        .await
+        .unwrap();
+    check("exec_command", &start, &job);
+    let input = json!({"session_id":job["session_id"],"chars":"hello\n","close_stdin":false,"yield_time_ms":5000});
+    let result = pty
+        .write_stdin(&input, CancellationToken::new())
+        .await
+        .unwrap();
+    check("write_stdin", &input, &result);
+    assert!(
+        result["output"].as_str().unwrap().contains("got:hello"),
+        "{result}"
+    );
+    assert_eq!(result["exit_code"], 0);
+
+    for input in [
+        json!({"cmd":"true","argv":["true"]}),
+        json!({"cmd":"true","tty":"false"}),
+        json!({"argv":[]}),
+        json!({"cmd":"true","unknown":true}),
+        json!({"cmd":"true","env":{"N":4}}),
+    ] {
+        let tool = tools.iter().find(|t| t.name == "exec_command").unwrap();
+        assert!(
+            validate_tool_schema(tool.input_schema.as_ref().unwrap(), &input).is_err(),
+            "{input}"
+        );
+        assert!(
+            pty.exec_command(&input, tmp.path(), CancellationToken::new())
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(pty.tracked_session_count().await, 0);
 }
 
 #[tokio::test]

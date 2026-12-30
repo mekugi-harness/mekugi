@@ -4,6 +4,7 @@ use codex_exec_server::WriteStatus;
 use codex_tools::ToolOutput;
 use codex_tools::ToolPayload;
 use pretty_assertions::assert_eq;
+use serde_json::Value;
 use std::sync::Arc;
 
 async fn terminal(id: i32, interactive: bool) -> TerminalSession {
@@ -30,7 +31,7 @@ async fn append(t: &TerminalSession, bytes: &[u8]) {
 }
 
 async fn wait(selected: Vec<TerminalSession>) -> Value {
-    observe(
+    let output = observe(
         selected,
         WaitMode::All,
         None,
@@ -41,7 +42,15 @@ async fn wait(selected: Vec<TerminalSession>) -> Value {
     .code_mode_result(&ToolPayload::Function {
         arguments: "{}".into(),
     })
-    .into_json()
+    .into_json();
+    let codex_tools::ToolSpec::Function(wait) =
+        crate::tools::handlers::shell_spec::create_wait_command_tool()
+    else {
+        panic!("wait_command must be a function")
+    };
+    core_test_support::validate_tool_schema(&wait.output_schema.unwrap().into_value(), &output)
+        .unwrap();
+    output
 }
 
 async fn complete(t: &TerminalSession, decision: Result<(), String>) {
