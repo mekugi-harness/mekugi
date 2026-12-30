@@ -402,6 +402,12 @@ async (page) => {
     "Thread without a timestamp inherited a neighbor's age");
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const sessionURL = page.url();
+  // Bring the older rows into the virtual transcript before locating the anchor.
+  await page.locator(".transcript-scroller").evaluate((el) => new Promise((resolve) => {
+    el.addEventListener("scroll", () => resolve(), { once: true });
+    el.scrollTop = 0;
+  }));
+  await page.clock.runFor(100);
   const note = page.getByText("Review note 10", { exact: true });
   await note.evaluate((el) => el.scrollIntoView({ block: "start" }));
   await button("Latest").waitFor();
