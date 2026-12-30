@@ -297,6 +297,7 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         .try_reserve(123)
         .expect("reserve 123");
     let request = ExecCommandRequest {
+        cell_id: None,
         prepared,
         reservation,
     };

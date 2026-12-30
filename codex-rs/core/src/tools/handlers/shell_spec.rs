@@ -88,7 +88,7 @@ pub(crate) fn create_wait_command_tool() -> ToolSpec {
     static BASE: LazyLock<ResponsesApiTool> = LazyLock::new(|| {
         typed_tool::<WaitArgs, WaitCommandsOutput>(
             "wait_command",
-            "Wait for any/all or reread results. May wake early on idle, PTY output or steer, or after 5 min. Commands keep running. Rewait only on pending IDs.",
+            "Wait for all or reread results. May wake on idle, PTY output, steer or after 5 min. Rewait on pending IDs.",
         )
     });
     ToolSpec::Function(BASE.clone())

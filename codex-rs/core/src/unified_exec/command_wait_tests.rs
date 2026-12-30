@@ -31,18 +31,12 @@ async fn append(t: &TerminalSession, bytes: &[u8]) {
 }
 
 async fn wait(selected: Vec<TerminalSession>) -> Value {
-    let output = observe(
-        selected,
-        WaitMode::All,
-        None,
-        &CancellationToken::new(),
-        Instant::now(),
-    )
-    .await
-    .code_mode_result(&ToolPayload::Function {
-        arguments: "{}".into(),
-    })
-    .into_json();
+    let output = observe(selected, None, &CancellationToken::new(), Instant::now())
+        .await
+        .code_mode_result(&ToolPayload::Function {
+            arguments: "{}".into(),
+        })
+        .into_json();
     let codex_tools::ToolSpec::Function(wait) =
         crate::tools::handlers::shell_spec::create_wait_command_tool()
     else {
@@ -183,7 +177,7 @@ async fn wider_wait_uses_reviewed_snapshot_without_reopening_output() {
 async fn ready_result_wins_watchdog_and_cancelled_delivery_releases_claim() {
     let t = terminal(1, true).await;
     let steer = CancellationToken::new();
-    let observation = observe(vec![t.clone()], WaitMode::Any, None, &steer, Instant::now());
+    let observation = observe(vec![t.clone()], None, &steer, Instant::now());
     tokio::pin!(observation);
     assert!(futures::poll!(&mut observation).is_pending());
     tokio::time::advance(Duration::from_secs(300)).await;
@@ -219,7 +213,7 @@ async fn steer_skips_tails_and_combined_preview_is_bounded() {
     }
     let steer = CancellationToken::new();
     let start = Instant::now();
-    let observed = observe(sessions.clone(), WaitMode::Any, None, &steer, start);
+    let observed = observe(sessions.clone(), None, &steer, start);
     tokio::pin!(observed);
     assert!(futures::poll!(&mut observed).is_pending());
     steer.cancel();

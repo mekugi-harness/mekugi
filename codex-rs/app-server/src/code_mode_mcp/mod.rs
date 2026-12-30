@@ -184,7 +184,7 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                 }
                 "exec_command" => {
                     let result = pty
-                        .exec_command(&input, &workdir, cancellation_token)
+                        .exec_command(invocation.cell_id, &input, &workdir, cancellation_token)
                         .await?;
                     record_exec_command(recorder, &input, &result);
                     Ok(CodeModeToolResult::Json(result))
@@ -194,7 +194,9 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "wait_command" => {
-                    let result = pty.wait_command(&input, cancellation_token).await?;
+                    let result = pty
+                        .wait_command(&invocation.cell_id, &input, cancellation_token)
+                        .await?;
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "view_image" => {

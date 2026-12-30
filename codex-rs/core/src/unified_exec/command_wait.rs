@@ -1,4 +1,5 @@
 //! One bounded observation of retained commands. Process lifetimes are independent.
+use futures::StreamExt;
 use std::path::PathBuf;
 
 use codex_tools::JsonToolOutput;
@@ -12,7 +13,6 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::TerminalSession;
-use super::WaitMode;
 use super::process::UnifiedExecProcess;
 use crate::tools::context::CompletedCommand;
 use crate::tools::context::CompletionStatus;
@@ -175,6 +175,7 @@ impl OutputActivity {
 /// Receivers are delivery claims, separate from readiness subscriptions. Dropping
 /// the last uncommitted claim sends the watcher down the unattended path.
 pub(super) struct CompletionDelivery {
+    pub(super) cell_id: Option<String>,
     claims: watch::Sender<()>,
     delivered: CancellationToken,
 }
@@ -182,6 +183,7 @@ pub(super) struct CompletionDelivery {
 impl Default for CompletionDelivery {
     fn default() -> Self {
         Self {
+            cell_id: None,
             claims: watch::Sender::new(()),
             delivered: CancellationToken::new(),
         }
@@ -189,6 +191,10 @@ impl Default for CompletionDelivery {
 }
 
 impl CompletionDelivery {
+    pub(super) fn uncollected_in(&self, cell_id: &str) -> bool {
+        self.cell_id.as_deref() == Some(cell_id) && !self.delivered.is_cancelled()
+    }
+
     pub(super) async fn collected(&self) -> bool {
         tokio::select! {
             _ = self.delivered.cancelled() => true,
@@ -313,7 +319,6 @@ impl TerminalSession {
 
 pub(super) async fn observe(
     selected: Vec<TerminalSession>,
-    mode: WaitMode,
     max_tokens: Option<usize>,
     steer: &CancellationToken,
     started: Instant,
@@ -326,38 +331,29 @@ pub(super) async fn observe(
         .iter()
         .map(|t| t.process.finished.subscribe())
         .collect::<Vec<_>>();
-    let completed = async {
-        let waits = subscriptions.iter_mut().map(|rx| {
-            Box::pin(async move {
-                let _ = rx.wait_for(|done| *done).await;
-            })
-        });
-        match mode {
-            WaitMode::Any => {
-                futures::future::select_all(waits).await;
-            }
-            WaitMode::All => {
-                futures::future::join_all(waits).await;
-            }
-        }
-    };
+    let completed = futures::future::join_all(subscriptions.iter_mut().map(|rx| async move {
+        let _ = rx.wait_for(|done| *done).await;
+    }));
+    let mut diagnostics = selected
+        .iter()
+        .map(|t| t.process.activity.diagnostic(&t.process, started))
+        .collect::<futures::stream::FuturesUnordered<_>>();
     let mut reason = tokio::select! {
         biased;
         _ = completed => WakeReason::Completed,
         _ = steer.cancelled() => WakeReason::Steered,
         _ = tokio::time::sleep_until(started + COMMAND_WAIT_MAX) => WakeReason::WaitElapsed,
-        (reason, _, _) = futures::future::select_all(selected.iter().map(|t|
-            Box::pin(t.process.activity.diagnostic(&t.process, started))
-        )) => reason,
+        Some(reason) = diagnostics.next() => reason,
     };
     // Stop accepting signals before selecting results. Later completions
     // must still deliver their own output while this batch is rendered.
+    drop(diagnostics);
     drop(subscriptions);
     let (completed, pending): (Vec<_>, Vec<_>) = selected
         .into_iter()
         .zip(claims)
         .partition(|(t, _)| *t.process.finished.borrow());
-    if pending.is_empty() || (matches!(mode, WaitMode::Any) && !completed.is_empty()) {
+    if pending.is_empty() {
         reason = WakeReason::Completed;
     }
     let waited_ms = started.elapsed().as_millis();

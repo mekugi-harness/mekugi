@@ -521,6 +521,7 @@ impl UnifiedExecProcessManager {
             }
         };
         let UnifiedExecAttempt { mut process } = attempt;
+        process.delivery.cell_id = request.cell_id.clone();
         // The startup grace honors both deadlines. One-shot execution owns
         // its own timeout and cancellation after launch.
         if completion.is_some() {
@@ -1428,26 +1429,41 @@ impl UnifiedExecProcessManager {
     #[tracing::instrument(level = "trace", skip_all)]
     pub(crate) async fn wait_commands(
         &self,
-        ids: &[i32],
-        mode: super::WaitMode,
+        selection: super::CommandSelection<'_>,
         max_tokens: Option<usize>,
         steer: &CancellationToken,
     ) -> Result<super::ClaimedOutput<codex_tools::JsonToolOutput>, UnifiedExecError> {
         let started = Instant::now();
         let selected = {
             let store = self.process_store.lock().await;
-            ids.iter()
-                .map(|&process_id| {
-                    let entry = store
+            match selection {
+                super::CommandSelection::Cell(cell_id) => {
+                    let mut selected: Vec<_> = store
                         .processes
-                        .get(&process_id)
-                        .filter(|entry| entry.process.background.load(Ordering::Acquire))
-                        .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
-                    Ok(TerminalSession::from(entry))
-                })
-                .collect::<Result<Vec<_>, UnifiedExecError>>()?
+                        .values()
+                        .filter(|entry| {
+                            entry.process.background.load(Ordering::Acquire)
+                                && entry.process.delivery.uncollected_in(cell_id)
+                        })
+                        .map(TerminalSession::from)
+                        .collect();
+                    selected.sort_by_key(|t| (t.process.started_at, t.process_id));
+                    selected
+                }
+                super::CommandSelection::Ids(ids) => ids
+                    .iter()
+                    .map(|&process_id| {
+                        let entry = store
+                            .processes
+                            .get(&process_id)
+                            .filter(|entry| entry.process.background.load(Ordering::Acquire))
+                            .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
+                        Ok(TerminalSession::from(entry))
+                    })
+                    .collect::<Result<Vec<_>, UnifiedExecError>>()?,
+            }
         };
-        Ok(super::command_wait::observe(selected, mode, max_tokens, steer, started).await)
+        Ok(super::command_wait::observe(selected, max_tokens, steer, started).await)
     }
 
     pub(crate) async fn process_count(&self) -> usize {

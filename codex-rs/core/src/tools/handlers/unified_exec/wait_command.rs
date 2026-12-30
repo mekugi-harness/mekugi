@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::AbortedToolOutput;
+use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
@@ -19,17 +20,14 @@ use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use crate::unified_exec::ClaimedOutput;
-use crate::unified_exec::WaitMode;
+use crate::unified_exec::CommandSelection;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::tools::handlers) struct WaitArgs {
-    /// Distinct shell session IDs.
+    /// Distinct IDs, including earlier cells. Omit for this cell's uncollected sessions.
     #[schemars(length(min = 1))]
-    session_ids: Vec<i32>,
-    /// Default any.
-    #[serde(default)]
-    wait_mode: WaitMode,
+    session_ids: Option<Vec<i32>>,
     /// Combined completed output budget.
     max_output_tokens: Option<usize>,
 }
@@ -60,13 +58,24 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                 ));
             };
             let args: WaitArgs = parse_arguments(arguments)?;
-            if args.session_ids.is_empty()
-                || args.session_ids.iter().collect::<HashSet<_>>().len() != args.session_ids.len()
-            {
-                return Err(FunctionCallError::RespondToModel(
-                    "Select one or more distinct shell sessions.".into(),
-                ));
-            }
+            let selection = match args.session_ids.as_deref() {
+                Some(ids)
+                    if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() =>
+                {
+                    return Err(FunctionCallError::RespondToModel(
+                        "Select one or more distinct shell sessions.".into(),
+                    ));
+                }
+                Some(ids) => CommandSelection::Ids(ids),
+                None => {
+                    let ToolCallSource::CodeMode { cell_id, .. } = &invocation.source else {
+                        return Err(FunctionCallError::RespondToModel(
+                            "Pass session_ids outside a JavaScript cell.".into(),
+                        ));
+                    };
+                    CommandSelection::Cell(cell_id)
+                }
+            };
             let manager = &invocation.session.services.unified_exec_manager;
             invocation
                 .session
@@ -93,7 +102,7 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                 _ = invocation.cancellation_token.cancelled() => {
                     None
                 }
-                result = manager.wait_commands(&args.session_ids, args.wait_mode, args.max_output_tokens, &steer) => {
+                result = manager.wait_commands(selection, args.max_output_tokens, &steer) => {
                     Some(result.map_err(|err| FunctionCallError::RespondToModel(err.to_string())))
                 }
             };
