@@ -664,7 +664,14 @@
     & .code-header {
       @apply flex flex-wrap items-center justify-between gap-1 rounded-t-card bg-composer py-1 pr-2 pl-4 text-small font-medium text-muted select-none;
     }
-    & .code-header + pre {
+    & a.run-block {
+      @apply block min-w-0 text-inherit no-underline;
+    }
+    & a.run-block:is(:hover, :focus-visible) pre {
+      @apply bg-active;
+    }
+    & .code-header + pre,
+    & .code-header + .run-block pre {
       @apply rounded-t-none pt-1;
     }
     & .code-header > [role="status"] {
@@ -732,7 +739,8 @@
     & .code-header {
       @apply rounded-t-xl border-b border-rule bg-raised py-1.5;
     }
-    & .code-header + pre {
+    & .code-header + pre,
+    & .code-header + .run-block pre {
       @apply rounded-b-xl pt-3;
     }
   }

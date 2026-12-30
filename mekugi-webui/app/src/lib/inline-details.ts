@@ -1,5 +1,9 @@
-import type { Entry, ThreadItem } from "./protocol";
+import { detailRange, type LineRange } from "./detail-link";
+import type { ContentResourceResponse, Entry, ThreadItem } from "./protocol";
 import { mcpToolEnvelope } from "./stream.svelte";
+
+export const runPreviews = Symbol("run previews");
+export type RunSource = Pick<import("./stream.svelte").Stream, "readContent">;
 
 export const INLINE_DETAIL_MAX_LINES = 20;
 export const INLINE_DETAIL_MAX_CHARS = 1600;
@@ -18,6 +22,29 @@ function textMetrics(text: string): { lines: number; chars: number } {
 export function isShortDetailText(text: string): boolean {
   const { lines, chars } = textMetrics(text);
   return lines <= INLINE_DETAIL_MAX_LINES && chars <= INLINE_DETAIL_MAX_CHARS;
+}
+
+function fitsCommand(item: Extract<ThreadItem, { type: "commandExecution" }>, text: string) {
+  const script = textMetrics(item.display?.script ?? item.command);
+  const output = textMetrics(text);
+  return (
+    script.lines + output.lines <= INLINE_DETAIL_MAX_LINES &&
+    script.chars + output.chars <= INLINE_DETAIL_MAX_CHARS
+  );
+}
+
+// Measure only what the citation would quote. Never fall back to the
+// entire output when the requested lines are missing or were omitted.
+export function runExcerpt(response: ContentResourceResponse | undefined, range?: LineRange) {
+  // Older servers can return an ordinary detail item without review status.
+  if (response?.runPreview !== true) return;
+  const item = response.item;
+  if (item?.type !== "commandExecution" || !item.aggregatedOutput) return;
+  if (item.status !== "completed" && item.status !== "failed") return;
+  const text = range
+    ? detailRange(item.aggregatedOutput, range, true)?.marked
+    : item.aggregatedOutput;
+  if (text?.trim() && fitsCommand(item, text)) return text;
 }
 
 // Fast synchronous check before fetching full item content. Returns true when
@@ -51,14 +78,8 @@ export function fitsInlineDetails(entry: Entry, item?: ThreadItem): boolean {
     case "fileChange":
     case "userMessage":
       return false;
-    case "commandExecution": {
-      const script = textMetrics(item.display?.script ?? item.command);
-      const output = textMetrics(item.aggregatedOutput ?? "");
-      return (
-        script.lines + output.lines <= INLINE_DETAIL_MAX_LINES &&
-        script.chars + output.chars <= INLINE_DETAIL_MAX_CHARS
-      );
-    }
+    case "commandExecution":
+      return fitsCommand(item, item.aggregatedOutput ?? "");
     case "mcpToolCall":
       return isShortDetailText(mcpToolEnvelope(item));
     case "contextResetOutcome":

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { getContext } from "svelte";
+  import { runPreviews, type RunSource } from "./inline-details";
   import type { Entry } from "./protocol";
   import type { Env } from "markdown-it";
   import { createAssistantBlocksParser } from "./markdown";
@@ -27,6 +29,7 @@
     copyText?: string;
     context?: Env;
   } = $props();
+  const source = getContext<(() => RunSource | undefined) | undefined>(runPreviews);
   const parseBlocks = createAssistantBlocksParser();
   const answer = $derived(parseBlocks(text, context));
   // Commit in place. The draft occupies the very same part as the eventual
@@ -46,6 +49,7 @@
       {:else}
         <Markdown
           text={part.text}
+          runSource={source?.()}
           context={answer?.context ?? context}
           {itemId}
           {streaming}
@@ -63,5 +67,15 @@
     </div>
   {/if}
 {:else}
-  <Markdown {text} {quiet} {breaks} {itemId} {streaming} {codeHeaders} {copyText} {context} />
+  <Markdown
+    runSource={source?.()}
+    {text}
+    {quiet}
+    {breaks}
+    {itemId}
+    {streaming}
+    {codeHeaders}
+    {copyText}
+    {context}
+  />
 {/if}

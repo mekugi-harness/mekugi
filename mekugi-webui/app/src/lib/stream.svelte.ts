@@ -4027,7 +4027,10 @@ export class Stream {
       : this.#requests.signal;
     return machine.resource<ContentResourceResponse>(
       "content",
-      { thread: id, body: { thread: id, turnId: ref.turnId, itemId: ref.itemId } },
+      {
+        thread: id,
+        body: { thread: id, turnId: ref.turnId, itemId: ref.itemId, runPreview: ref.runPreview },
+      },
       { signal: lifetime },
     );
   }

@@ -6,8 +6,13 @@ const { load, render } = await renderModules();
 globalThis.location ??= new URL("http://localhost/");
 globalThis.addEventListener ??= () => {};
 
-const { INLINE_DETAIL_MAX_LINES, fitsInlineDetails, isShortDetailText, mustOpenDetailsPane } =
-  await load("$lib/inline-details.ts");
+const {
+  INLINE_DETAIL_MAX_LINES,
+  fitsInlineDetails,
+  isShortDetailText,
+  mustOpenDetailsPane,
+  runExcerpt,
+} = await load("$lib/inline-details.ts");
 const { default: Transcript } = await load("$lib/Transcript.svelte");
 const { itemToEntry } = await load("$lib/stream.svelte.ts");
 
@@ -27,6 +32,38 @@ test("isShortDetailText enforces line and character limits", () => {
     false,
   );
   assert.equal(isShortDetailText("x".repeat(1601)), false);
+});
+
+test("automatic run quotes share the command budget and never widen a citation", () => {
+  const item = {
+    type: "commandExecution",
+    status: "failed",
+    command: "test",
+    aggregatedOutput: "ok\n".repeat(19),
+  };
+  const reviewed = { runPreview: true, item };
+  assert.equal(runExcerpt({ item }), undefined);
+  assert.equal(runExcerpt({ item, runPreview: false }), undefined);
+  assert.equal(runExcerpt(reviewed), item.aggregatedOutput);
+  item.aggregatedOutput += "error\n";
+  assert.equal(runExcerpt(reviewed), undefined);
+  assert.equal(runExcerpt(reviewed, { first: 20, last: 20 }), "error");
+  assert.equal(runExcerpt(reviewed, { first: 20, last: 21 }), undefined);
+  item.aggregatedOutput = "x".repeat(1597);
+  assert.equal(runExcerpt(reviewed), undefined);
+  item.aggregatedOutput = "one\npartial\n... 200 bytes omitted ...\nlast";
+  assert.equal(runExcerpt(reviewed, { first: 2, last: 2 }), undefined);
+  item.aggregatedOutput = "one\npartial\n... command output truncated for persistence ...\nlast";
+  assert.equal(runExcerpt(reviewed, { first: 1, last: 1 }), "one");
+  assert.equal(runExcerpt(reviewed, { first: 2, last: 2 }), undefined);
+  assert.equal(runExcerpt(reviewed, { first: 4, last: 4 }), undefined);
+  for (const status of ["inProgress", "declined"]) {
+    assert.equal(runExcerpt({ ...reviewed, item: { ...item, status } }), undefined);
+  }
+  assert.equal(
+    runExcerpt({ ...reviewed, item: { type: "agentMessage", text: "other" } }),
+    undefined,
+  );
 });
 
 test("mustOpenDetailsPane routes long or non-inline entries directly to the pane", () => {
