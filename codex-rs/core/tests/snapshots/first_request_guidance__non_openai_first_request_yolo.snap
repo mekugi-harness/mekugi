@@ -146,17 +146,15 @@ declare const tools: { view_image(args: {
 ```
 
 ### `wait_command`
-Wait for any/all or reread results. May wake early on idle, PTY output or steer, or after 5 min. Commands keep running. Rewait only on pending IDs.
+Wait for all or reread results. May wake on idle, PTY output, steer or after 5 min. Rewait on pending IDs.
 
 exec tool declaration:
 ```ts
 declare const tools: { wait_command(args: {
   // Combined completed output budget.
   max_output_tokens?: number /* minimum: 0.0 */;
-  // Distinct shell session IDs.
-  session_ids: Array<number>;
-  // Default any.
-  wait_mode?: "any" | "all";
+  // Distinct IDs, including earlier cells. Omit for this cell's uncollected sessions.
+  session_ids?: Array<number>;
 }): Promise<{ pending: Array<{ elapsed_ms: number; idle_ms: number; log_path?: string; output_tail?: string; session_id: number; status: "running" | "interactive" | "finalizing"; }>; results: Array<{
   chunk_id?: string;
   // Run ID for mekugi:run/<id>.
