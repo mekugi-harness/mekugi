@@ -3,7 +3,7 @@ async (page) => {
   page.setDefaultTimeout(15000);
   const thread = { id: "native", name: "Native", cwd: "/work", status: { type: "idle" }, turns: [] };
   const turn = { id: "turn", status: "completed", items: [
-    { type: "agentMessage", id: "answer", text: "![Native](native.png)" },
+    { type: "agentMessage", id: "answer", text: "![Native](native.png)\n\n[View layout](/work/layout.png)" },
   ] };
   await page.routeWebSocket("**/api/control", socket => {
     socket.onMessage(raw => {
@@ -51,6 +51,9 @@ async (page) => {
   await page.keyboard.press("Escape");
   await page.goto(base + "/?native#machine=demo&thread=native");
   await verify("Native", 64);
+  await verify("View layout", 64);
+  await page.getByRole("link", { name: "View layout" }).click();
+  await page.getByRole("dialog", { name: "/work/layout.png" }).waitFor();
   if (!requests.some(({ thread, body }) => thread === "native" && body.markdown &&
     body.itemId === "answer" && body.path === "native.png")) throw Error(JSON.stringify(requests));
 }

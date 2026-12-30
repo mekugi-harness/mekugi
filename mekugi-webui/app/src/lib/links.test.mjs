@@ -153,6 +153,28 @@ test("file-shaped code spans and bare paths become workspace-checked candidates"
   assert.doesNotMatch(html, /data-file-link="(?!docs)/);
 });
 
+test("only local Markdown image links request a preview", () => {
+  const html = block(
+    "[Layout](file:///repo/a%20b.png) [Photo](photo.JPG) [Web](https://example.com/a.png) " +
+      "[Remote](file://other/repo/a.png) [Range](photo.png#L2) [Movie](example.mp4)",
+  );
+  assert.deepEqual(
+    [...html.matchAll(/data-image-preview="([^"]+)"/g)].map((match) => match[1]),
+    ["file:///repo/a%20b.png", "photo.JPG"],
+  );
+});
+
+test("local file URLs in text and code use the same workspace checks as paths", () => {
+  const html = block(
+    "See file:///repo/a%20b.go#L2-L3, `file:///repo/Makefile` and " +
+      "file://remote/repo/a.go file:///repo/b%ZZ.go file:///repo/c.go#L0",
+  );
+  assert.deepEqual(
+    [...html.matchAll(/data-file-candidate="([^"]+)"/g)].map((match) => match[1]),
+    ["file:///repo/a%20b.go#L2-L3", "file:///repo/Makefile"],
+  );
+});
+
 test("other code, prose, and tool labels are not file candidates", () => {
   const html = block(
     "Run `bun pm cache rm` with `--dry-run` on `std::io` at `/1/x`; 700G / 938G, `git worktree remove`.",

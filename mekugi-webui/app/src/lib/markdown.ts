@@ -1,3 +1,4 @@
+import { parseDetailLink } from "./detail-link";
 import { markdownMath } from "./math";
 import MarkdownIt, { type Env, type Token } from "markdown-it";
 
@@ -19,6 +20,7 @@ const local = (href: string) =>
 // touching the filesystem. Like the terminal, the transcript links one only
 // after the workspace confirms a regular file, so `self.inner` or "e.g." stay text.
 export function fileCandidate(candidate: string): boolean {
+  if (candidate.startsWith("file:/")) return parseDetailLink(candidate)?.kind === "file";
   const path = candidate.replace(/^@/, "");
   if (
     !path ||
@@ -189,6 +191,8 @@ function createMarkdown(breaks: boolean) {
           }
         }
         tokens[i].attrSet("data-file-link", path);
+        if (/\.(?:png|jpe?g|gif|webp)$/i.test(href) && parseDetailLink(path)?.kind === "file")
+          tokens[i].attrSet("data-image-preview", href);
       }
       tokens[i].attrSet("class", "file-link");
       tokens[i].attrSet("title", href);

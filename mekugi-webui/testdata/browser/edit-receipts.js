@@ -251,6 +251,17 @@ async (page) => {
   await page.locator("#activity-details").getByText("Read the guide").waitFor();
   expectDetails("docs/guide.md");
 
+  const uri = "file:///repo/src/live.go";
+  complete({ ...plan, id: "uris", text: uri + "#L2, `" + uri + "#L3` and [Source](" + uri + "#L4)" });
+  for (const [i, line] of ["second", "third", "last"].entries()) {
+    const target = uri + "#L" + (i + 2);
+    await page.locator(`[data-file-link="${target}"]`).click();
+    await mark.filter({ hasText: line }).waitFor();
+  }
+
+  expectDetails("/repo/src/live.go");
+  expectProbes("/repo/src/live.go");
+
   // An inline move may finish a check after the reader switches workspaces.
   files.set("src/switch.go", "old workspace");
   const late = began("src/switch.go");

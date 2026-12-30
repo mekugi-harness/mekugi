@@ -61,6 +61,7 @@ export const TranscriptScreenshots: Story = {
       `![Native HiDPI preview](${scratch}/native-hidpi.png)`,
       "### ComposerNativeThumbnails",
       `![Composer thumbnails](${scratch}/composer-thumbnails.png)`,
+      `[View layout](file://${scratch}/layout.png)`,
       `[Open screenshot](${scratch}/native-hidpi.png)`,
       "![Original](https://example.com/picture.png?a=1&b=2)",
       "![Expired](missing.png)",
@@ -71,6 +72,7 @@ export const TranscriptScreenshots: Story = {
       "HiDPI versus legacy",
       "Native HiDPI preview",
       "Composer thumbnails",
+      "View layout",
       "Original",
     ]) {
       const image = await canvas.findByRole("img", { name });

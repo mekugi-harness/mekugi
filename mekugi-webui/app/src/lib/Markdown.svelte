@@ -83,18 +83,36 @@
   };
   const images =
     (rendered: string, id: string | undefined, pending: boolean) => (node: HTMLElement) => {
-      if (pending || !rendered.includes("data-markdown-image")) return;
-      const mounted = [...node.querySelectorAll<HTMLElement>("[data-markdown-image]")].map(
-        (target) => {
-          const source = target.dataset.markdownImage!;
-          const label = target.dataset.alt || source;
-          target.replaceChildren();
-          return mount(MarkdownImage, {
-            target,
-            props: { imageStream, source, label, itemId: id, linked: !!target.closest("a") },
-          });
-        },
-      );
+      if (
+        pending ||
+        (!rendered.includes("data-markdown-image") && !rendered.includes("data-image-preview"))
+      )
+        return;
+      const embeds = [...node.querySelectorAll<HTMLElement>("[data-markdown-image]")];
+      const shown = new Set(embeds.map((target) => target.dataset.markdownImage));
+      const mounted = embeds.map((target) => {
+        const source = target.dataset.markdownImage!;
+        const label = target.dataset.alt || source;
+        target.replaceChildren();
+        return mount(MarkdownImage, {
+          target,
+          props: { imageStream, source, label, itemId: id, linked: !!target.closest("a") },
+        });
+      });
+      // Keep the original link and its label. A thumbnail link or an
+      // already embedded screenshot needs no second preview.
+      for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[data-image-preview]")) {
+        const source = anchor.dataset.imagePreview!;
+        if (shown.has(source) || anchor.querySelector("[data-markdown-image]")) continue;
+        shown.add(source);
+        mounted.push(
+          mount(MarkdownImage, {
+            target: anchor.parentElement!,
+            anchor,
+            props: { imageStream, source, label: anchor.textContent || source, itemId: id },
+          }),
+        );
+      }
       return () => {
         for (const component of mounted) void unmount(component);
       };
