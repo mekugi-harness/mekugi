@@ -2602,6 +2602,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
             cyber_access_program: None,
             realtime_active: None,
         }),
+        command_runs: Vec::new(),
     };
     let parent_usage = TokenUsage {
         total_tokens: 120,
@@ -3758,6 +3759,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
                         cyber_access_program: None,
                         realtime_active: None,
                     }),
+                    command_runs: Vec::new(),
                 }),
             })),
         ];
@@ -3893,6 +3895,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
                 last_started_turn_id: None,
                 turn_attribution: None,
                 previous_turn_settings: None,
+                command_runs: Vec::new(),
             })
         );
         while child_thread

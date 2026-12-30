@@ -186,6 +186,7 @@ impl CodeModeExecuteHandler {
         let wall_time = response
             .code_mode_host_duration()
             .unwrap_or_else(|| started_at.elapsed());
+        let runs = service.take_run_receipts(&cell_id);
         let fs_receipt = service.finish_cell_fs(&exec, &response).await;
         let recovery_hint = service.recovery.observe(Some(attempt), &response, || {
             recovery_workspace(&step_context)
@@ -229,6 +230,7 @@ impl CodeModeExecuteHandler {
                 &crate::exec_env::session_tmp_path(exec.session.session_id()),
             )),
             fs_receipt,
+            runs,
             recovery_hint,
         );
         super::record_code_mode_figure_use(&exec, &call_id, figure_usage);

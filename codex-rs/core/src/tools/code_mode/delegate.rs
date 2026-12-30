@@ -38,7 +38,7 @@ pub(super) struct CodeModeDispatchBroker {
     dispatch_rx: async_channel::Receiver<DispatchMessage>,
     dispatch_gates: Arc<Mutex<HashMap<CellId, CellDispatchGate>>>,
     executed_tool_calls: ExecutedToolCalls,
-    pub(super) fs_receipts: Mutex<HashMap<CellId, super::fs_receipt::CellFsReceipts>>,
+    pub(super) cell_receipts: Mutex<HashMap<CellId, super::CellReceipts>>,
 }
 
 /// Retains the step advertised to one execution, including callbacks after it yields.
@@ -64,7 +64,7 @@ impl CodeModeDispatchBroker {
             dispatch_rx,
             dispatch_gates: Arc::new(Mutex::new(HashMap::new())),
             executed_tool_calls,
-            fs_receipts: Mutex::default(),
+            cell_receipts: Mutex::default(),
         }
     }
 
@@ -219,6 +219,7 @@ impl CodeModeDispatchBroker {
                             let invocation = {
                                 let dispatch_gate = (track_completeness
                                     || shell
+                                    || invocation.tool_name.name == "wait_command"
                                     || invocation.fs_operation().is_some())
                                 .then(|| {
                                     dispatch_gates
@@ -422,10 +423,10 @@ impl CodeModeSessionDelegate for CodeModeCellDelegate {
     fn fs_completed(&self, cell_id: &CellId, disposition: codex_code_mode::FsDisposition) {
         let receipts = self
             .broker
-            .fs_receipts
+            .cell_receipts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(journal) = receipts.get(cell_id).and_then(|r| r.journal.as_ref()) {
+        if let Some(journal) = receipts.get(cell_id).and_then(|r| r.fs.journal.as_ref()) {
             drop(journal.finish(disposition));
         }
     }

@@ -123,6 +123,9 @@ impl ToolExecutor<ToolInvocation> for ExecCommandHandler {
                     .get_or_insert_default()
                     .remove("tty");
             }
+            spec.description.push_str(
+                "\nRuns report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (first: `[r7]`). Print labeled plain output with `text(r.output)` or `text.lines(r.output, first, last?)` (1-based inclusive within returned output).",
+            );
             spec.description.push_str(&self.helper_guidance);
         }
         spec

@@ -28,6 +28,8 @@ pub(super) fn install_globals(
     delete_global(scope, global, "WebAssembly")?;
 
     let text = helper_function(scope, "text", text_callback)?;
+    let lines = helper_function(scope, "lines", super::callbacks::text_lines_callback)?;
+    set_global(scope, text.into(), "lines", lines.into())?;
     let content_block = helper_function(scope, "content", content_block_callback)?;
     let image = helper_function(scope, "image", image_callback)?;
     let audio = helper_function(scope, "audio", audio_callback)?;

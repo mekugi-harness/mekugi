@@ -1,8 +1,378 @@
 //! Shell sessions through the public JavaScript cell and a scripted provider.
 use super::*;
+use codex_history::InitialHistory;
+use codex_history::ResumedHistory;
+use codex_protocol::mcp::ClientMcpExtensions;
+use codex_protocol::protocol::ThreadHistoryMode;
+use codex_thread_store::LoadThreadHistoryParams;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_excerpts_keep_original_lines_and_only_selected_bytes(
+    disabled: &'static [Feature],
+) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn_with_builder(
+        &server,
+        "select reviewed lines",
+        r#"
+const r = await tools.exec_command({cmd: "printf 'omit\\nmatch\\n🍊\\nhidden\\n'"});
+text.lines(r.output, 2, 3);
+const tail = await tools.exec_command({cmd: "printf 'skip\\nred\\nblue\\n'", max_output_tokens: 2});
+text.lines(tail.output, 2, undefined);
+for (const args of [[r.output,0], [r.output,5], [r.output,3,1],
+                    ["match",1], [r.output.slice(1),1], [tail.output,1,3]]) {
+  try { text.lines(...args); throw Error("not rejected"); }
+  catch (e) { if (!String(e).startsWith("text.lines(")) throw e; }
+}
+"#,
+        code_mode_test_builder(disabled),
+    )
+    .await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert!(!text_item(&items, 0).contains("Runs:"));
+    assert_eq!(text_item(&items, 1), "[r1] exit 0 L2-L3\nmatch\n🍊\n");
+    assert_eq!(text_item(&items, 2), "[r2:2] exit 0 tail L3\nblue\n");
+    Ok(())
+}
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_truncation_keeps_the_right_labels_on_both_ends(
+    disabled: &'static [Feature],
+) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (test, mock) = run_code_mode_turn_with_builder(
+        &server,
+        "clip the middle",
+        r#"// @exec: {"max_output_tokens": 4}
+const a = await tools.exec_command({cmd: "printf aaaaaaaaaaaaaaaa; exit 1"});
+const b = await tools.exec_command({cmd: "printf bbbbbbbbbbbbbbbb; exit 2"});
+const c = await tools.exec_command({cmd: "printf cccccccccccccccc; exit 3"});
+text(c.output);
+text("derived");
+text(b.output);
+text.lines(a.output, 1);
+"#,
+        code_mode_test_builder(disabled),
+    )
+    .await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    assert!(
+        text_item(&items, 0).contains("Runs: [r2:2] exit 2\n"),
+        "{items:?}"
+    );
+    let front = text_item(&items, 1);
+    assert!(front.starts_with("[r3:3] exit 3\nWarning:"), "{items:?}");
+    let spill = assert_regex_match(
+        r"cccccccc…\d+ tokens truncated \(id: ([0-9a-f]{8})\)…",
+        front,
+    );
+    let dir = codex_utils_output_truncation::truncated_output_dir(
+        &codex_protocol::shell_environment::session_tmp_path(test.session_configured.session_id),
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(&spill[1]))?,
+        "cccccccc\nderived\nbbbbbbbbbbbbbbbb\naaaaaaaa"
+    );
+    assert_eq!(text_item(&items, 2), "[r1] exit 1 L?\naaaaaaaa");
+    assert_eq!(items.len(), 3);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_receipt_cannot_be_suppressed_by_a_literal_or_error() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(
+        &server,
+        "hide output and fail the cell",
+        r#"
+await tools.exec_command({cmd:"printf withheld"});
+text("[r1] exit 0\ninvented");
+throw Error("script failed");
+"#,
+    )
+    .await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    assert!(
+        text_item(&items, 0).contains("Script failed\nRuns: [r1] exit 0\n"),
+        "{items:?}"
+    );
+    assert_eq!(text_item(&items, 1), "[r1] exit 0\ninvented");
+    assert!(!json!(items).to_string().contains("withheld"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_keeps_plain_lines_and_does_not_publish_filtered_bytes() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(
+        &server,
+        "report the failure",
+        r#"
+const r = await tools.exec_command({cmd: "printf 'Running tests\\nFAIL: expected \"ok\"\\n'; exit 1"});
+text([r.exit_code, r.output]);
+const hidden = await tools.exec_command({cmd: "printf suppressed"});
+text(hidden.output.length);
+await tools.exec_command({cmd: "printf unprinted"});
+"#,
+    )
+    .await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    assert_eq!(
+        text_item(&items, 1),
+        "[r1] exit 1\nRunning tests\nFAIL: expected \"ok\"\n"
+    );
+    assert_eq!(text_item(&items, 2), "10");
+    let header = text_item(&items, 0);
+    assert!(
+        header.contains("[r2") && header.contains("[r3"),
+        "{items:?}"
+    );
+    let printed = json!(items).to_string();
+    assert_eq!(printed.matches("[r1]").count(), 1);
+    assert!(!printed.contains("suppressed") && !printed.contains("unprinted"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_uses_launch_slots_not_print_order_or_equal_text() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(
+        &server,
+        "compare the commands",
+        r#"
+await fs.writeFile("interleaved", "ignored");
+const [a, b] = await Promise.all([
+  tools.exec_command({cmd: "printf same; exit 7"}),
+  tools.exec_command({cmd: "printf same; exit 8"})
+]);
+text(b.output);
+text("same");
+text([a.exit_code, a.output]);
+text([7, "same"]);
+"#,
+    )
+    .await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    let b = text_item(&items, 1);
+    let a = text_item(&items, 3);
+    assert!(b.ends_with(":2] exit 8\nsame"), "{items:?}");
+    assert!(
+        a.ends_with("] exit 7\nsame") && !a.contains(':'),
+        "{items:?}"
+    );
+    assert_ne!(b.split([':', ']']).next(), a.split([':', ']']).next());
+    assert_eq!(text_item(&items, 2), "same");
+    assert_eq!(text_item(&items, 4), r#"[7,"same"]"#);
+    Ok(())
+}
+
+#[test_case(ThreadHistoryMode::Legacy, false; "legacy")]
+#[test_case(ThreadHistoryMode::Paginated, false; "paginated")]
+#[test_case(ThreadHistoryMode::Paginated, true; "from_reset_checkpoint")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_links_expand_for_commentary_and_after_resume(
+    mode: ThreadHistoryMode,
+    reset: bool,
+) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let mut initial = code_mode_test_builder(&[])
+        .with_history_mode(mode)
+        .build(&server)
+        .await?;
+    let code = r#"const r = await tools.exec_command({cmd:"printf 'start\\nend\\n'"}); text(r.event_call_id);"#;
+    let mut progress = ev_assistant_message("progress", "[end](mekugi:run/r1#L2)");
+    progress["item"]["phase"] = json!("commentary");
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_custom_tool_call("first", "exec", code),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let follow = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            progress,
+            ev_assistant_message("initial", "observed"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+    initial.submit_turn("first run").await?;
+    let first = custom_tool_output_items(&follow.single_request(), "first");
+    let id = text_item(&first, 1);
+    assert!(id.starts_with("exec-"));
+    assert!(initial.codex.can_preview_run(id));
+    assert!(text_item(&first, 0).contains("[r1] exit 0"));
+    if reset {
+        initial.codex.submit(Op::Compact { reload: None }).await?;
+        wait_for_event(&initial.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    }
+    let path = initial.codex.rollout_path().context("rollout")?;
+    initial.codex.shutdown_and_wait().await?;
+    let history = initial
+        .thread_store
+        .load_latest_model_context(LoadThreadHistoryParams {
+            thread_id: initial.session_configured.thread_id,
+            include_archived: true,
+        })
+        .await?;
+    initial.codex = initial
+        .thread_manager
+        .resume_thread_with_history(
+            initial.config.clone(),
+            InitialHistory::Resumed(ResumedHistory {
+                history_revision: None,
+                conversation_id: history.thread_id,
+                history: Arc::new(history.items),
+                rollout_path: Some(path.clone()),
+            }),
+            initial.thread_manager.auth_manager(),
+            ClientMcpExtensions::default(),
+        )
+        .await?
+        .thread;
+    assert!(initial.codex.can_preview_run(id));
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-3"),
+            ev_custom_tool_call("second", "exec", code),
+            ev_completed("resp-3"),
+        ]),
+    )
+    .await;
+    let links = format!(
+        "[before](mekugi:run/r1#L1-L2) [now](mekugi:run/r2) [old](mekugi:run/{id}) \
+         `[example](mekugi:run/r2)` [unknown](mekugi:run/r77)"
+    );
+    let next = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("final", &links),
+            ev_completed("resp-4"),
+        ]),
+    )
+    .await;
+    initial.submit_turn("compare a new run").await?;
+    let second = custom_tool_output_items(&next.single_request(), "second");
+    assert!(text_item(&second, 0).contains("[r2] exit 0"), "{second:?}");
+    let new_id = text_item(&second, 1);
+    assert_ne!(id, new_id);
+    let (records, _, _) = RolloutRecorder::load_rollout_items(&path).await?;
+    let messages = records
+        .iter()
+        .filter_map(|record| {
+            let text = match (mode, record) {
+                (
+                    ThreadHistoryMode::Legacy,
+                    RolloutItem::EventMsg(EventMsg::AgentMessage(message)),
+                ) => &message.message,
+                (
+                    ThreadHistoryMode::Paginated,
+                    RolloutItem::EventMsg(EventMsg::ItemCompleted(event)),
+                ) => {
+                    let TurnItem::AgentMessage(message) = &event.item else {
+                        return None;
+                    };
+                    let [codex_protocol::items::AgentMessageContent::Text { text }] =
+                        message.content.as_slice()
+                    else {
+                        return None;
+                    };
+                    text
+                }
+                _ => return None,
+            };
+            text.contains("mekugi:run/").then(|| text.clone())
+        })
+        .collect::<Vec<_>>();
+    let expected = links
+        .replacen("run/r1#", &format!("run/{id}#"), 1)
+        .replacen("run/r2)", &format!("run/{new_id})"), 1);
+    assert_eq!(
+        messages,
+        vec![format!("[end](mekugi:run/{id}#L2)"), expected.clone()]
+    );
+    // Completion is also the handoff to a parent with its own handle space.
+    let handoff = records.iter().rev().find_map(|record| match record {
+        RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => event.last_agent_message.as_deref(),
+        _ => None,
+    });
+    assert_eq!(handoff, Some(expected.as_str()));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_survives_cell_yield_and_repeated_command_waits() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[])
+        .with_config(|config| {
+            config.features.enable(Feature::TokenBudget).unwrap();
+        })
+        .build(&server)
+        .await?;
+    let gate = test.workspace_path("continue");
+    std::fs::write(&gate, "hold")?;
+    let code = r#"// @exec: {"yield_time_ms": 1}
+const started = await tools.exec_command({cmd:"printf 'one\\ntwo\\nthree\\n'; exit 9", background:true});
+while (await fs.readFile("continue","utf8") === "hold") await tools.get_context_remaining({});
+const wait = async max_output_tokens => (await tools.wait_command({
+  session_ids:[started.session_id], max_output_tokens
+})).results[0];
+const tail = await wait(2);
+text([tail.exit_code, tail.output]);
+text((await wait(100)).output);
+"#;
+    let follow = mount_code_mode_turn(&server, code).await;
+    test.submit_turn("wait for the gate").await?;
+    let first = custom_tool_output_items(&follow.single_request(), "call-1");
+    let cell = extract_running_cell_id(text_item(&first, 0));
+    std::fs::write(&gate, "go")?;
+    let wait = responses::mount_function_call_agent_response(
+        &server,
+        "call-2",
+        &json!({"cell_id":cell,"yield_time_ms":10000}).to_string(),
+        "wait",
+    )
+    .await;
+    test.submit_turn("collect the result").await?;
+    let items = function_tool_output_items(&wait.completion.single_request(), "call-2");
+    assert_eq!(text_item(&items, 1), "[r1] exit 9 tail L2-L3\no\nthree\n");
+    assert_eq!(text_item(&items, 2), "[r1] exit 9\none\ntwo\nthree\n");
+    Ok(())
+}
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_run_control_survives_zero_body_budget(disabled: &'static [Feature]) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn_with_builder(
+        &server,
+        "clip the body",
+        r#"// @exec: {"max_output_tokens":0}
+const r = await tools.exec_command({cmd:"printf 'too much output to fit'"});
+text(r.output);
+"#,
+        code_mode_test_builder(disabled),
+    )
+    .await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    assert!(text_item(&items, 0).contains("[r1] exit 0"), "{items:?}");
+    assert!(!json!(items).to_string().contains("too much output"));
+    Ok(())
+}
 
 #[test_case(false; "resumable")]
 #[test_case(true; "managed_one_shot")]
@@ -138,8 +508,8 @@ text([quick.output, quick.exit_code, !!job.session_id, done.session_id === job.s
             false
         ])
     );
-    let notices = request.message_input_texts("developer").join("\n");
-    assert_eq!(notices.matches("finished (exited with code 0)").count(), 1);
+    let items = custom_tool_output_items(&request, "call-1");
+    assert!(text_item(&items, 0).contains("Runs: [r1] exit 0 [r2:2] exit 0\n"));
     assert!(command_notices(&request).is_empty());
     Ok(())
 }
@@ -177,53 +547,41 @@ text(await wait("all", 4));
         values,
         vec![json!([a]), json!([a]), json!([clipped, b]), json!([a, b])]
     );
-    let notices = request.message_input_texts("developer").join("\n");
-    assert_eq!(
-        notices.matches("finished (exited with code").count() + command_notices(&request).len(),
-        2
-    );
+    assert!(text_item(&items, 0).contains("Runs: [r1] exit 7 [r2:2] exit 0\n"));
+    assert!(command_notices(&request).is_empty());
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_batches_and_rejects_polling() -> Result<()> {
     let server = responses::start_mock_server().await;
-    let (_, mock) = run_code_mode_turn(&server, "answer the prompt", r#"
-const term = await tools.exec_command({cmd:"stty -echo; for i in 1 2 3; do printf part$i; done; printf 'prompt>'; read word; printf '\\033[31m%s\\033[0m' \"$word\"; read answer; printf 'got %s' \"$answer\"", tty:true});
-const session_id = term.session_id;
+    let (_, mock) = run_code_mode_turn(&server, "collect a terminal batch", r#"
+const term = await tools.exec_command({
+  cmd:"for i in 1 2 3; do printf part$i; done; printf 'prompt>'; while [ ! -f finish ]; do sleep .01; done; printf 'got yes'",
+  tty:true
+});
+const session_ids = [term.session_id];
 const bad = await Promise.allSettled([
   tools.exec_command({cmd:"false", yield_time_ms:1}),
-  tools.write_stdin({session_id,chars:"bad\n", yield_time_ms:1}),
-  tools.write_stdin({session_id,chars:""}),
-  tools.wait_command({session_ids:[session_id,-1]}),
+  tools.wait_command({session_ids, yield_time_ms:1}),
+  tools.wait_command({session_ids:[term.session_id,-1]}),
 ]);
-const next = await tools.write_stdin({session_id, chars:"OK\n", max_output_tokens:1});
-const answer = await tools.write_stdin({session_id, chars:"yes\n"});
+await fs.writeFile("finish", "");
+const [answer] = (await tools.wait_command({session_ids})).results;
 text([term.output, bad.map(p=>p.status), answer.output, answer.exit_code,
-      term.event_call_id === answer.event_call_id, term.status, answer.status,
-      next.status, next.output, next.truncated, next.original_token_count, next.returned_token_count,
-      answer.truncated, answer.original_token_count, answer.returned_token_count]);
+      term.event_call_id === answer.event_call_id, term.status, answer.status]);
 "#).await?;
-    let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
-        .context("terminal result")?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
     assert_eq!(
-        serde_json::from_str::<Value>(&result)?,
+        serde_json::from_str::<Value>(text_item(&items, 1))?,
         json!([
             "part1part2part3prompt>",
-            ["rejected", "rejected", "rejected", "rejected"],
-            "got yes",
+            ["rejected", "rejected", "rejected"],
+            "part1part2part3prompt>got yes",
             0,
             true,
             "interactive",
-            "completed",
-            "interactive",
-            "OK",
-            true,
-            3,
-            1,
-            false,
-            2,
-            2
+            "completed"
         ])
     );
     Ok(())
@@ -293,6 +651,10 @@ text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason,
             .find(|n| n["session_id"] == job[0])
             .context("notice")?;
         assert_eq!(result["event_call_id"], job[1]);
+        let run = result["run"].as_str().context("launch alias")?;
+        let items = custom_tool_output_items(&started.single_request(), "call-1");
+        let slot = if i == 0 { "" } else { ":2" };
+        assert!(text_item(&items, 0).contains(&format!("[{run}{slot}] session {}", job[0])));
         assert!(result["wall_time_seconds"].is_number());
         if i == 0 {
             assert_eq!(result["exit_code"], 7);
@@ -469,14 +831,45 @@ text([r.wake_reason, r.waited_ms >= 30000, r.results.length, r.pending.length,
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn silent_pending_wait_reports_the_original_run_without_quoting_its_tail() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (test, started) = run_code_mode_turn(&server, "start a terminal", r#"
+const job = await tools.exec_command({cmd:"printf private; while [ ! -f finish ]; do sleep .01; done", tty:true, background:true});
+text(job.session_id);
+"#).await?;
+    let start = custom_tool_output_items(&started.single_request(), "call-1");
+    let id = text_item(&start, 1).parse::<i32>()?;
+    let code = format!("await tools.wait_command({{session_ids:[{id}]}});");
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_custom_tool_call("silent", "exec", &code),
+            ev_completed("wait"),
+        ]),
+    )
+    .await;
+    let wait = responses::mount_sse_once(&server, sse(vec![ev_completed("done")])).await;
+    test.submit_turn("wait without printing").await?;
+    std::fs::write(test.workspace_path("finish"), "")?;
+    let items = custom_tool_output_items(&wait.single_request(), "silent");
+    assert_eq!(items.len(), 1);
+    assert!(
+        text_item(&items, 0).contains(&format!("Runs: [r1] session {id} interactive")),
+        "{items:?}"
+    );
+    assert!(!text_item(&items, 0).contains("private"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn background_pty_prompt_wakes_wait_and_preserves_the_transcript() -> Result<()> {
     let server = responses::start_mock_server().await;
-    let (_, mock) = run_code_mode_turn(&server, "answer the prompt", r#"
-const {session_id} = await tools.exec_command({cmd:"stty -echo; printf prompt; read word; printf done", tty:true, background:true});
+    let (_, mock) = run_code_mode_turn(&server, "collect a background terminal", r#"
+const {session_id} = await tools.exec_command({cmd:"printf prompt; while [ ! -f finish ]; do sleep .01; done; printf done", tty:true, background:true});
 const wait = () => tools.wait_command({session_ids:[session_id]});
 const batch = await wait();
 text([batch.wake_reason, batch.pending[0].status, batch.pending[0].output_tail]);
-await tools.write_stdin({session_id, chars:"ok\n"});
+await fs.writeFile("finish", "");
 const finished = await wait();
 text([finished.wake_reason, finished.results[0].output, finished.pending.length]);
 "#).await?;
@@ -547,7 +940,7 @@ text(r.output);
             &custom_tool_output_items(&response.single_request(), "call-1"),
             1
         ),
-        "survived"
+        "[r1] exit 0\nsurvived"
     );
     Ok(())
 }

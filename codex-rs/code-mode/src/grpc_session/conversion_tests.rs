@@ -106,6 +106,7 @@ fn runtime_response_decodes_mixed_content_items() {
         content_items: vec![
             grpc::ContentItem {
                 item: Some(grpc::content_item::Item::Text(grpc::TextContent {
+                    command_header: None,
                     text: "hello".to_string(),
                 })),
             },

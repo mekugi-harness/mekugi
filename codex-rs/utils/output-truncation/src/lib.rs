@@ -1,5 +1,8 @@
 //! Shared byte/token truncation for tool and exec output.
 
+mod text_labels;
+pub use text_labels::TextLabels;
+
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::ffi::OsString;

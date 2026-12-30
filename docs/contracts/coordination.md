@@ -70,24 +70,23 @@ Inherited from [product requirements](../product.md#user-requirements):
   Background handoffs return a `session_id`, `status: "backgrounded"`
   and `handoff_reason` of `foreground_wait_elapsed` or `requested`.
   A live PTY (`tty: true`) returns `status: "interactive"` and a session
-  ID after its first batch unless explicitly backgrounded. It accepts
-  nonempty `write_stdin` input. Neither shell tool accepts
-  `yield_time_ms`. Final results report `completed`, including errors.
+  ID after its first batch unless explicitly backgrounded. Native cells
+  have no stdin tool. Neither shell tool accepts `yield_time_ms`. Final
+  results report `completed`, including errors.
   Bash reviews the bounded completion transcript before any waiting caller
   receives it. Waits and notices narrow the same in-memory snapshot.
   On background completion the owner receives the reviewed result as data.
   Output uses up to 512 tokens within the original budget. Longer output
-  is clipped to a tail. An active wait or terminal write can deliver the
-  output directly, leaving only a short notice.
+  is clipped to a tail. An active wait can deliver the output directly,
+  leaving only a short notice.
   Blocked results expose neither output nor the log path.
   `wait_command({session_ids, wait_mode})` pauses the ordinary cell timer.
   It returns `wake_reason`, `waited_ms`, `results` and `pending`. Each selected
   ID appears once, in request order within its array. Completed results
   remain available until eviction or shutdown. A blocked item returns only
   `session_id`, `event_call_id`, `status: "completed"` and `result_blocked: true`.
-  Only a delivered wait or final terminal write suppresses the unattended
-  output. Review alone does not count as delivery. A terminal write still
-  returns only its own batch.
+  Only a delivered wait suppresses the unattended output. Review alone
+  does not count as delivery.
 
   - `completed`: any (default) or all selected results are ready.
   - `wait_elapsed`: 300 seconds since the wait began, even with output or
@@ -128,6 +127,30 @@ Inherited from [product requirements](../product.md#user-requirements):
     text(JSON.parse(r.output));
   }
   ```
+
+- **Command evidence**: Native assigns each shell launch a thread-local
+  run number and its invocation position in the launching JavaScript cell.
+  `[r7:2]` identifies run `r7`, the second `exec_command` in that cell.
+  The first omits `:1`. A wait keeps the original run and position.
+  Neither completion order nor print order assigns identity.
+
+  The model receives the run and status even for silent, suppressed or
+  clipped output. A status receipt contains no command, output or path.
+  `text(r.output)` and `text([r.exit_code, r.output])` print an identified
+  body as plain lines. `text.lines(r.output, first, last?)` selects
+  1-based inclusive lines within the returned body, defaulting to one
+  line. Tail labels use original log lines when known. Invalid ranges
+  and sources without a known line mapping are rejected. These helpers
+  do not fetch omitted bytes. Other JavaScript values retain their usual
+  serialization. Derived text, literals, empty strings and shared strings
+  without a unique source do not establish provenance.
+
+  A completed, reviewed run can be cited in a reply as
+  `[failure](mekugi:run/r7#L12-L18)`. At message completion, native
+  expands inline Markdown destinations to permanent event IDs for both
+  clients. Pending and blocked runs do not grant a link. Existing event
+  links, unknown handles, code and prose are untouched. Private history
+  metadata retains the bindings, never a second copy of the transcript.
 
 - **Capture-aware progress & final delivery**: no new captured changes means no
   progress summary or wake. The native tool-free progress executor receives

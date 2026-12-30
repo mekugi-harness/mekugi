@@ -93,7 +93,7 @@ pub fn create_exec_command_tool(options: ExecCommandSpecOptions) -> ToolSpec {
         (
             "tty".to_string(),
             JsonSchema::boolean(Some(
-                "True opens an interactive PTY. Send input with write_stdin. Output arrives in batches."
+                "True opens a PTY. Output arrives in batches."
                     .to_string(),
             )),
         ),
@@ -683,7 +683,7 @@ fn unified_exec_output_schema(statuses: &[&str]) -> Value {
             "event_call_id": {"type": "string", "description": "Run ID for mekugi:run/<id>."},
             "wall_time_seconds": {"type": "number"},
             "exit_code": {"type": "number"},
-            "session_id": {"type": "number", "description": "Session ID for wait_command/write_stdin."},
+            "session_id": {"type": "number", "description": "Session ID for wait_command."},
             "original_token_count": {"type": "number"},
             "output": {"type": "string"},
             "returned_token_count": {"type": "number"},

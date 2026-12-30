@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { setContext, tick, untrack } from "svelte";
   import { hub, type UnreadPosition } from "./hub.svelte";
   import { preferredScrollBehavior } from "./diff";
   import FollowUps from "./FollowUps.svelte";
   import EntryView from "./EntryView.svelte";
   import InlineDetails from "./InlineDetails.svelte";
-  import { fitsInlineDetails, mustOpenDetailsPane } from "./inline-details";
+  import {
+    fitsInlineDetails,
+    mustOpenDetailsPane,
+    runPreviews,
+    type RunSource,
+  } from "./inline-details";
   import { date } from "./format";
   import {
     editEntryPaths,
@@ -79,6 +84,10 @@
     hasSavedChange?: (paths: string[]) => boolean;
     onhiddenhooks?: (count: number) => void;
   } = $props();
+
+  setContext<() => RunSource | undefined>(runPreviews, () =>
+    transcript && "readContent" in transcript ? transcript : undefined,
+  );
 
   let scroller = $state<HTMLElement>();
   let contentEl = $state<HTMLElement>();

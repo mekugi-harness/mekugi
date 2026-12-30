@@ -26,29 +26,14 @@ pub(super) fn can_omit_fallback(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<'_, v8::Value>,
 ) -> bool {
-    let Ok(mut object) = v8::Local::<v8::Object>::try_from(value) else {
+    let Ok(object) = v8::Local::<v8::Object>::try_from(value) else {
         return false;
     };
     let key = marker(scope);
     if object.has_private(scope, key) != Some(true) {
         return false;
     }
-    let Some(to_json) = v8::String::new(scope, "toJSON") else {
-        return false;
-    };
-    let to_json = v8::Local::<v8::Name>::from(to_json);
-    loop {
-        if object.is_proxy() || object.has_own_property(scope, to_json) != Some(false) {
-            return false;
-        }
-        let Some(prototype) = object.get_prototype(scope) else {
-            return false;
-        };
-        let Ok(parent) = v8::Local::<v8::Object>::try_from(prototype) else {
-            return prototype.is_null();
-        };
-        object = parent;
-    }
+    super::value::has_no_to_json(scope, object)
 }
 
 #[serde_as]

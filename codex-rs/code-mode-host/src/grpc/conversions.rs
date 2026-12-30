@@ -99,6 +99,12 @@ pub(super) fn tool_result(result: &proto::ToolCallSucceeded) -> Result<CodeModeT
         Status::invalid_argument(format!("invalid code-mode tool output JSON: {error}"))
     })?;
     Ok(match result.result_format() {
+        proto::ToolResultFormat::Json if !result.shell_headers.is_empty() => {
+            CodeModeToolResult::Shell {
+                value,
+                headers: result.shell_headers.clone(),
+            }
+        }
         proto::ToolResultFormat::Json => CodeModeToolResult::Json(value),
         proto::ToolResultFormat::McpCallToolResult => CodeModeToolResult::McpCallToolResult(value),
     })
@@ -214,7 +220,16 @@ pub(super) fn wait_response(
 fn content_item(item: FunctionCallOutputContentItem) -> proto::ContentItem {
     let item = match item {
         FunctionCallOutputContentItem::InputText { text } => {
-            proto::content_item::Item::Text(proto::TextContent { text })
+            proto::content_item::Item::Text(proto::TextContent {
+                text,
+                command_header: None,
+            })
+        }
+        FunctionCallOutputContentItem::InputCommand { text, header } => {
+            proto::content_item::Item::Text(proto::TextContent {
+                text,
+                command_header: Some(header),
+            })
         }
         FunctionCallOutputContentItem::InputImage { image_url, detail } => {
             proto::content_item::Item::Image(proto::ImageContent {

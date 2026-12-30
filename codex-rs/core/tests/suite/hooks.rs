@@ -4404,6 +4404,7 @@ try {{
     assert!(output.contains(r#""kind":"caught""#));
     assert!(output.contains(reason));
     assert!(!output.contains("unexpected-success"));
+    assert!(output_item.to_string().contains("[r1] unavailable"));
     assert!(
         !output.contains("original-post-tool-result"),
         "blocked post tool result should not reach code mode"
@@ -5671,6 +5672,11 @@ text((await Promise.all([wait(), wait()])).map(r=>r.results[0]));
     let notices =
         super::code_mode::command_notices(&responses.last_request().context("wait request")?);
     assert_eq!(notices.len(), 1);
+    let collection = responses
+        .last_request()
+        .context("collection request")?
+        .custom_tool_call_output("collect");
+    assert!(collection.to_string().contains("[r1] blocked"));
     assert_eq!(notices[0]["result_blocked"], true);
     assert!(notices[0].get("output").is_none());
     assert!(notices[0].get("log_path").is_none());

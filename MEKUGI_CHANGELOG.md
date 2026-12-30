@@ -169,14 +169,14 @@ git diff rust-v0.173.0 HEAD
   and can hand off to the background automatically or by request.
   Shell results carry `status` and background handoffs add
   `handoff_reason`. Completion notices include reviewed output or a tail
-  unless a wait or final terminal write accepted the result. A cancelled
+  unless a wait accepted the result. A cancelled
   caller does not suppress unattended output. `wait_command` can await or
   reread any or all selected results. It returns pending sessions on
   silence, PTY output, user steering or a five-minute wake. Hook blocks
   affect individual results. Shell observations yield the live cell
   after at most 330 seconds without terminating commands.
-  PTYs batch output and accept real `write_stdin`
-  input. Both shell calls reject `yield_time_ms` and stdin must be nonempty.
+  PTYs batch output. Native JavaScript has no stdin tool. Both shell
+  calls reject `yield_time_ms`.
   Large results return a tail and, when logging succeeds, a line count
   and normalized session log path.
   JavaScript shell results keep warnings out of `output`. Callers can check
@@ -297,8 +297,16 @@ git diff rust-v0.173.0 HEAD
   questions; apply outstanding answers before asking dependent questions) to
   both bundled and catalog-supplied descriptions.
 
-- The Code Mode `exec` description tells models to prefer linking command
-  output over reproducing it. Run links and line ranges are unchanged.
+- Native Code Mode assigns short run IDs and launch positions to commands.
+  The model receives status even with no printed body. Identified output
+  strings and matching exit/output pairs render as labeled plain text;
+  `text.lines` selects returned lines. Script values stay unchanged.
+  The paired host carries optional labels over private gRPC. Optional
+  history metadata restores run bindings; old sessions need no migration.
+  In completed replies, short run links expand to existing event IDs for
+  reviewed results. Permanent links and line range syntax are unchanged.
+  The content resource accepts `runPreview` to request only reviewed
+  command results. Existing explicit detail requests need no changes.
 
 - Other tool and code-mode output uses stock upstream middle
   truncation and spills the omitted portion to

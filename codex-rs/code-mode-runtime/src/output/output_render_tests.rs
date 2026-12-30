@@ -193,6 +193,60 @@ fn text_only_split_keeps_the_loss_notice_inside_the_rendered_text() {
 }
 
 #[test]
+fn collector_gap_keeps_a_split_command_labeled_on_both_sides() {
+    let mut output = BoundedOutput::default();
+    output.push(Item::InputCommand {
+        header: "[r7] exit 1".into(),
+        text: format!(
+            "{}gone{}",
+            "a".repeat(MAX_OUTPUT_BYTES / 2),
+            "z".repeat(MAX_OUTPUT_BYTES / 2)
+        ),
+    });
+    let parts = render_output(output.into_collected_output(), Some(2));
+    let [
+        Item::InputCommand {
+            header,
+            text: before,
+        },
+        Item::InputText { text: notice },
+        Item::InputCommand {
+            header: after_header,
+            text: after,
+        },
+    ] = parts.as_slice()
+    else {
+        panic!("collector lost the command boundary")
+    };
+    assert_eq!(header, "[r7] exit 1");
+    assert_eq!(after_header, header);
+    assert!(before.contains("aaaa…") && before.ends_with("tokens truncated…"));
+    assert!(notice.contains("omitted 4 text bytes"));
+    assert_eq!(after, "zzzz");
+}
+
+#[test]
+fn omitted_command_labels_never_move_to_adjacent_media_or_notices() {
+    let kept = Item::InputCommand {
+        header: "[r1] exit 1".into(),
+        text: "kept".into(),
+    };
+    let omitted = Item::InputCommand {
+        header: "[r2] exit 2".into(),
+        text: "lost".into(),
+    };
+    let image = Item::InputImage {
+        image_url: "img:one".into(),
+        detail: None,
+    };
+    let input = vec![kept.clone(), omitted, image.clone(), text("also lost")];
+    assert_eq!(
+        render_output(input.into(), Some(1)),
+        vec![kept, image, text("[omitted 2 text items ...]")]
+    );
+}
+
+#[test]
 fn loss_notices_remain_in_source_order_across_budgets_and_unrelated_text() {
     let before = "🦀".repeat(MAX_OUTPUT_BYTES / 8);
     let after = "🎻".repeat(MAX_OUTPUT_BYTES / 8);

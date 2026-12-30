@@ -333,6 +333,15 @@ impl CodexThread {
         self.session.session_id().into()
     }
 
+    /// Only accepted shell completions can be quoted automatically.
+    /// A retained command item alone does not imply completion review passed.
+    pub fn can_preview_run(&self, item_id: &str) -> bool {
+        self.session
+            .services
+            .code_mode_service
+            .can_preview_run(item_id)
+    }
+
     pub async fn has_pending_async_questions(&self) -> bool {
         self.session.has_pending_async_questions().await
     }

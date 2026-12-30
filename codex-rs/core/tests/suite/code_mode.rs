@@ -3989,7 +3989,7 @@ text(output.output);
         Some(false),
         "code_mode_only nested tool call failed unexpectedly: {output}"
     );
-    assert_eq!(output, "code_mode_only_nested_tool_marker");
+    assert_eq!(output, "[r1] exit 0\ncode_mode_only_nested_tool_marker");
     #[cfg(unix)]
     assert_eq!(
         recorder.invocations()?,
@@ -4254,7 +4254,7 @@ text(result.output);
             &custom_tool_output_items(&second_mock.single_request(), "call-1"),
             1
         ),
-        "01234567890123456789"
+        "[r1] exit 0 tail L1\n01234567890123456789"
     );
 
     Ok(())
@@ -4312,6 +4312,19 @@ text(result.output);
             .any(|line| line == "Script completed")
     );
     let output = text_item(&items, /*index*/ 1);
+    let output = if history_limit.is_some() {
+        // No original bytes survive this budget. The run remains addressable.
+        assert!(text_item(&items, 0).contains("[r1] exit 0"));
+        output
+    } else if nested_limit.is_some() {
+        output
+            .strip_prefix("[r1] exit 0\n")
+            .context("complete nested output")?
+    } else {
+        output
+            .strip_prefix("[r1] exit 0 tail L1\n")
+            .context("nested tail")?
+    };
     let tokens = expected_bytes / 4;
     let body = output
         .strip_prefix(&format!(
@@ -4402,7 +4415,7 @@ text(result.output);
             &custom_tool_output_items(&second_mock.single_request(), "call-1"),
             /*index*/ 1,
         ),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
+        "[r1] exit 0\nWarning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
     );
 
     Ok(())
@@ -4432,6 +4445,9 @@ text(result.output);
     let (_test, second_mock) = run_code_mode_turn(&server, "emit nested output", &code).await?;
     let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
     let output = text_item(&items, /*index*/ 1);
+    let output = output
+        .strip_prefix("[r1] exit 0 tail L1\n")
+        .context("attributed tail")?;
     if nested_limit <= cell_limit {
         assert_eq!(output, "0".repeat(nested_limit * 4));
         return Ok(());

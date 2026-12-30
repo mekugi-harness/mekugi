@@ -26,16 +26,14 @@ Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
 - Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
-- Filter/slice large results in JS before printing (print each shell result once with exit code or session ID to fit the cell budget). Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
+- Filter large results in JS; print each result once. Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
 - Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: 30000 ms cell wait, 10000 output tokens; shell waits pause the cell timer).
 - Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
-- Prefer linking command output over reproducing it. Use
-  `[label](mekugi:run/<event_call_id>#L12-L18)` for relevant lines, or omit the
-  range for the full output.
+- Prefer command links to copying output: `[label](mekugi:run/<id>#L12-L18)` (range optional).
 
 - Global helpers:
 - `exit()`: End the script immediately.
-- `text(value)`: Append a text item (non-strings use `JSON.stringify`).
+- `text(value)`: Append text (non-strings default to `JSON.stringify`).
 - `image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Append a base64 `data:` image URL or MCP `ImageContent` block (`detail` overrides `_meta["codex/imageDetail"]`).
 - `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
@@ -58,6 +56,7 @@ Tool availability can change between calls.
 
 ### `exec_command`
 Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
+Runs report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (first: `[r7]`). Print labeled plain output with `text(r.output)` or `text.lines(r.output, first, last?)` (1-based inclusive within returned output).
 
 ### Session shell helpers
 
@@ -87,7 +86,7 @@ declare const tools: { exec_command(args: {
   shell?: string;
   // Hard runtime limit in milliseconds. Expiry terminates the process group.
   timeout_ms?: number;
-  // True opens an interactive PTY. Send input with write_stdin. Output arrives in batches.
+  // True opens a PTY. Output arrives in batches.
   tty?: boolean;
   // Working directory for the command. Defaults to the turn cwd.
   workdir?: string;
@@ -103,7 +102,7 @@ declare const tools: { exec_command(args: {
   original_token_count: number;
   output: string;
   returned_token_count: number;
-  // Session ID for wait_command/write_stdin.
+  // Session ID for wait_command.
   session_id?: number;
   status: "completed" | "backgrounded" | "interactive";
   termination_reason?: "timeout" | "cancelled" | "failed";
@@ -169,7 +168,7 @@ declare const tools: { wait_command(args: {
   original_token_count: number;
   output: string;
   returned_token_count: number;
-  // Session ID for wait_command/write_stdin.
+  // Session ID for wait_command.
   session_id: number;
   status: "completed";
   termination_reason?: "timeout" | "cancelled" | "failed";

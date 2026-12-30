@@ -96,6 +96,8 @@ struct ContentBody {
     turn_id: Option<String>,
     #[serde(default)]
     item_id: Option<String>,
+    #[serde(default)]
+    run_preview: bool,
 }
 
 #[derive(Deserialize)]
@@ -459,6 +461,21 @@ async fn handle_content(
     } else {
         return error_response(StatusCode::BAD_REQUEST, "A thread id is required.");
     };
+    // The completed command event can precede (or fail) completion
+    // review. Require the reviewed binding even for permanent event IDs.
+    if content_body.run_preview {
+        let allowed = if let Some(item_id) = &content_body.item_id
+            && let Ok(id) = codex_protocol::ThreadId::from_string(&thread_id)
+            && let Ok(live) = thread_processor.thread_manager.get_thread(id).await
+        {
+            live.can_preview_run(item_id)
+        } else {
+            false
+        };
+        if !allowed {
+            return json_response(&serde_json::json!({"runPreview": false}));
+        }
+    }
     let response = match thread_processor
         .thread_read_response_inner(ThreadReadParams {
             thread_id,
@@ -485,6 +502,7 @@ async fn handle_content(
                 return json_response(&serde_json::json!({
                     "threadId": response.thread.id,
                     "turnId": turn.id,
+                    "runPreview": content_body.run_preview,
                     "item": item,
                 }));
             }

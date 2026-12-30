@@ -10,6 +10,48 @@ const meta = {
 } satisfies Meta<typeof SelectionFixture>;
 export default meta;
 
+export const RunCitation: StoryObj<typeof meta> = {
+  args: {
+    run: {
+      type: "commandExecution",
+      id: "exec-00000000-0000-4000-8000-000000000042",
+      command: "bun run check",
+      cwd: "/repo",
+      processId: null,
+      pluginId: null,
+      scriptPath: null,
+      source: "agent",
+      status: "failed",
+      commandActions: [],
+      aggregatedOutput:
+        "Checking release\nsrc/index.ts:42:5\nExpected <number>, got <string>.\n1 error found.\n",
+      exitCode: 1,
+      durationMs: 380,
+    },
+  },
+  async play({ canvas }) {
+    const block = await canvas.findByRole("link", { name: "Open command output: type check" });
+    await expect(block.querySelector("pre > code")?.textContent).toBe(
+      "src/index.ts:42:5\nExpected <number>, got <string>.",
+    );
+    await expect(canvas.getByRole("button", { name: "Copy code" })).toBeVisible();
+    await expect(block.closest(".prose")).not.toHaveTextContent("Checking release");
+  },
+};
+
+export const OpenRunCitation: StoryObj<typeof meta> = {
+  args: RunCitation.args,
+  async play({ canvas, userEvent }) {
+    await userEvent.click(
+      await canvas.findByRole("link", { name: "Open command output: type check" }),
+    );
+    const mark = await canvas.findByLabelText("Lines 2–3");
+    await expect(mark).toHaveTextContent("Expected <number>, got <string>.");
+    await expect(mark.closest("pre")).toHaveTextContent(/Checking release.*1 error found/);
+    await expect(canvas.getByRole("heading", { name: "Command output" })).toBeVisible();
+  },
+};
+
 export const PendingQuestion: StoryObj<typeof meta> = {
   async play({ canvas, canvasElement, userEvent, args }) {
     const phrase = "parallel runner";

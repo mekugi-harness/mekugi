@@ -396,7 +396,7 @@
     "utils/image": ["error", "lib", "retained", "sanitizer"],
     "utils/json-to-toml": ["lib"],
     "utils/model-facing-id": ["bindings", "environment", "lib"],
-    "utils/output-truncation": ["lib"],
+    "utils/output-truncation": ["lib", "text_labels"],
     "utils/path-uri": [
       "absolute_path_normalization", "api_path_string", "config_path", "lib",
       "native_path_bytes", "platform"

@@ -1,3 +1,4 @@
+mod command_runs;
 mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
@@ -59,8 +60,8 @@ use crate::tools::router::ToolCallSource;
 use crate::unified_exec::resolve_max_tokens;
 use codex_tools::ToolName;
 use codex_utils_audio::estimate_tool_audio_tokens_without_cache;
-use codex_utils_output_truncation::TruncationPolicy;
-use codex_utils_output_truncation::formatted_truncate_function_output_items_with_spill;
+use codex_utils_output_truncation::TextLabels;
+use codex_utils_output_truncation::formatted_output_at_token_boundaries_with_spill;
 use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
 
@@ -112,7 +113,14 @@ fn recovery_workspace(step: &StepContext) -> RecoveryWorkspace {
         .collect()
 }
 
+#[derive(Default)]
+struct CellReceipts {
+    fs: fs_receipt::CellFsReceipts,
+    runs: command_runs::Receipts,
+}
+
 pub(crate) struct CodeModeService {
+    runs: Mutex<command_runs::RunIndex>,
     session: OnceCell<Arc<dyn CodeModeSession>>,
     session_provider: Arc<dyn CodeModeSessionProvider>,
     availability: Result<(), String>,
@@ -141,6 +149,7 @@ impl CodeModeService {
             session_provider,
             availability,
             dispatch_broker,
+            runs: Mutex::default(),
             shell_changes: Mutex::new(fs_receipt::ShellChangeTracker::default()),
             recovery: Default::default(),
             default_exec_yield_time_ms: config.default_exec_yield_time_ms,
@@ -258,7 +267,7 @@ impl CodeModeService {
             return;
         };
         let mut active_cells = self.dispatch_broker.active_cell_ids();
-        let pending: Vec<_> = self.lock_fs_receipts().keys().cloned().collect();
+        let pending: Vec<_> = self.lock_cell_receipts().keys().cloned().collect();
         join_all(active_cells.iter().cloned().map(|cell_id| async move {
             if let Err(error) = session.terminate(cell_id.clone().into()).await {
                 tracing::warn!(%cell_id, %error, "failed to terminate interrupted code-mode cell");
@@ -281,11 +290,9 @@ impl CodeModeService {
         .await;
     }
 
-    fn lock_fs_receipts(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<CellId, fs_receipt::CellFsReceipts>> {
+    fn lock_cell_receipts(&self) -> std::sync::MutexGuard<'_, HashMap<CellId, CellReceipts>> {
         self.dispatch_broker
-            .fs_receipts
+            .cell_receipts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -306,17 +313,19 @@ impl CodeModeService {
             tracker.record_observed_keys(&read.keys);
             tracker.current_seq()
         };
-        self.lock_fs_receipts()
+        self.lock_cell_receipts()
             .entry(cell_id.clone())
             .or_default()
+            .fs
             .record_read_with_seq(read, seq);
     }
 
     fn record_fs_mutated_paths(&self, cell_id: &CellId, keys: Vec<PathBuf>) {
         self.lock_shell_changes().record_observed_keys(&keys);
-        self.lock_fs_receipts()
+        self.lock_cell_receipts()
             .entry(cell_id.clone())
             .or_default()
+            .fs
             .record_mutated_keys(keys);
     }
     fn record_fs_record(
@@ -333,8 +342,8 @@ impl CodeModeService {
             tracker.mark_fresh(&mutated_keys);
             (stale, pending)
         };
-        let mut guard = self.lock_fs_receipts();
-        let entry = guard.entry(cell_id.clone()).or_default();
+        let mut guard = self.lock_cell_receipts();
+        let entry = &mut guard.entry(cell_id.clone()).or_default().fs;
         entry.record_pre_write_stale(pre_write_stale);
         entry.record_pre_write_pending(pre_write_pending);
         entry.record_mutated_keys(mutated_keys);
@@ -350,8 +359,8 @@ impl CodeModeService {
     ) {
         self.lock_shell_changes()
             .record_observed_keys(&mutated_keys);
-        let mut guard = self.lock_fs_receipts();
-        let entry = guard.entry(cell_id.clone()).or_default();
+        let mut guard = self.lock_cell_receipts();
+        let entry = &mut guard.entry(cell_id.clone()).or_default().fs;
         entry.record_unchanged_keys(&mutated_keys);
         entry.record_mutated_keys(mutated_keys);
         entry.record_unchanged(paths, workspace_root);
@@ -363,18 +372,19 @@ impl CodeModeService {
         session: &Arc<Session>,
         turn: &Arc<TurnContext>,
     ) -> Arc<fs_journal::Journal> {
-        let mut receipts = self.lock_fs_receipts();
+        let mut receipts = self.lock_cell_receipts();
         let cell = receipts.entry(cell_id.clone()).or_default();
         Arc::clone(
-            cell.journal
+            cell.fs
+                .journal
                 .get_or_insert_with(|| Arc::new(fs_journal::Journal::new(cell_id, session, turn))),
         )
     }
 
     fn cell_journal(&self, cell_id: &CellId) -> Option<Arc<fs_journal::Journal>> {
-        self.lock_fs_receipts()
+        self.lock_cell_receipts()
             .get(cell_id)
-            .and_then(|r| r.journal.clone())
+            .and_then(|r| r.fs.journal.clone())
     }
 
     #[tracing::instrument(skip_all)]
@@ -388,7 +398,7 @@ impl CodeModeService {
             }
             None => None,
         };
-        self.lock_fs_receipts().remove(cell_id);
+        self.lock_cell_receipts().remove(cell_id);
         status
     }
 
@@ -415,7 +425,10 @@ impl CodeModeService {
                         .finish(codex_code_mode::FsDisposition::Rollback)
                         .await;
                 }
-                let mut cell_receipts = self.lock_fs_receipts().remove(cell_id);
+                let mut cell_receipts = self
+                    .lock_cell_receipts()
+                    .remove(cell_id)
+                    .map(|cell| cell.fs);
                 if let Some(cell_receipts) = cell_receipts.as_mut() {
                     read_keys = cell_receipts.read_keys();
                     read_keys_with_seq = cell_receipts.read_keys_with_seq();
@@ -647,6 +660,7 @@ fn handle_runtime_response(
         experimental_show_cell_overhead,
         truncated_output_dir,
         fs_receipt,
+        Default::default(),
         None,
     )
     .0
@@ -662,6 +676,7 @@ fn handle_runtime_response_with_usage(
     experimental_show_cell_overhead: bool,
     truncated_output_dir: Option<&Path>,
     fs_receipt: Option<String>,
+    runs: command_runs::Receipts,
     recovery_hint: Option<String>,
 ) -> (CodeModeToolOutput, codex_code_mode::CodeModeFigureUsage) {
     let script_status = format_script_status(&response);
@@ -689,9 +704,11 @@ fn handle_runtime_response_with_usage(
         } => (content_items, error_text, figure_usage),
     };
     let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
+    let mut labels = TextLabels::default();
     let mut content_items = into_function_call_output_content_items(
         content_items,
         (output_truncation == CodeModeOutputTruncation::Client).then_some(&mut receipts),
+        &mut labels,
     );
     sanitize_image_detail_items(supports_original, &mut content_items);
     let success = error_text.is_none();
@@ -707,6 +724,7 @@ fn handle_runtime_response_with_usage(
         let (truncated, stats) = truncate_code_mode_result(
             content_items,
             receipts,
+            &mut labels,
             max_output_tokens,
             truncated_output_dir,
         );
@@ -719,16 +737,20 @@ fn handle_runtime_response_with_usage(
     } else if let Some(text) = fs_receipt {
         let item = FunctionCallOutputContentItem::InputText { text };
         let pos = error_text.is_some().then(|| {
-            content_items.iter().rposition(|existing| {
-                matches!(
-                    existing,
-                    FunctionCallOutputContentItem::InputText { text }
-                        if text.starts_with("Script error:\n")
-                )
+            content_items.iter().enumerate().rposition(|(i, existing)| {
+                !labels.has_label(i)
+                    && matches!(
+                        existing,
+                        FunctionCallOutputContentItem::InputText { text }
+                            if text.starts_with("Script error:\n")
+                    )
             })
         });
         match pos.flatten() {
-            Some(pos) => content_items.insert(pos, item),
+            Some(pos) => {
+                content_items.insert(pos, item);
+                labels.shift_from(pos);
+            }
             None => content_items.push(item),
         }
     }
@@ -743,6 +765,12 @@ fn handle_runtime_response_with_usage(
             script_status,
             wall_time,
             host_duration,
+        )
+        .with_runs(
+            runs,
+            labels,
+            model_info,
+            resolve_max_tokens(max_output_tokens),
         ),
         figure_usage,
     )
@@ -913,6 +941,7 @@ fn format_script_status(response: &RuntimeResponse) -> String {
 fn truncate_code_mode_result(
     items: Vec<FunctionCallOutputContentItem>,
     receipts: codex_utils_output_truncation::FigureReceipts,
+    labels: &mut TextLabels,
     max_output_tokens: Option<usize>,
     truncated_output_dir: Option<&Path>,
 ) -> (
@@ -920,25 +949,27 @@ fn truncate_code_mode_result(
     codex_utils_output_truncation::FigureReceiptStats,
 ) {
     let max_output_tokens = resolve_max_tokens(max_output_tokens);
-    if !receipts.is_empty() {
-        return receipts.render_with_stats(
-            items,
-            max_output_tokens,
-            estimate_tool_audio_tokens_without_cache,
-            &mut [],
-            truncated_output_dir,
-        );
-    }
-    let policy = TruncationPolicy::Tokens(max_output_tokens);
-    (
-        formatted_truncate_function_output_items_with_spill(
-            items,
-            policy,
-            estimate_tool_audio_tokens_without_cache,
-            truncated_output_dir,
-        ),
-        codex_utils_output_truncation::FigureReceiptStats::default(),
-    )
+    labels.truncate(max_output_tokens, &mut [], |boundaries| {
+        if !receipts.is_empty() {
+            return receipts.render_with_stats(
+                items,
+                max_output_tokens,
+                estimate_tool_audio_tokens_without_cache,
+                boundaries,
+                truncated_output_dir,
+            );
+        }
+        (
+            formatted_output_at_token_boundaries_with_spill(
+                items,
+                max_output_tokens,
+                estimate_tool_audio_tokens_without_cache,
+                boundaries,
+                truncated_output_dir,
+            ),
+            codex_utils_output_truncation::FigureReceiptStats::default(),
+        )
+    })
 }
 
 // Submit synchronously so the recorder sees the call before the cell's dispatch gate closes.
@@ -954,6 +985,7 @@ fn submit_nested_tool(
     FunctionCallError,
 > {
     let dispatch_started = std::time::Instant::now();
+    let command_slot = invocation.command_slot();
     let CodeModeNestedToolCall {
         cell_id,
         runtime_tool_call_id,
@@ -999,6 +1031,11 @@ fn submit_nested_tool(
         }
     };
 
+    let shell_call =
+        session
+            .services
+            .code_mode_service
+            .shell_call(&cell_id, &tool_name, &call_id, command_slot);
     let call = ToolCall {
         tool_name,
         call_id,
@@ -1022,8 +1059,16 @@ fn submit_nested_tool(
         Arc::default(),
     );
     Ok(async move {
-        let output = result.await?;
-        Ok(match output.code_mode_result() {
+        let mut output = result
+            .await
+            .map(super::registry::AnyToolResult::code_mode_result);
+        if let Some(call) = shell_call {
+            session
+                .services
+                .code_mode_service
+                .observe_shell(&cell_id, call, output.as_mut().ok());
+        }
+        Ok(match output? {
             CodeModeToolResult::McpCallToolResult(value) if !dedup_mcp_result => {
                 CodeModeToolResult::Json(value)
             }
@@ -1157,6 +1202,7 @@ mod tests {
             truncate_code_mode_result(
                 items,
                 Default::default(),
+                &mut Default::default(),
                 Some(5),
                 /*truncated_output_dir*/ None
             )
@@ -1183,6 +1229,7 @@ mod tests {
             truncate_code_mode_result(
                 items,
                 Default::default(),
+                &mut Default::default(),
                 Some(5),
                 /*truncated_output_dir*/ None
             )
@@ -1206,10 +1253,18 @@ mod tests {
                 text: "[figure: table]".into(),
             });
             let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
-            let content =
-                super::into_function_call_output_content_items(items, Some(&mut receipts));
-            let (result, stats) =
-                truncate_code_mode_result(content, receipts, Some(budget), Some(dir.path()));
+            let content = super::into_function_call_output_content_items(
+                items,
+                Some(&mut receipts),
+                &mut Default::default(),
+            );
+            let (result, stats) = truncate_code_mode_result(
+                content,
+                receipts,
+                &mut Default::default(),
+                Some(budget),
+                Some(dir.path()),
+            );
             assert_eq!(stats.retained, 16);
             assert_eq!(stats.omitted, 2);
             assert_eq!(stats.receipts_omitted, omitted as u64);

@@ -1760,6 +1760,7 @@ impl Session {
                     &config.code_mode,
                     executed_tool_calls,
                 )
+                .with_command_history(initial_history.get_rollout_items())
                 .with_truncated_output_dir(
                     codex_utils_output_truncation::truncated_output_dir(
                         &crate::exec_env::session_tmp_path(session_id),

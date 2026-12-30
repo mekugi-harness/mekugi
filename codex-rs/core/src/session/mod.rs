@@ -617,6 +617,7 @@ impl Session {
             last_started_turn_id: state.last_started_turn_id.clone(),
             turn_attribution: state.turn_attribution.clone(),
             previous_turn_settings: state.previous_turn_settings(),
+            command_runs: self.services.code_mode_service.command_runs_snapshot(),
         }
     }
 

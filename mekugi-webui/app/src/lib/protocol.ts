@@ -198,14 +198,11 @@ export type ThreadQueueListResponse = {
 
 export type ContentResourceRequest = {
   thread: string;
-  body?: {
-    thread?: string;
-    turnId?: string;
-    itemId?: string;
-  };
+  body?: ContentReference & { thread?: string };
 };
 
 export type ContentResourceResponse = {
+  runPreview?: boolean;
   thread?: Thread;
   threadId?: string;
   turn?: Turn;
@@ -466,6 +463,7 @@ export type Value = {
 };
 
 export type ContentReference = {
+  runPreview?: true;
   turnId?: string;
   itemId?: string;
 };

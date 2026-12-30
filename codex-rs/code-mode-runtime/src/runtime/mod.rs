@@ -6,6 +6,7 @@ mod json_equality;
 mod mcp_result;
 mod module_loader;
 mod replay;
+mod shell_result;
 mod value;
 
 use std::collections::HashMap;
@@ -161,6 +162,7 @@ pub(super) struct RuntimeState {
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     enabled_tools: ToolCatalog,
     next_tool_call_id: u64,
+    next_command_id: u64,
     requested_cwd: Option<String>,
     exit_requested: bool,
     deferred_errors: Vec<String>,
@@ -220,6 +222,7 @@ fn run_runtime(
         stored_value_writes: HashMap::new(),
         enabled_tools: config.enabled_tools,
         next_tool_call_id: 1,
+        next_command_id: 1,
         requested_cwd: None,
         exit_requested: false,
         deferred_errors: Vec::new(),

@@ -62,6 +62,7 @@ pub(crate) fn render_output_with_spill_and_stats(
         gap.omitted != OutputOmission::default()
     });
     let mut boundaries: Vec<_> = gaps.iter().map(|gap| gap.boundary).collect();
+    let mut labels = codex_utils_output_truncation::TextLabels::default();
     let mut content = Vec::with_capacity(items.len());
     // The formatter preserves every image in order without inspecting its URL or
     // detail. Pass markers so the transport strings never need to be copied into
@@ -71,6 +72,10 @@ pub(crate) fn render_output_with_spill_and_stats(
     for item in items {
         match item {
             OutputItem::InputText { text } => {
+                content.push(FunctionCallOutputContentItem::InputText { text });
+            }
+            OutputItem::InputCommand { header, text } => {
+                labels.record(content.len(), text.len(), header);
                 content.push(FunctionCallOutputContentItem::InputText { text });
             }
             OutputItem::InputImage { .. } => {
@@ -97,45 +102,54 @@ pub(crate) fn render_output_with_spill_and_stats(
     let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
     // Core budgets mixed output in order. Keep that policy even if the
     // collector removed every image or audio item in the observation.
-    let (formatted, figure_stats) = if !receipts.is_empty() {
-        receipts.render_with_stats(
-            content,
-            max_tokens,
-            estimate_tool_audio_tokens_without_cache,
-            &mut boundaries,
-            spill_dir,
-        )
-    } else if gaps
-        .iter()
-        .any(|gap| gap.omitted.image_items > 0 || gap.omitted.audio_items > 0)
-    {
-        (
-            mixed_output_at_token_boundaries_with_spill(
+    let (formatted, figure_stats) = labels.truncate(max_tokens, &mut boundaries, |boundaries| {
+        if !receipts.is_empty() {
+            receipts.render_with_stats(
                 content,
                 max_tokens,
                 estimate_tool_audio_tokens_without_cache,
-                &mut boundaries,
+                boundaries,
                 spill_dir,
-            ),
-            FigureReceiptStats::default(),
-        )
-    } else {
-        (
-            formatted_output_at_token_boundaries_with_spill(
-                content,
-                max_tokens,
-                estimate_tool_audio_tokens_without_cache,
-                &mut boundaries,
-                spill_dir,
-            ),
-            FigureReceiptStats::default(),
-        )
-    };
+            )
+        } else if gaps
+            .iter()
+            .any(|gap| gap.omitted.image_items > 0 || gap.omitted.audio_items > 0)
+        {
+            (
+                mixed_output_at_token_boundaries_with_spill(
+                    content,
+                    max_tokens,
+                    estimate_tool_audio_tokens_without_cache,
+                    boundaries,
+                    spill_dir,
+                ),
+                FigureReceiptStats::default(),
+            )
+        } else {
+            (
+                formatted_output_at_token_boundaries_with_spill(
+                    content,
+                    max_tokens,
+                    estimate_tool_audio_tokens_without_cache,
+                    boundaries,
+                    spill_dir,
+                ),
+                FigureReceiptStats::default(),
+            )
+        }
+    });
+    let mut labels = labels.into_labels().peekable();
     let mut images = images.into_iter();
     let formatted = formatted
         .into_iter()
-        .map(|item| match item {
-            FunctionCallOutputContentItem::InputText { text } => OutputItem::InputText { text },
+        .enumerate()
+        .map(|(index, item)| match item {
+            FunctionCallOutputContentItem::InputText { text } => {
+                match labels.next_if(|(i, _)| *i == index) {
+                    Some((_, header)) => OutputItem::InputCommand { text, header },
+                    None => OutputItem::InputText { text },
+                }
+            }
             FunctionCallOutputContentItem::InputImage { .. } => images
                 .next()
                 .unwrap_or_else(|| unreachable!("output truncation never adds images")),
@@ -175,7 +189,8 @@ fn insert_loss_notices(
         } = boundary;
         // The end of a text item and the start of its successor are one position.
         let position = if text_offset != 0
-            && let Some(OutputItem::InputText { text }) = formatted.get(item_index)
+            && let Some(OutputItem::InputText { text } | OutputItem::InputCommand { text, .. }) =
+                formatted.get(item_index)
             && text_offset == text.len()
         {
             (item_index + 1, 0)
@@ -212,14 +227,17 @@ fn insert_loss_notices(
         let after = index + usize::from(offset != 0);
         reversed.extend(formatted.drain(after..).rev());
         if offset != 0 {
-            let OutputItem::InputText { text } = &mut formatted[index] else {
-                unreachable!("only text has an inner byte position");
-            };
-            if offset < text.len() {
-                reversed.push(OutputItem::InputText {
+            let suffix = match &mut formatted[index] {
+                OutputItem::InputText { text } => OutputItem::InputText {
                     text: text.split_off(offset),
-                });
-            }
+                },
+                OutputItem::InputCommand { text, header } => OutputItem::InputCommand {
+                    text: text.split_off(offset),
+                    header: header.clone(),
+                },
+                _ => unreachable!("only text has an inner byte position"),
+            };
+            reversed.push(suffix);
         }
         reversed.push(OutputItem::InputText {
             text: format!(

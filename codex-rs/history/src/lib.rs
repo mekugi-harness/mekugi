@@ -97,6 +97,11 @@ pub struct CodexHarnessMetadata {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub realtime_session_end_input: bool,
 
+    /// Native command aliases shown in this observation. A missing destination
+    /// reserves the number without granting a link to a withheld result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_runs: Vec<(u64, Option<String>)>,
+
     /// Thread-local append sequence. Compaction keeps the identities of retained inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_sequence: Option<u64>,

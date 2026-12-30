@@ -41,6 +41,11 @@ pub trait ToolOutput: Send {
         false
     }
 
+    /// Thread-local run handles to retain with this observation, not model data.
+    fn command_runs(&self) -> &[(u64, Option<String>)] {
+        &[]
+    }
+
     /// Overrides history's fallback token limit after tool-specific truncation.
     /// Include any serialization allowance; history uses this limit unchanged.
     fn fallback_token_limit_override(&self) -> Option<usize> {
@@ -116,6 +121,10 @@ where
 
     fn output_budget_applied(&self) -> bool {
         (**self).output_budget_applied()
+    }
+
+    fn command_runs(&self) -> &[(u64, Option<String>)] {
+        (**self).command_runs()
     }
 
     fn fallback_token_limit_override(&self) -> Option<usize> {

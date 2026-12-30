@@ -171,6 +171,7 @@ impl CodeModeWaitHandler {
                         return Err(FunctionCallError::RespondToModel(error));
                     }
                 };
+                let mut runs = super::command_runs::Receipts::new();
                 if let codex_code_mode::WaitOutcome::LiveCell(response) = &wait_response {
                     // Dispatch already records failed waits. Re-parsing {"cell_id": 5} during
                     // replay used to abort the whole trace, and even a valid string can name
@@ -211,6 +212,7 @@ impl CodeModeWaitHandler {
                         cell_trace.record_ended(response);
                         service.finish_cell_dispatch(runtime_cell_id);
                     }
+                    runs = service.take_run_receipts(runtime_cell_id);
                 } else {
                     telemetry.record_cell_timing(&cell_id, CodeModeCellTiming::CellUnavailable);
                 }
@@ -239,6 +241,7 @@ impl CodeModeWaitHandler {
                         &crate::exec_env::session_tmp_path(exec.session.session_id()),
                     )),
                     fs_receipt,
+                    runs,
                     recovery_hint,
                 );
                 super::record_code_mode_figure_use(&exec, &call_id, figure_usage);

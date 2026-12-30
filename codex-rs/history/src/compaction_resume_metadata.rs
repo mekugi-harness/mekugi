@@ -44,6 +44,9 @@ pub struct CompactionResumeMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_attribution: Option<TurnAttribution>,
     pub previous_turn_settings: Option<PreviousTurnSettings>,
+    /// Native command run bindings retained across reset checkpoints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_runs: Vec<(u64, Option<String>)>,
 }
 
 /// A thread's dynamic-tool catalog, including an empty catalog after a clear.

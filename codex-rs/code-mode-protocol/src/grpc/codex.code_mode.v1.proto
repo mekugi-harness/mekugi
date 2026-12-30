@@ -217,6 +217,8 @@ message CompleteToolCallRequest {
 message ToolCallSucceeded {
   bytes output_json = 1;
   ToolResultFormat result_format = 2;
+  // Only native shell results. Old hosts still see the original JSON.
+  map<string, string> shell_headers = 3;
 }
 
 enum ToolResultFormat {
@@ -416,6 +418,7 @@ message ContentItem {
 
 message TextContent {
   string text = 1;
+  optional string command_header = 2;
 }
 
 message ImageContent {

@@ -193,6 +193,7 @@ async fn preload_errors_preserve_other_sessions_on_the_host() {
             execute_request(&healthy, "healthy", "text('still alive')"),
             vec![proto::ContentItem {
                 item: Some(proto::content_item::Item::Text(proto::TextContent {
+                    command_header: None,
                     text: "still alive".to_string(),
                 })),
             }],
@@ -296,6 +297,7 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
                     cell_id: cell_id.clone(),
                     content_items: vec![proto::ContentItem {
                         item: Some(proto::content_item::Item::Text(proto::TextContent {
+                            command_header: None,
                             text: "before".to_string(),
                         })),
                     }],
@@ -330,6 +332,7 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
                     cell_id: cell_id.clone(),
                     content_items: vec![proto::ContentItem {
                         item: Some(proto::content_item::Item::Text(proto::TextContent {
+                            command_header: None,
                             text: "after".to_string(),
                         })),
                     }],

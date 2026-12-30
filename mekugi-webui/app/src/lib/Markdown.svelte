@@ -1,15 +1,16 @@
 <script lang="ts">
   import { getContext, mount, unmount } from "svelte";
-  import { commandFileLookup, type CommandFileLookup } from "./command";
+  import { commandFileLookup, commandValues, type CommandFileLookup } from "./command";
   import { detailLinks, parseDetailLink, type DetailLink } from "./detail-link";
   import { formula } from "./math";
   import MarkdownImage from "./MarkdownImage.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
-  import { highlightWithin } from "./highlight";
+  import { highlightWithin, observeVisible, outputLanguage } from "./highlight";
+  import { runExcerpt, type RunSource } from "./inline-details";
   import {
     markdownImages,
     type MarkdownImages,
-    block,
+    block as renderBlock,
     inline as renderInline,
     userBlock,
   } from "./markdown";
@@ -25,6 +26,7 @@
     breaks = false,
     userMessage = false,
     codeHeaders = false,
+    runSource,
     copyText,
     spans,
     context,
@@ -37,6 +39,7 @@
     breaks?: boolean;
     userMessage?: boolean;
     codeHeaders?: boolean;
+    runSource?: RunSource;
     copyText?: string;
     spans?: import("./protocol").Entry["spans"];
     context?: import("markdown-it").Env;
@@ -46,7 +49,7 @@
       ? renderInline(text, context)
       : userMessage
         ? userBlock(text, spans)
-        : block(text, context, breaks, streaming),
+        : renderBlock(text, context, breaks, streaming),
   );
   const imageStream = getContext<(() => MarkdownImages) | undefined>(markdownImages);
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
@@ -126,21 +129,83 @@
   const headers = (rendered: string, showHeaders: boolean) => (node: HTMLElement) => {
     if (!showHeaders || !rendered.includes("<pre>")) return;
     // Keep controls outside the scrolling pre and read preserved textContent.
-    const cleanup = Array.from(node.querySelectorAll("pre > code"), (code) => {
-      const bar = document.createElement("div");
-      bar.className = "code-header";
-      bar.textContent = language(code) ?? "Code";
-      code.parentElement!.before(bar);
-      const button = mount(ResponseCopy, {
-        target: bar,
-        props: { text: code.textContent ?? "", variant: "code" },
-      });
-      return () => {
-        void unmount(button);
-        bar.remove();
-      };
+    const cleanup = Array.from(node.querySelectorAll("pre > code:not(.run-block code)"), (code) =>
+      codeHeader(code, code.parentElement!),
+    );
+    return () => {
+      cleanup.forEach((remove) => remove());
+    };
+  };
+  function codeHeader(code: Element, block: Element) {
+    const bar = document.createElement("div");
+    bar.className = "code-header";
+    bar.textContent = language(code) ?? "Code";
+    block.before(bar);
+    const button = mount(ResponseCopy, {
+      target: bar,
+      props: { text: code.textContent ?? "", variant: "code" },
     });
     return () => {
+      void unmount(button);
+      bar.remove();
+    };
+  }
+
+  const runs = (rendered: string, source?: RunSource) => (node: HTMLElement) => {
+    if (!source || !rendered.includes("data-run-link")) return;
+    const abort = new AbortController();
+    const cleanup: (() => void)[] = [];
+    const requests = new Map<string, ReturnType<RunSource["readContent"]>>();
+    // Reserve insertion points in document order, independent of read order.
+    const tails = new Map<Element, Comment>();
+    for (const target of node.querySelectorAll<HTMLAnchorElement>("a[data-run-link]")) {
+      const link = parseDetailLink(target.dataset.runLink!);
+      if (link?.kind !== "run") continue;
+      const parent = target.closest("p,h1,h2,h3,h4,h5,h6,li,.table-scroll");
+      if (!parent || !node.contains(parent)) continue;
+      const slot = document.createComment("run");
+      const tail = tails.get(parent);
+      if (tail) tail.after(slot);
+      else if (parent.tagName === "LI") parent.append(slot);
+      else parent.after(slot);
+      tails.set(parent, slot);
+      cleanup.push(() => slot.remove());
+      const load = async () => {
+        const { itemId: runId, range } = link;
+        let request = requests.get(runId);
+        if (!request) {
+          request = source
+            .readContent({ itemId: runId, runPreview: true }, abort.signal)
+            .finally(() => requests.delete(runId));
+          requests.set(runId, request);
+        }
+        // A failed preview leaves the original link and Details error path.
+        const response = await request.catch(() => undefined);
+        const item = response?.item;
+        if (abort.signal.aborted || item?.id !== runId || item.type !== "commandExecution") return;
+        const excerpt = runExcerpt(response, range);
+        if (!excerpt) return;
+        // Reuse the Markdown link handler and fence controls. Shell excerpt is
+        // never fed back through Markdown or parsed as HTML.
+        const block = target.cloneNode(false) as HTMLAnchorElement;
+        block.className = "run-block";
+        block.setAttribute("aria-label", `Open command output: ${target.textContent}`);
+        const pre = document.createElement("pre");
+        const code = document.createElement("code");
+        code.textContent = excerpt;
+        const values = commandValues({ ...item, aggregatedOutput: excerpt });
+        const lang = outputLanguage(values, values.length - 1);
+        if (lang) code.className = `language-${lang}`;
+        pre.append(code);
+        block.append(pre);
+        slot.before(block);
+        cleanup.push(codeHeader(code, block), () => block.remove());
+        if (lang) cleanup.push(highlightWithin(block, "pre > code", language));
+      };
+      cleanup.push(observeVisible(target, () => void load()));
+    }
+    return () => {
+      abort.abort();
       cleanup.forEach((remove) => remove());
     };
   };
@@ -341,6 +406,7 @@
     {@attach typeset(html, streaming)}
     {@attach fences(html)}
     {@attach headers(html, codeHeaders)}
+    {@attach runs(html, streaming ? undefined : runSource)}
     {@attach images(html, itemId, streaming)}
     {@attach candidates(html)}
     {@attach links}

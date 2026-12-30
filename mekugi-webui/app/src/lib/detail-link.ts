@@ -41,10 +41,13 @@ export function parseDetailLink(target: string): DetailLink | undefined {
   return { kind: "file", path, label: target, range };
 }
 
+const commandOmission =
+  /\n\.\.\. (?:\d+ bytes omitted|command output truncated for persistence) \.\.\.\r?\n/;
+
 export function detailRange(text: string, range: LineRange, command = false) {
   // After the retention marker, the backend no longer knows the original
   // line numbers. The line directly before it may have been cut mid-line.
-  const omission = command ? /\n\.\.\. \d+ bytes omitted \.\.\.\r?\n/.exec(text) : null;
+  const omission = command ? commandOmission.exec(text) : null;
   const cutoff = omission ? text.lastIndexOf("\n", omission.index - 1) + 1 : text.length;
   let first = 0;
   for (let line = 1; line < range.first; line++) {

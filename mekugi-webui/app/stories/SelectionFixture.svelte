@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { ResourceRequest, ThreadItem } from "../src/lib/protocol";
   import { Machine } from "../src/lib/hub.svelte";
   import { provideSettings } from "../src/lib/settings-context";
   import { semantic } from "../src/lib/semantic.svelte";
@@ -7,7 +8,13 @@
   import * as Tooltip from "../src/lib/ui/tooltip";
 
   provideSettings(() => {});
-  let { onstart }: { onstart: (params: unknown) => void } = $props();
+  let {
+    onstart,
+    run,
+  }: {
+    onstart: (params: unknown) => void;
+    run?: Extract<ThreadItem, { type: "commandExecution" }>;
+  } = $props();
   let container: HTMLDivElement;
   const machine = new Machine("Laptop", "https://example.invalid", "fixture", "selection");
   machine.connection = "open";
@@ -33,7 +40,16 @@
       ],
     },
   ];
-  machine.resource = async <T>() => ({ text: "fast runner" }) as T;
+  machine.resource = async <T>(kind: string, params: ResourceRequest) => {
+    if (
+      kind === "content" &&
+      params.body &&
+      "itemId" in params.body &&
+      params.body.itemId === run?.id
+    )
+      return { item: run, runPreview: "runPreview" in params.body && params.body.runPreview } as T;
+    return { text: "fast runner" } as T;
+  };
   machine.request = async <T>(method: string, params?: unknown) => {
     switch (method) {
       case "thread/resume":
@@ -43,7 +59,22 @@
             name: "Release build",
             cwd: "/repo",
             status: { type: "idle" },
-            turns: [{ id: "turn", status: "completed", items }],
+            turns: [
+              {
+                id: "turn",
+                status: "completed",
+                items: run
+                  ? [
+                      run,
+                      {
+                        id: "result",
+                        type: "agentMessage",
+                        text: `The release build failed in the [type check](mekugi:run/${run.id}#L2-L3).\n\nUpdate the return type before publishing.`,
+                      },
+                    ]
+                  : items,
+              },
+            ],
           },
         } as T;
       case "thread/fork":
@@ -59,6 +90,7 @@
   };
 
   onMount(() => {
+    if (run) return;
     const observer = new MutationObserver(() => {
       const phrase = container.querySelector("[data-entry] strong");
       if (!phrase) return;

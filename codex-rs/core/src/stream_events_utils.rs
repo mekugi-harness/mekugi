@@ -203,6 +203,11 @@ pub(crate) async fn finalize_non_tool_response_item(
     item: &ResponseItem,
 ) -> Option<FinalizedTurnItem> {
     let mut turn_item = handle_non_tool_response_item(sess, contributor_policy, item).await?;
+    if let TurnItem::AgentMessage(message) = &mut turn_item {
+        for codex_protocol::items::AgentMessageContent::Text { text } in &mut message.content {
+            sess.services.code_mode_service.expand_run_links(text);
+        }
+    }
     let (last_agent_message, defers_mailbox_delivery_to_next_turn) = match &turn_item {
         TurnItem::AgentMessage(agent_message) => {
             let combined = agent_message
