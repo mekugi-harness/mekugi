@@ -5,7 +5,7 @@
   import type { VoiceControls } from "../src/lib/dictation.svelte";
   import Composer from "../src/lib/Composer.svelte";
   import { Machine } from "../src/lib/hub.svelte";
-  import type { Status } from "../src/lib/protocol";
+  import { GEMINI_WEB, type Status } from "../src/lib/protocol";
   import { semantic } from "../src/lib/semantic.svelte";
   import { Stream, streams } from "../src/lib/stream.svelte";
   import { models } from "./models";
@@ -14,6 +14,7 @@
     draft,
     draftError,
     onSteer,
+    onSettingsUpdate,
     speech,
     status,
     mode = "ready",
@@ -24,10 +25,12 @@
     sleeping = false,
     connecting = false,
     fullAccess = false,
+    gemini = false,
   }: {
     draft: string;
     draftError?: string;
     onSteer?: (params: unknown) => void;
+    onSettingsUpdate?: (params: unknown) => void;
     speech?: VoiceControls;
     status?: Status;
     mode?: "ready" | "working" | "offline" | "delegate" | "one-off" | "hook-review";
@@ -38,6 +41,7 @@
     sleeping?: boolean;
     connecting?: boolean;
     fullAccess?: boolean;
+    gemini?: boolean;
   } = $props();
   const machine = new Machine(
     "Studio laptop",
@@ -63,9 +67,16 @@
     model: models[0].id,
     effort: "medium",
     ...untrack(() =>
-      fullAccess
-        ? { permissionProfile: ":danger-full-access", approvalPolicy: "never" as const }
-        : {},
+      gemini
+        ? {
+            modelProvider: GEMINI_WEB,
+            permissionProfile: ":workspace",
+            approvalPolicy: "on-request" as const,
+            remoteWriteGuard: true,
+          }
+        : fullAccess
+          ? { permissionProfile: ":danger-full-access", approvalPolicy: "never" as const }
+          : {},
     ),
   };
   stream.family = { root: "preview", threads: ["preview", "check"] };
@@ -138,6 +149,14 @@
     if (method === "turn/steer" && onSteer) {
       onSteer(params);
       return { turnId: "turn-1" } as T;
+    }
+    if (method === "thread/settings/update") {
+      onSettingsUpdate?.(params);
+      const patch = params as { remoteWriteGuard?: boolean };
+      if (patch.remoteWriteGuard !== undefined && stream.session) {
+        stream.session = { ...stream.session, remoteWriteGuard: patch.remoteWriteGuard };
+      }
+      return { remoteWriteGuard: stream.session?.remoteWriteGuard ?? null } as T;
     }
     if (method === "thread/queue/list")
       return { data: waiting ? messages : [], nextCursor: null } as T;

@@ -122,7 +122,9 @@
   );
   const guard = $derived(session?.remoteWriteGuard);
   const hasPermissions = $derived(
-    !isGemini && (profiles.length > 0 || currentApprovalPolicy != null || guard != null),
+    isGemini
+      ? guard != null
+      : profiles.length > 0 || currentApprovalPolicy != null || guard != null,
   );
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   $effect(() => onmodels?.(threadModels, modelsLoaded, geminiAccountId));
@@ -186,10 +188,10 @@
 
 {#snippet permissions(compact = false)}
   <PermissionControls
-    {profiles}
-    profile={currentProfile}
-    approvalPolicy={currentApprovalPolicy}
-    approvalsReviewer={currentApprovalsReviewer}
+    profiles={isGemini ? [] : profiles}
+    profile={isGemini ? "" : currentProfile}
+    approvalPolicy={isGemini ? null : currentApprovalPolicy}
+    approvalsReviewer={isGemini ? null : currentApprovalsReviewer}
     {guard}
     {compact}
     disabled={disabled || busy}

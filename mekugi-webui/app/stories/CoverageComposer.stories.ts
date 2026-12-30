@@ -213,6 +213,24 @@ export const QuietTurn: Story = {
   },
 };
 export const Connecting: Story = { args: { connecting: true } };
+export const GeminiRemoteWriteGuard: Story = {
+  args: { gemini: true, onSettingsUpdate: fn() },
+  async play({ canvas, canvasElement, args, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await canvas.findByRole("button", { name: /^Model settings:/ }));
+    const toggle = await page.findByRole("switch", { name: "Remote write guard" });
+    await expect(toggle).toBeChecked();
+    await expect(page.queryByRole("combobox", { name: "Permissions" })).toBeNull();
+    await expect(page.queryByRole("combobox", { name: "Approval" })).toBeNull();
+    await userEvent.click(toggle);
+    await expect(args.onSettingsUpdate).toHaveBeenCalledWith({
+      threadId: "preview",
+      remoteWriteGuard: false,
+    });
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  },
+};
+
 export const ContextUsage: Story = {
   async play({ canvas, canvasElement }) {
     const ring = canvas.getByRole("button", { name: /Context usage: 38%/ });
