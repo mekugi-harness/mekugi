@@ -6,8 +6,8 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=b09411cc28938389):
-        - namespace/functions; hash=ccfa01f7f95a3c3b
+00:additional_tools/developer (1; hash=9cbf9eb2ea8af9ed):
+        - namespace/functions; hash=18f87276a6000d77
           - custom/exec
           - function/wait
           - function/new_context
@@ -54,8 +54,8 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 -- request 7 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=ae38d0cdf0b34c99):
-        - namespace/functions; hash=51380404ec717f37
+01:additional_tools/developer (1; hash=70f17cbc13ddcb25):
+        - namespace/functions; hash=a9c771f92c1ce7ad
           - custom/exec
           - function/wait
           - function/new_context

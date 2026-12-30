@@ -137,6 +137,8 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		"tools.request_user_input_async(",
 		"tools.send_message_to_user_async(",
 		"title({title})",
+		"before starting work,",
+		"Threads have no default title",
 		"schedule_wakeup",
 		"cd(path)",
 		"<follow_up_actions>",

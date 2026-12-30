@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=b4f7e748105ba3e0):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=b26b7f806c024284
+  tools (4; hash=d6953233977b1378):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=45fbfa6d54017bdc
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Catalog context guidance.; args=[]; hash=8d300f346fb11d84
     - web_search; hash=f103e327c6870a46
@@ -47,8 +47,8 @@ Settings:
 ## Window 2 (after request 1)
 Settings: relative to window 1
   model: "context-tools-updated"
-  tools (4; hash=a4d4775ebda69906):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=0f3570f7ad20c514
+  tools (4; hash=34f715b13d383dfe):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=87c450aaac44157c
     ~ function/new_context; args=[]; hash=b9263827b0adbb78
 -- request 2 (turn) --
 00:message/developer:

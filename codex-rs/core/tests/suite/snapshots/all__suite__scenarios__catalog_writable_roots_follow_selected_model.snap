@@ -15,8 +15,8 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=a1661a7628b2691f):
-        - namespace/functions; hash=154a079bc1293dc7
+00:additional_tools/developer (1; hash=7c8d478399b1bdd7):
+        - namespace/functions; hash=1c3dabad74b3d5db
           - custom/exec
           - function/wait
           - function/new_context
@@ -59,8 +59,8 @@ Settings:
 Settings: relative to window 1
   model: "catalog-writable-roots-b"
 -- request 2 (request) --
-00:additional_tools/developer (1; hash=a1661a7628b2691f):
-        - namespace/functions; hash=154a079bc1293dc7
+00:additional_tools/developer (1; hash=7c8d478399b1bdd7):
+        - namespace/functions; hash=1c3dabad74b3d5db
           - custom/exec
           - function/wait
           - function/new_context

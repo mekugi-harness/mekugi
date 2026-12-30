@@ -60,8 +60,8 @@ Scenario: A historical MAv2 send_message call and an encrypted parent reply reac
 
 ## Window 3 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=9063d7c7acff3c9c):
-        - namespace/functions; hash=f1097844839b8294
+00:additional_tools/developer (1; hash=db5da1a75a88b088):
+        - namespace/functions; hash=e4136b361306b406
           - custom/exec
           - function/wait
 01:message/developer:
@@ -183,8 +183,8 @@ Scenario: A historical MAv2 send_message call and an encrypted parent reply reac
 
 ## Window 5 (after request 5: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 6 (turn) --
-00:additional_tools/developer (1; hash=9063d7c7acff3c9c):
-        - namespace/functions; hash=f1097844839b8294
+00:additional_tools/developer (1; hash=db5da1a75a88b088):
+        - namespace/functions; hash=e4136b361306b406
           - custom/exec
           - function/wait
 01:message/developer:

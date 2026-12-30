@@ -76,7 +76,8 @@ Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cm
 
 ## Session tools
 
-- `title({title})`: Set a short, specific thread title when the task becomes clear or changes.
+- `title({title})`: Set a short, specific title first, before starting work,
+  when the task is clear; update if it changes. Threads have no default title.
 - `schedule_wakeup({ after?, at?, reason? })`: wake this thread once when idle, even after restart (pass exactly one of `after` like `30s`/`5m`/`24h`/`2d` or RFC 3339 `at`; optional `reason` label).
 
 Only for optional next steps after finished or blocked work, end the final
