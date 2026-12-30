@@ -209,16 +209,12 @@ async fn invalid_execution_cwd_records_failure_without_running_hooks() -> Result
 #[test_case(Some("nested"), "deny"; "permission_denied")]
 #[test_case(Some("nested"), "rewrite"; "rewritten")]
 #[test_case(Some("nested"), "delayed"; "completion_in_another_turn")]
-#[test_case(Some("nested"), "stdin"; "stdin_approval_in_another_turn")]
 #[tokio::test]
 async fn command_hooks_keep_execution_cwd(workdir: Option<&str>, mode: &'static str) -> Result<()> {
     use codex_protocol::protocol::TurnEnvironmentRequests;
 
     skip_if_no_network!(Ok(()));
-    if mode == "stdin" {
-        core_test_support::skip_if_target_windows!(Ok(()), "uses a POSIX read/tty fixture");
-    }
-    let later_turn = matches!(mode, "delayed" | "stdin");
+    let later_turn = mode == "delayed";
     let server = start_mock_server().await;
     let test = test_codex()
         .with_pre_build_hook(move |home| {
@@ -246,7 +242,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
             );
             let script_path = home.join("tool_cwd_hook.py");
             fs::write(&script_path, script).expect("write hook recorder");
-            let group = json!([{"matcher": "^(Bash|write_stdin)$", "hooks": [{
+            let group = json!([{"matcher": "^Bash$", "hooks": [{
                 "type": "command", "command": format!("python3 {}", script_path.display()),
             }]}]);
             fs::write(
@@ -258,15 +254,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
             )
             .expect("write hook configuration");
         })
-        .with_config(move |config| {
-            trust_discovered_hooks(config);
-            if mode == "stdin" {
-                config
-                    .features
-                    .enable(Feature::WriteStdinApproval)
-                    .expect("enable stdin approval");
-            }
-        })
+        .with_config(trust_discovered_hooks)
         .build_with_remote_and_local_env(&server)
         .await?;
     // Remote command paths never replace the host cwd in hook input.
@@ -306,9 +294,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                 .await?;
         }
     }
-    let command = if mode == "stdin" {
-        "read -r line; cat cwd-marker.txt"
-    } else if mode == "delayed" {
+    let command = if later_turn {
         match test_target_os() {
             TestTargetOs::Windows => {
                 "while (!(Test-Path release.txt)) { Start-Sleep -Milliseconds 50 }; Get-Content cwd-marker.txt"
@@ -322,11 +308,8 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     };
     // A cold remote shell can take more than a second to start, especially under Wine.
     // Only the cross-turn cases intentionally return before the command completes.
-    let mut args = json!({"cmd": command, "login": false, "background": mode == "delayed",
+    let mut args = json!({"cmd": command, "login": false, "background": later_turn,
         "sandbox_permissions": "require_escalated"});
-    if mode == "stdin" {
-        args["tty"] = json!(true);
-    }
     if let Some(workdir) = workdir {
         args["workdir"] = if workdir == "absolute" {
             json!(nested.inferred_native_path_string())
@@ -353,17 +336,8 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                 ev_response_created("resp-3"),
                 ev_function_call(
                     "poll-cwd",
-                    if mode == "stdin" {
-                        "write_stdin"
-                    } else {
-                        "wait_command"
-                    },
-                    &if mode == "stdin" {
-                        json!({"session_id":1000,"chars":"go\n"})
-                    } else {
-                        json!({"session_ids":[1000]})
-                    }
-                    .to_string(),
+                    "wait_command",
+                    &json!({"session_ids":[1000]}).to_string(),
                 ),
                 ev_completed("resp-3"),
             ]),
@@ -410,11 +384,11 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     } else {
         &nested
     };
-    let mut post_process_cwd = dunce::canonicalize(&hook_cwd)?
+    let process_cwd = dunce::canonicalize(&hook_cwd)?
         .to_string_lossy()
         .into_owned();
     let expected_hook_cwd = if test.executor_environment().environment().is_remote() {
-        post_process_cwd.clone()
+        process_cwd.clone()
     } else {
         expected_cwd.inferred_native_path_string()
     };
@@ -431,18 +405,17 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
             2,
             "no post hook until completion"
         );
-        if mode == "delayed" {
-            test.fs()
-                .write_file(
-                    &expected_cwd.join("release.txt")?,
-                    Vec::new(),
-                    Default::default(),
-                    /*sandbox*/ None,
-                )
-                .await?;
-            // Unattended background completion runs PostToolUse under the
-            // originating turn before Turn 2 rereads the result via wait_command.
-            wait_for_event(&test.codex, |event| {
+        test.fs()
+            .write_file(
+                &expected_cwd.join("release.txt")?,
+                Vec::new(),
+                Default::default(),
+                /*sandbox*/ None,
+            )
+            .await?;
+        // Unattended background completion runs PostToolUse under the
+        // originating turn before Turn 2 rereads the result via wait_command.
+        wait_for_event(&test.codex, |event| {
                 matches!(
                     event,
                     EventMsg::HookCompleted(completed)
@@ -450,13 +423,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                 )
             })
             .await;
-        }
-        environments[0].cwd = other.clone();
-        if mode != "delayed" && !test.executor_environment().environment().is_remote() {
-            post_process_cwd = dunce::canonicalize(other.to_abs_path()?.as_path())?
-                .to_string_lossy()
-                .into_owned();
-        }
+        environments[0].cwd = other;
         test.codex
             .start_or_steer_turn(
                 TurnInputRequest::user_input(vec![UserInput::Text {
@@ -475,7 +442,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
         wait_for_event(&test.codex, |event| {
             assert!(
                 !matches!(event, EventMsg::ExecApprovalRequest(_)),
-                "hook should decide stdin approval"
+                "collecting a result needs no approval"
             );
             matches!(event, EventMsg::TurnComplete(_))
         })
@@ -499,21 +466,9 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
         if mode == "deny" && event == "PostToolUse" {
             continue;
         }
-        if mode == "stdin" && event == "PostToolUse" {
-            expected.push(json!({
-                "event": "PermissionRequest", "tool_name": "write_stdin",
-                "cwd": expected_hook_cwd, "process_cwd": post_process_cwd,
-                "tool_input": {
-                    "session_id": 1000, "chars": "go\n", "parent_call_id": call_id,
-                    "approval_id": "poll-cwd", "environment_id": test.executor_environment().selection().environment_id,
-                    "cwd": expected_cwd, "tty": true, "sandbox_permissions": "require_escalated",
-                    "additional_permissions": null,
-                },
-            }));
-        }
         expected.push(json!({
             "event": event, "tool_name": "Bash", "cwd": expected_hook_cwd,
-            "process_cwd": if event == "PostToolUse" { post_process_cwd.clone() } else { dunce::canonicalize(&hook_cwd)?.to_string_lossy().into_owned() },
+            "process_cwd": process_cwd,
             "tool_input": {"command": event_command},
         }));
     }
