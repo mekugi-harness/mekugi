@@ -214,13 +214,13 @@ declare const tools: { exec_command(args: {
   cmd: string;
   // Request login-shell startup. Omit to inherit.
   login?: boolean;
-  // Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.
-  max_output_tokens?: number;
-  // Shell binary to launch. Defaults to the user's default shell.
+  // Output token budget (default 10000, subject to policy).
+  max_output_tokens?: number /* minimum: 0.0 */;
+  // Shell binary. Defaults to the user's shell.
   shell?: string;
   // Hard runtime limit in milliseconds. Expiry terminates the process group.
-  timeout_ms?: number;
-  // True opens a PTY. Output arrives in batches.
+  timeout_ms?: number /* minimum: 0.0 */;
+  // Open a PTY. Output arrives in batches. No stdin.
   tty?: boolean;
   // Working directory for the command. Defaults to the turn cwd.
   workdir?: string;
@@ -281,7 +281,7 @@ exec tool declaration:
 ```ts
 declare const tools: { wait_command(args: {
   // Combined completed output budget.
-  max_output_tokens?: number;
+  max_output_tokens?: number /* minimum: 0.0 */;
   // Distinct shell session IDs.
   session_ids: Array<number>;
   // Default any.
@@ -297,14 +297,13 @@ declare const tools: { wait_command(args: {
   original_token_count: number;
   output: string;
   returned_token_count: number;
-  // Session ID for wait_command.
   session_id: number;
   status: "completed";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
   truncated: boolean;
   wall_time_seconds: number;
-} | { event_call_id: string; result_blocked: true; session_id: number; status: "completed"; }>; waited_ms: number; wake_reason: "completed" | "wait_elapsed" | "output_idle" | "interactive_output" | "steered"; }>; };
+} | { event_call_id: string; result_blocked: boolean; session_id: number; status: "completed"; }>; waited_ms: number; wake_reason: "completed" | "wait_elapsed" | "output_idle" | "interactive_output" | "steered"; }>; };
 ```
 
 ### Deferred tools
