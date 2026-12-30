@@ -330,7 +330,7 @@ pub fn wait_tool_spec() -> ToolSpec {
 pub fn title_tool_spec() -> ToolSpec {
     ToolSpec::Function(ResponsesApiTool {
         name: "title".into(),
-        description: "({title: string}) Set a short, specific thread title when the task becomes clear or changes.".into(),
+        description: "({title: string}) Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.".into(),
         strict: true,
         defer_loading: None,
         parameters: JsonSchema::object(
