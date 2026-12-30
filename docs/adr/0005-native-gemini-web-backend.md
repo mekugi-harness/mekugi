@@ -79,7 +79,11 @@ account. Allow only one active turn per thread.
 - With workspace context enabled, let Codex build input for the selected
   project. Codex runs the hooks configured in `.codex` under its normal
   trust rules. The adapter uses the resulting context without knowing
-  which files a hook reads.
+  which files a hook reads. Native hook context identifies its hook name
+  and event in a `<hook>` frame for Gemini.
+- Share request-only reply formatting with Responses (interactive follow-up
+  actions or eligible child summaries). Keep it out of stored history
+  and suspended tool replies. This is not the Codex base prompt.
 - Keep standing instructions (including applicable `AGENTS.md` files),
   `environment_facts` and the `skills-mgr` catalog in their native roles,
   frames and order on initial load and reset. Do not resend the full preload
