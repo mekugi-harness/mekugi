@@ -114,6 +114,70 @@ impl Hooks {
         self
     }
 
+    /// Prepare a per-dispatch view before preview and execution. If cleanup
+    /// removed the host cwd, use a surviving local tool directory or ancestor.
+    /// A fallback must never activate or relocate a project command.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub async fn resolve_local_cwd(
+        &mut self,
+        cwd: codex_utils_absolute_path::AbsolutePathBuf,
+        tool_cwd: &mut Option<codex_utils_path_uri::PathUri>,
+    ) -> codex_utils_absolute_path::AbsolutePathBuf {
+        use codex_protocol::protocol::HookSource;
+        let missing = match tokio::fs::metadata(cwd.as_path()).await {
+            Ok(meta) => !meta.is_dir(),
+            Err(err) => matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ),
+        };
+        if (missing
+            || self
+                .engine
+                .project_cwd
+                .as_deref()
+                .is_some_and(|origin| origin != cwd.as_path()))
+            && self
+                .engine
+                .handlers
+                .iter()
+                .any(|handler| handler.source == HookSource::Project)
+        {
+            // Tool previews match names before dispatch checks the cwd.
+            // Do not announce a project hook that cannot run here.
+            self.engine.handlers = Arc::new(
+                self.engine
+                    .handlers
+                    .iter()
+                    .filter(|handler| handler.source != HookSource::Project)
+                    .cloned()
+                    .collect(),
+            );
+        }
+        if !missing {
+            return cwd;
+        }
+
+        // With no live step directory, stdin and process cwd must agree.
+        if let Some(tool) = tool_cwd.take().and_then(|uri| uri.to_abs_path().ok())
+            && tokio::fs::metadata(tool.as_path())
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+        {
+            return tool;
+        }
+        for ancestor in cwd.as_path().ancestors().skip(1) {
+            if tokio::fs::metadata(ancestor)
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+                && let Ok(dir) = codex_utils_absolute_path::AbsolutePathBuf::try_from(ancestor)
+            {
+                return dir;
+            }
+        }
+        cwd
+    }
+
     /// Preserve in-flight background hooks while applying a refreshed configuration.
     pub fn reconfigured(&self, config: HooksConfig) -> Self {
         Self::from_config(

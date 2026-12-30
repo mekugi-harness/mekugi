@@ -630,7 +630,20 @@ pub fn validate_schedule_wakeup_args(
 
 /// Resolve a cell's directory request against the active thread, not the host process.
 pub fn resolve_cd(base: &Path, path: &str) -> Result<PathBuf, String> {
-    let candidate = base.join(path);
+    // A cleanup command may already have removed this step's cwd. Only
+    // consume leading parent hops through missing directories; preserve
+    // ordinary symlink traversal and reject missing components in the target.
+    let mut origin = base;
+    let mut rest = Path::new(path);
+    while let Ok(parent_path) = rest.strip_prefix("..") {
+        if !matches!(origin.try_exists(), Ok(false)) {
+            break;
+        }
+        let Some(parent) = origin.parent() else { break };
+        origin = parent;
+        rest = parent_path;
+    }
+    let candidate = origin.join(rest);
     let canonical = std::fs::canonicalize(&candidate)
         .map_err(|err| format!("Expected an existing directory: {err}"))?;
     if !canonical.is_dir() || canonical.to_str().is_none() {

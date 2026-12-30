@@ -141,7 +141,10 @@ git diff rust-v0.173.0 HEAD
   subsequent steps and resume after a successful cell, including after
   edits. It requires idle commands and cells. The native `CwdChanged`
   hook receives the previous and current directory before model work.
-  Compact and stop hooks use the current directory even within a turn.
+  Lifecycle hooks and legacy notifications use the committed directory
+  even within a turn. If a tool removes the current directory, local
+  tool hooks can use a surviving workdir or ancestor without moving
+  project hook approvals.
   Directory changes reach sidebar clients via the existing
   experimental `thread/settings/updated` notification, even without a
   transcript subscription. Its nullable `instructionSources` contains
@@ -185,9 +188,10 @@ git diff rust-v0.173.0 HEAD
   deadlines pause, and async questions hold model continuation while Away. A
   new user message or an accepted prompt answer clears the mode.
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
-  runs compare private Git trees for the launch checkout, including
-  explicit workdirs. Undo checks recorded checkout identities before
-  writing to the original paths. Older records without checkout evidence
+  runs compare private Git trees under the launch directory, including
+  explicit workdirs and directories outside Git. Undo checks the recorded
+  directory and checkout identities before writing to the original paths.
+  Older records without checkout evidence
   remain readable but cannot authorize writes. Verified Git transitions, such
   as adding a linked worktree or rebasing, do not create edit receipts
   or enter rewind. Other changes in the same command remain eligible.
@@ -224,7 +228,7 @@ git diff rust-v0.173.0 HEAD
   Conflicts and incomplete captures are reported. Shell dispatch commits
   pending edits and ends rollback eligibility. This requires matching
   Code Mode host completion events and remote executor journal support.
-  Workspace `.ignore` and `.gitignore` exclusions apply only to Git shell
+  Workspace `.ignore` and `.gitignore` exclusions apply only to shell
   capture, not agent `fs` capture or Live Diff. Verified effects publish a
   completed `fileChange` item tied to the capture, including ignored paths
   (such as nested worktrees), edits outside the workspace, and temporary

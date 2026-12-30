@@ -27,7 +27,7 @@ pub enum GitAction {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Checkouts {
-    heads: BTreeMap<PathBuf, String>,
+    heads: BTreeMap<PathBuf, Head>,
     index: Option<Index>,
     stash: Option<(PathBuf, String)>,
 }
@@ -39,47 +39,63 @@ struct Index {
     entries: BTreeMap<PathBuf, String>,
 }
 
+/// Git operations are local to each checkout in the inventory. Keep a
+/// handle to its object store even if a linked worktree goes away.
+#[derive(Debug, PartialEq, Eq)]
+struct Head {
+    common: PathBuf,
+    linked: bool,
+    id: String,
+}
+
+impl Head {
+    fn read(dir: &Path, activity: &GitActivity) -> io::Result<Self> {
+        let output = checked(git(dir).args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--verify",
+            "HEAD",
+        ]))?;
+        // Split at the last separator: Git paths may themselves contain LF.
+        let output = output.strip_suffix(b"\n").unwrap_or(&output);
+        let mut lines = output.rsplitn(2, |b| *b == b'\n');
+        let id = oid(lines.next().unwrap_or_default())?;
+        let common = path_from_git(
+            lines
+                .next()
+                .ok_or_else(|| invalid("missing Git directory"))?,
+        )?;
+        // A plain launch can contain the sole visible linked checkout.
+        // Its Git directory, not a sibling checkout, proves registration.
+        let linked = if activity.worktrees {
+            let git_dir = checked(git(dir).args(["rev-parse", "--absolute-git-dir"]))?;
+            path_from_git(git_dir.strip_suffix(b"\n").unwrap_or(&git_dir))?
+                .starts_with(common.join("worktrees"))
+        } else {
+            false
+        };
+        Ok(Self { common, id, linked })
+    }
+}
+
 impl Checkouts {
-    pub(super) fn capture(
+    pub(super) fn capture<'a>(
         root: &Path,
+        directories: impl Iterator<Item = &'a Path>,
         activity: &GitActivity,
         readable: &impl Fn(&Path) -> bool,
     ) -> Self {
-        if activity == &GitActivity::default() {
-            return Self::default();
-        }
-        Self::read(root, activity, readable).unwrap_or_default()
-    }
-
-    fn read(
-        root: &Path,
-        activity: &GitActivity,
-        readable: &impl Fn(&Path) -> bool,
-    ) -> io::Result<Self> {
-        let output = checked(git(root).args(["worktree", "list", "--porcelain", "-z"]))?;
         let mut state = Self::default();
-        let mut fields = output.split(|b| *b == 0);
-        while let Some(record) = fields.next().filter(|r| !r.is_empty()) {
-            let path = path_from_git(
-                record
-                    .strip_prefix(b"worktree ")
-                    .ok_or_else(|| invalid("invalid worktree"))?,
-            )?;
-            let mut head = None;
-            for field in fields.by_ref().take_while(|f| !f.is_empty()) {
-                if let Some(id) = field.strip_prefix(b"HEAD ") {
-                    head = Some(id);
-                }
-            }
-            let (Ok(prefix), Some(head)) = (path.strip_prefix(root), head) else {
-                continue;
-            };
-            if readable(&path) && path.canonicalize().is_ok_and(|real| real == path) {
-                state.heads.insert(prefix.to_owned(), oid(head)?);
-            }
+        if activity == &GitActivity::default() {
+            return state;
         }
-        if !state.heads.contains_key(Path::new("")) {
-            return Err(invalid("missing session worktree"));
+        for dir in directories {
+            if let Ok(prefix) = dir.strip_prefix(root)
+                && let Ok(head) = Head::read(dir, activity)
+            {
+                state.heads.insert(prefix.to_owned(), head);
+            }
         }
         if let Some((action, cwd)) = &activity.standalone
             && cwd.starts_with(root)
@@ -93,37 +109,40 @@ impl Checkouts {
                     state.index = Index::read(root, prefix, *action).ok();
                 }
                 GitAction::StashApply | GitAction::StashPush => {
-                    if let Ok(bytes) =
-                        checked(git(root).args(["rev-parse", "--verify", "refs/stash"]))
-                        && let Ok(id) = oid(&bytes)
+                    if let Ok(bytes) = checked(git(&root.join(prefix)).args([
+                        "rev-parse",
+                        "--verify",
+                        "refs/stash",
+                    ])) && let Ok(id) = oid(&bytes)
                     {
                         state.stash = Some((prefix.to_owned(), id));
                     }
                 }
             }
         }
-        Ok(state)
+        state
     }
 
     pub(super) fn changes(&self, after: &Self, root: &Path, activity: &GitActivity) -> Changes {
         let mut changes = Changes::default();
-        if self.heads.is_empty() || after.heads.is_empty() {
-            return changes;
-        }
         // The private Git repository always uses SHA-1. A missing linked
         // checkout has the empty tree as its baseline, not a missing index.
         const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
         for (path, old) in &self.heads {
             match after.heads.get(path) {
-                Some(new) if activity.update && old != new => changes.add(root, path, old, new),
-                None if activity.worktrees => changes.add(root, path, old, EMPTY),
+                Some(new) if activity.update && old.common == new.common && old.id != new.id => {
+                    changes.add(root, path, new, &old.id, &new.id);
+                }
+                None if activity.worktrees && old.linked => {
+                    changes.add(root, path, old, &old.id, EMPTY);
+                }
                 _ => {}
             }
         }
         if activity.worktrees {
             for (path, new) in &after.heads {
-                if !self.heads.contains_key(path) {
-                    changes.add(root, path, EMPTY, new);
+                if !self.heads.contains_key(path) && new.linked {
+                    changes.add(root, path, new, EMPTY, &new.id);
                 }
             }
         }
@@ -132,14 +151,14 @@ impl Checkouts {
                 if let Some((path, stash)) = &after.stash
                     && let Some(head) = after.heads.get(path)
                 {
-                    changes.add(root, path, stash, head);
+                    changes.add(root, path, head, stash, &head.id);
                 }
             }
             Some((GitAction::StashApply, _)) => {
                 if let Some((path, stash)) = &self.stash
                     && let Some(head) = self.heads.get(path)
                 {
-                    changes.add(root, path, head, stash);
+                    changes.add(root, path, head, &head.id, stash);
                 }
             }
             _ => {}
@@ -196,9 +215,16 @@ impl Index {
 pub(super) struct Changes(BTreeMap<PathBuf, Vec<u8>>);
 
 impl Changes {
-    fn add(&mut self, root: &Path, prefix: &Path, old: &str, new: &str) {
+    fn add(&mut self, root: &Path, prefix: &Path, head: &Head, old: &str, new: &str) {
+        // Project just the launch subtree for an enclosing checkout; a
+        // nested checkout contributes its entire tree under its prefix.
+        let repo = if prefix.as_os_str().is_empty() {
+            root
+        } else {
+            &head.common
+        };
         let Ok(diff) = checked(
-            git(root)
+            git(repo)
                 .env("GIT_NO_LAZY_FETCH", "1")
                 .env("GIT_NO_REPLACE_OBJECTS", "1")
                 .args([
@@ -208,6 +234,11 @@ impl Changes {
                     "-z",
                     "--no-renames",
                     "--no-abbrev",
+                    if prefix.as_os_str().is_empty() {
+                        "--relative"
+                    } else {
+                        "--no-relative"
+                    },
                     old,
                     new,
                     "--",

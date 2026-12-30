@@ -238,11 +238,20 @@ pub(crate) async fn run_pre_tool_use_hooks(
     target_environments: &[&str],
 ) -> PreToolUseHookResult {
     let turn_context = &step_context.turn;
+    let (hooks, cwd, tool_cwd) = prepare_tool_hooks(
+        sess,
+        turn_context,
+        &step_context.environments,
+        target_environments,
+        HookEventName::PreToolUse,
+        tool_cwd,
+    )
+    .await;
     let request = PreToolUseRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
         subagent: thread_spawn_subagent_hook_context(sess, turn_context),
-        cwd: tool_hook_cwd(&step_context.environments, turn_context),
+        cwd,
         tool_cwd,
         transcript_path: sess.hook_transcript_path().await,
         model: step_context.settings.model_info.slug.clone(),
@@ -252,12 +261,6 @@ pub(crate) async fn run_pre_tool_use_hooks(
         tool_use_id,
         tool_input: tool_input.clone(),
     };
-    let hooks = with_tool_environment_hooks(
-        sess,
-        turn_context,
-        &step_context.environments,
-        target_environments,
-    );
     let preview_runs = hooks.preview_pre_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -293,6 +296,27 @@ pub(crate) async fn run_pre_tool_use_hooks(
     }
 }
 
+#[instrument(level = "trace", skip_all)]
+async fn prepare_tool_hooks(
+    sess: &Arc<Session>,
+    turn: &Arc<TurnContext>,
+    environments: &TurnEnvironmentSnapshot,
+    targets: &[&str],
+    event: HookEventName,
+    mut tool_cwd: Option<codex_utils_path_uri::PathUri>,
+) -> (
+    codex_hooks::Hooks,
+    AbsolutePathBuf,
+    Option<codex_utils_path_uri::PathUri>,
+) {
+    let mut hooks = with_tool_environment_hooks(sess, turn, environments, targets);
+    let mut cwd = tool_hook_cwd(environments, turn);
+    if hooks.execution_mode_for_event(event).is_some() {
+        cwd = hooks.resolve_local_cwd(cwd, &mut tool_cwd).await;
+    }
+    (hooks, cwd, tool_cwd)
+}
+
 #[allow(deprecated)]
 fn tool_hook_cwd(environments: &TurnEnvironmentSnapshot, turn: &TurnContext) -> AbsolutePathBuf {
     // Hooks run on the host, so a remote workspace cannot replace the local fallback.
@@ -312,12 +336,21 @@ pub(crate) async fn run_permission_request_hooks(
     target_environment: &str,
 ) -> Option<PermissionRequestDecision> {
     let turn_context = review_context.turn();
+    let (hooks, cwd, tool_cwd) = prepare_tool_hooks(
+        sess,
+        turn_context,
+        review_context.environments(),
+        &[target_environment],
+        HookEventName::PermissionRequest,
+        payload.tool_cwd,
+    )
+    .await;
     let request = PermissionRequestRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
         subagent: thread_spawn_subagent_hook_context(sess, turn_context),
-        cwd: tool_hook_cwd(review_context.environments(), turn_context).to_path_buf(),
-        tool_cwd: payload.tool_cwd,
+        cwd: cwd.to_path_buf(),
+        tool_cwd,
         transcript_path: sess.hook_transcript_path().await,
         model: review_context.model_info.slug.clone(),
         permission_mode: hook_permission_mode(review_context.approval_policy),
@@ -326,12 +359,6 @@ pub(crate) async fn run_permission_request_hooks(
         run_id_suffix: run_id_suffix.to_string(),
         tool_input: payload.tool_input,
     };
-    let hooks = with_tool_environment_hooks(
-        sess,
-        turn_context,
-        review_context.environments(),
-        &[target_environment],
-    );
     let preview_runs = hooks.preview_permission_request(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -356,12 +383,21 @@ pub(crate) async fn run_post_tool_use_hooks(
     target_environments: &[&str],
 ) -> PostToolUseOutcome {
     let turn_context = &step_context.turn;
+    let (hooks, cwd, tool_cwd) = prepare_tool_hooks(
+        sess,
+        turn_context,
+        &step_context.environments,
+        target_environments,
+        HookEventName::PostToolUse,
+        payload.tool_cwd,
+    )
+    .await;
     let request = PostToolUseRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
         subagent: thread_spawn_subagent_hook_context(sess, turn_context),
-        cwd: tool_hook_cwd(&step_context.environments, turn_context),
-        tool_cwd: payload.tool_cwd,
+        cwd,
+        tool_cwd,
         transcript_path: sess.hook_transcript_path().await,
         model: step_context.settings.model_info.slug.clone(),
         permission_mode: hook_permission_mode(step_context.settings.approval_policy()),
@@ -371,12 +407,6 @@ pub(crate) async fn run_post_tool_use_hooks(
         tool_input: payload.tool_input,
         tool_response: payload.tool_response,
     };
-    let hooks = with_tool_environment_hooks(
-        sess,
-        turn_context,
-        &step_context.environments,
-        target_environments,
-    );
     let preview_runs = hooks.preview_post_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -461,10 +491,11 @@ pub(crate) async fn run_turn_stop_hooks(
         _ => (StopHookTarget::Stop, sess.hook_transcript_path().await),
     };
     let request_metadata = build_request_metadata(Some(step_context), turn_context);
+    let environments = sess.services.turn_environments.snapshot_now();
     let request = codex_hooks::StopRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
-        cwd: tool_hook_cwd(&step_context.environments, turn_context),
+        cwd: tool_hook_cwd(&environments, turn_context),
         transcript_path,
         model: turn_context.model_info().slug.clone(),
         permission_mode: hook_permission_mode(turn_context.approval_policy()),
@@ -474,7 +505,7 @@ pub(crate) async fn run_turn_stop_hooks(
         target,
     };
     let executor_hook_sources = step_context.executor_hook_sources.clone();
-    let hooks = with_environment_hooks(sess, turn_context, &step_context.environments)
+    let hooks = with_environment_hooks(sess, turn_context, &environments)
         .with_executor_hooks(executor_hook_sources);
     emit_hook_started_events(sess, turn_context, hooks.preview_stop(&request)).await;
 
@@ -520,8 +551,7 @@ pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
     let request = codex_hooks::SessionEndRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
+        cwd: tool_hook_cwd(&environments, &turn_context),
         transcript_path: sess.hook_transcript_path().await,
     };
     if let Err(err) = sess.flush_rollout().await {
@@ -549,12 +579,8 @@ pub(crate) async fn run_turn_interrupt_hooks(
         .map(|step| step.executor_hook_sources.clone())
         .unwrap_or_default();
     let has_executor_hooks = !executor_hook_sources.is_empty();
-    let hooks = last_known_step_context
-        .as_deref()
-        .map_or_else(
-            || (*sess.hooks()).clone(),
-            |step| with_environment_hooks(sess, turn_context, &step.environments),
-        )
+    let environments = sess.services.turn_environments.snapshot_now();
+    let hooks = with_environment_hooks(sess, turn_context, &environments)
         .with_executor_hooks(executor_hook_sources);
     let preview_runs = hooks.preview_interrupt();
     if preview_runs.is_empty() && !has_executor_hooks {
@@ -565,8 +591,7 @@ pub(crate) async fn run_turn_interrupt_hooks(
     let request = InterruptRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
+        cwd: tool_hook_cwd(&environments, turn_context),
         transcript_path: sess.hook_transcript_path().await,
         model: turn_context.model_info().slug.clone(),
         permission_mode: hook_permission_mode(turn_context.approval_policy()),
@@ -684,8 +709,10 @@ pub(crate) async fn run_legacy_after_agent_hook(
     for hook_outcome in hooks
         .dispatch(codex_hooks::HookPayload {
             session_id: sess.session_id().into(),
-            #[allow(deprecated)]
-            cwd: turn_context.cwd.clone(),
+            cwd: tool_hook_cwd(
+                &sess.services.turn_environments.snapshot_now(),
+                turn_context,
+            ),
             client: turn_context.app_server_client_name.clone(),
             triggered_at: chrono::Utc::now(),
             hook_event: codex_hooks::HookEvent::AfterAgent {
@@ -742,12 +769,12 @@ pub(crate) async fn inspect_pending_input(
 ) -> HookRuntimeOutcome {
     match pending_input_item {
         TurnInput::UserInput { content, .. } => {
+            let environments = sess.services.turn_environments.snapshot_now();
             let request = UserPromptSubmitRequest {
                 session_id: sess.session_id().into(),
                 turn_id: turn_context.sub_id.clone(),
                 subagent: thread_spawn_subagent_hook_context(sess, turn_context),
-                #[allow(deprecated)]
-                cwd: turn_context.cwd.clone(),
+                cwd: tool_hook_cwd(&environments, turn_context),
                 transcript_path: sess.hook_transcript_path().await,
                 model: turn_context.model_info().slug.clone(),
                 permission_mode: hook_permission_mode(turn_context.approval_policy()),
@@ -756,11 +783,7 @@ pub(crate) async fn inspect_pending_input(
                     .filter_map(ResolvedUserInput::as_text)
                     .collect(),
             };
-            let hooks = with_environment_hooks(
-                sess,
-                turn_context,
-                &turn_context.initial_environments.refresh_readiness(),
-            );
+            let hooks = with_environment_hooks(sess, turn_context, &environments);
             let preview_runs = hooks.preview_user_prompt_submit(&request);
             run_context_injecting_hook(
                 sess,

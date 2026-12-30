@@ -245,7 +245,7 @@ blade.
   and checked `utils.replaceText` / `utils.replaceFile` helpers. Per-cell edit
   receipts skip extra readback turns, and failed filesystem cells roll back
   automatically.
-- **Short-ID change handoffs.** Verified filesystem edits and Git worktree
+- **Short-ID change handoffs.** Verified filesystem edits and agent shell
   command diffs get short IDs; pass a range like `amber1..amber3` to a reviewer
   using [`mchanges`](docs/guide/agent-tools.md#captured-changes).
 - **Undo just the part you reject.** Revert an eligible change by ID or by path

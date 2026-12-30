@@ -828,7 +828,14 @@ fn same_rel_path_different_abs_paths_do_not_collide() {
     fs::write(&a_readme, b"a-new\n").expect("write a");
     fs::write(&b_readme, b"b-new\n").expect("write b");
 
-    f.mutate(MutationDirection::Revert, &[r1.id, r2.id], &[])
+    let ids = [r1.id, r2.id];
+    let error = f
+        .mutate(MutationDirection::Revert, &ids, &["README.md"])
+        .unwrap_err();
+    assert!(error.to_string().contains("ambiguous path filter"));
+    assert_eq!(fs::read(&a_readme).expect("read a"), b"a-new\n");
+    assert_eq!(fs::read(&b_readme).expect("read b"), b"b-new\n");
+    f.mutate(MutationDirection::Revert, &ids, &[])
         .expect("revert both");
     assert_eq!(fs::read(&a_readme).expect("read a"), b"a-old\n");
     assert_eq!(fs::read(&b_readme).expect("read b"), b"b-old\n");
