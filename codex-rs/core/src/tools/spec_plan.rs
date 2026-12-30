@@ -1047,7 +1047,7 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
     } else {
         // Managed requirements are the only configuration path that can keep
         // unified exec disabled. Preserve command execution without exposing a
-        // resumable process or write_stdin authority prohibited by policy.
+        // backgrounded process prohibited by policy.
         ExecCommandHandler::one_shot(options)
     };
     registry.add(command.with_helper_guidance(helper_guidance));

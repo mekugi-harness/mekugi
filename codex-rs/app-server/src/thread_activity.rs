@@ -405,7 +405,6 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
         ("tools", "schedule_wakeup") => Some("Scheduling a wake-up"),
         ("tools", "wait_command") => Some("Waiting for a command"),
         ("tools", "exec_command") => Some("Preparing a command"),
-        ("tools", "write_stdin") => Some("Sending input"),
         ("tools", "spawn_agent") => Some("Spawning an agent"),
         ("tools", "wait_agent") => Some("Waiting for agents"),
         ("tools", "send_message") => Some("Messaging an agent"),
@@ -418,19 +417,10 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
         ("tools", "web__run" | "web_search") => Some("Searching the web"),
         ("tools", "view_image") => Some("Viewing an image"),
         ("tools", "image_gen__imagegen" | "imagegen") => Some("Generating an image"),
-        ("tools", "tool_search") => Some("Searching tools"),
         ("tools", "request_user_input_async") => Some("Asking a question"),
         ("tools", "send_message_to_user_async") => Some("Messaging user"),
         ("tools", "new_context") => Some("Resetting context"),
         ("tools", "get_context_remaining") => Some("Checking context"),
-        ("tools", "wait_for_environment") => Some("Waiting for environment"),
-        ("tools", "request_permissions") => Some("Requesting permissions"),
-        ("tools", "list_mcp_resources" | "list_mcp_resource_templates" | "read_mcp_resource") => {
-            Some("Reading MCP resources")
-        }
-        ("tools", "list_available_plugins_to_install" | "request_plugin_install") => {
-            Some("Checking plugins")
-        }
         ("tools", name) if name.starts_with("mcp__") => Some("Calling an MCP tool"),
         _ => None,
     }

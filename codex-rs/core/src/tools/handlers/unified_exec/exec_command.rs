@@ -225,7 +225,7 @@ impl ExecCommandHandler {
                     truncation_policy: step_context.settings.model_info.truncation_policy.into(),
                     max_output_tokens,
                     // Sandbox denial is terminal, so there is no live
-                    // process for write_stdin to resume.
+                    // process to wait on.
                     process_id: None,
                     exit_code: Some(exit_code),
                     hook_command: Some(hook_command),
