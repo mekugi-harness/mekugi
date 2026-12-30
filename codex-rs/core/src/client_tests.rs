@@ -3062,6 +3062,28 @@ async fn inference_tools_changes_follow_full_specs_across_turns() {
 }
 
 #[test]
+fn reply_guidance_for_borrowed_input_keeps_one_child_rule_only_on_children() {
+    let child = test_model_client(spawned_session_source()).with_child_reply_summary(true);
+    let root = test_model_client(SessionSource::VSCode);
+    let metadata = test_responses_metadata_for_client(
+        &child,
+        None,
+        format!("{}:0", child.state.thread_id),
+        None,
+        TestCodexResponsesRequestKind::Turn,
+    );
+    let mut input = Vec::<&ResponseItem>::new();
+    let rule =
+        super::reply_instruction(child.reply_guidance(&metadata, false, &mut input).unwrap());
+    assert!(super::is_child_reply_summary_message(&rule));
+    input.push(&rule);
+    assert!(child.reply_guidance(&metadata, false, &mut input).is_none());
+    assert_eq!(input.len(), 1);
+    assert!(root.reply_guidance(&metadata, false, &mut input).is_none());
+    assert!(input.is_empty());
+}
+
+#[test]
 fn child_reply_summary_message_matcher_identifies_only_saved_summary_rule() {
     use crate::context::ContextualUserFragment;
     use crate::context::DeveloperInstructions;

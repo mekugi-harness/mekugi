@@ -60,15 +60,27 @@ async fn additional_contexts_apply_limits_individually() -> Result<()> {
     let output = spiller
         .maybe_spill_additional_contexts(vec![
             AdditionalContext {
-                context: crate::HookContext::harness(limited_text.clone()),
+                context: crate::HookContext::harness(
+                    limited_text.clone(),
+                    "echo",
+                    codex_protocol::protocol::HookEventName::SessionStart,
+                ),
                 limit: AdditionalContextLimit::from_config(Some(1)),
             },
             AdditionalContext {
-                context: crate::HookContext::harness(unlimited_text.clone()),
+                context: crate::HookContext::harness(
+                    unlimited_text.clone(),
+                    "echo",
+                    codex_protocol::protocol::HookEventName::SessionStart,
+                ),
                 limit: AdditionalContextLimit::from_config(Some(0)),
             },
             AdditionalContext {
-                context: crate::HookContext::harness(unlimited_text.clone()),
+                context: crate::HookContext::harness(
+                    unlimited_text.clone(),
+                    "echo",
+                    codex_protocol::protocol::HookEventName::SessionStart,
+                ),
                 limit: AdditionalContextLimit::from_config(Some(usize::MAX)),
             },
         ])

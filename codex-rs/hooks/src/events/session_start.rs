@@ -507,7 +507,11 @@ mod tests {
                 should_stop: false,
                 stop_reason: None,
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("hello from hook".to_string()),
+                    context: crate::HookContext::harness(
+                        "hello from hook".to_string(),
+                        "echo",
+                        HookEventName::SessionStart
+                    ),
                     limit: AdditionalContextLimit::from_config(Some(7)),
                 }],
             }
@@ -540,7 +544,11 @@ mod tests {
                 should_stop: true,
                 stop_reason: Some("pause".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("do not inject".to_string()),
+                    context: crate::HookContext::harness(
+                        "do not inject".to_string(),
+                        "echo",
+                        HookEventName::SessionStart
+                    ),
                     limit: Default::default(),
                 }],
             }
@@ -607,7 +615,11 @@ mod tests {
                 should_stop: false,
                 stop_reason: None,
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("hello from subagent hook".to_string()),
+                    context: crate::HookContext::harness(
+                        "hello from subagent hook".to_string(),
+                        "echo",
+                        HookEventName::SubagentStart
+                    ),
                     limit: AdditionalContextLimit::from_config(Some(4_096)),
                 }],
             }
@@ -641,7 +653,11 @@ mod tests {
                 should_stop: false,
                 stop_reason: None,
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("child context".to_string()),
+                    context: crate::HookContext::harness(
+                        "child context".to_string(),
+                        "echo",
+                        HookEventName::SubagentStart
+                    ),
                     limit: Default::default(),
                 }],
             }

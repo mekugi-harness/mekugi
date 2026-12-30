@@ -359,7 +359,11 @@ mod tests {
                 should_stop: true,
                 stop_reason: Some("pause".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("do not inject".to_string()),
+                    context: crate::HookContext::harness(
+                        "do not inject".to_string(),
+                        "echo",
+                        HookEventName::UserPromptSubmit
+                    ),
                     limit: Default::default(),
                 }],
             }
@@ -398,7 +402,11 @@ mod tests {
                 should_stop: true,
                 stop_reason: Some("slow down".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("do not inject".to_string()),
+                    context: crate::HookContext::harness(
+                        "do not inject".to_string(),
+                        "echo",
+                        HookEventName::UserPromptSubmit
+                    ),
                     limit: Default::default(),
                 }],
             }

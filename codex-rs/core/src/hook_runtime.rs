@@ -883,6 +883,10 @@ pub(crate) async fn drain_async_hook_results(
             .iter()
             .filter(|entry| entry.kind == HookOutputEntryKind::Context)
             .map(|entry| codex_hooks::HookContext {
+                event: result.run.event_name,
+                name: codex_hooks::HookContext::command_name(
+                    result.run.command.as_deref().unwrap_or_default(),
+                ),
                 text: entry.text.clone(),
                 metadata: codex_protocol::models::ContentItemMetadata::command_hook(),
             })
@@ -892,7 +896,10 @@ pub(crate) async fn drain_async_hook_results(
             record_additional_contexts(sess, turn_context, additional_contexts).await;
         } else if !additional_contexts.is_empty() {
             let _ = sess
-                .inject_hook_context_if_running(additional_context_messages(additional_contexts))
+                .inject_hook_context_if_running(additional_context_messages(
+                    additional_contexts,
+                    turn_context.provider.info().wire_api,
+                ))
                 .await;
         }
 
@@ -946,7 +953,8 @@ pub(crate) async fn record_additional_contexts(
     turn_context: &Arc<TurnContext>,
     additional_contexts: Vec<codex_hooks::HookContext>,
 ) {
-    let developer_messages = additional_context_messages(additional_contexts);
+    let developer_messages =
+        additional_context_messages(additional_contexts, turn_context.provider.info().wire_api);
     if developer_messages.is_empty() {
         return;
     }
@@ -961,10 +969,11 @@ pub(crate) async fn record_additional_contexts(
 
 fn additional_context_messages(
     additional_contexts: Vec<codex_hooks::HookContext>,
+    wire_api: codex_model_provider_info::WireApi,
 ) -> Vec<ResponseItem> {
     additional_contexts
         .into_iter()
-        .map(HookAdditionalContext::new)
+        .map(|context| HookAdditionalContext::new(context, wire_api))
         .map(ContextualUserFragment::into)
         .collect()
 }
@@ -1108,11 +1117,44 @@ mod tests {
     use super::additional_context_messages;
 
     #[test]
+    fn additional_context_messages_attribute_gemini_without_command_arguments() {
+        let name = codex_hooks::HookContext::command_name(
+            r#"python3 "/some folder/review&check.py" --private-value"#,
+        );
+        let messages = additional_context_messages(
+            vec![codex_hooks::HookContext::harness(
+                "check changes".into(),
+                &name,
+                super::HookEventName::PostToolUse,
+            )],
+            codex_model_provider_info::WireApi::GeminiWeb,
+        );
+        let [codex_protocol::models::ResponseItem::Message { content, .. }] = messages.as_slice()
+        else {
+            panic!("expected one hook message");
+        };
+        assert_eq!(content, &vec![ContentItem::InputText {
+            text: "<hook name=\"review&amp;check.py\" event=\"PostToolUse\">\ncheck changes\n</hook>".into(),
+        }]);
+    }
+
+    #[test]
     fn additional_context_messages_stay_separate_and_ordered() {
-        let messages = additional_context_messages(vec![
-            codex_hooks::HookContext::harness("first tide note".to_string()),
-            codex_hooks::HookContext::harness("second tide note".to_string()),
-        ]);
+        let messages = additional_context_messages(
+            vec![
+                codex_hooks::HookContext::harness(
+                    "first tide note".to_string(),
+                    "echo",
+                    super::HookEventName::SessionStart,
+                ),
+                codex_hooks::HookContext::harness(
+                    "second tide note".to_string(),
+                    "echo",
+                    super::HookEventName::SessionStart,
+                ),
+            ],
+            codex_model_provider_info::WireApi::Responses,
+        );
 
         assert_eq!(messages.len(), 2);
         assert_eq!(

@@ -82,17 +82,38 @@ else:
 "#;
 
 async fn launch(home: &Path) -> Result<TestAppServer> {
+    launch_as(home, app_test_support::DEFAULT_CLIENT_NAME).await
+}
+
+async fn launch_as(home: &Path, client_name: &str) -> Result<TestAppServer> {
     let runner = home.join("provider");
     write_executable(&runner, PROVIDER)?;
-    TestAppServer::builder()
+    let mut app = TestAppServer::builder()
         .with_codex_home(home)
         .with_env_overrides(&[
             ("MEKUGI_GEMINI_WEB_RUNNER", runner.to_str()),
             ("OPENAI_API_KEY", None),
             ("CODEX_API_KEY", None),
         ])
-        .build_initialized_with_timeout(LIMIT)
-        .await
+        .build()
+        .await?;
+    let initialized = timeout(
+        LIMIT,
+        app.initialize_with_client_info(codex_app_server_protocol::ClientInfo {
+            name: client_name.into(),
+            title: None,
+            version: "0.1.0".into(),
+        }),
+    )
+    .await??;
+    assert!(
+        matches!(
+            initialized,
+            codex_app_server_protocol::JSONRPCMessage::Response(_)
+        ),
+        "{initialized:?}"
+    );
+    Ok(app)
 }
 
 async fn rpc(app: &mut TestAppServer, method: &str, params: Value) -> Result<Value> {
@@ -429,7 +450,7 @@ command = '''echo '{"hookSpecificOutput":{"hookEventName":"SessionStart","additi
 "#,
     )?;
     std::fs::write(home.join("base.md"), "CUSTOM MODEL INSTRUCTIONS")?;
-    let mut app = launch(home).await?;
+    let mut app = launch_as(home, if workspace { "mekugi" } else { "mekugi-webui" }).await?;
     let hooks = rpc(&mut app, "hooks/list", json!({"cwds":[cwd]})).await?;
     let hook = &hooks["data"][0]["hooks"][0];
     let key = hook["key"].as_str().context("configured hook")?;
@@ -508,6 +529,7 @@ command = '''echo '{"hookSpecificOutput":{"hookEventName":"SessionStart","additi
     assert_eq!(req["cursor"], Value::Null);
     let input = req["input"].to_string();
     assert_eq!(req["model"], "72");
+    assert_eq!(input.matches("<follow_up_actions>").count(), 1, "{input}");
     assert!(!input.contains("CUSTOM MODEL INSTRUCTIONS"), "{input}");
     assert!(!input.contains("<permissions instructions>"), "{input}");
     assert!(input.contains("data:image/"), "{input}");
@@ -531,6 +553,13 @@ command = '''echo '{"hookSpecificOutput":{"hookEventName":"SessionStart","additi
     send(&mut app, thread, "second request").await?;
     let follow_up = captured(home)?;
     assert!(follow_up["input"].to_string().contains("second request"));
+    assert_eq!(
+        follow_up["input"]
+            .to_string()
+            .matches("<follow_up_actions>")
+            .count(),
+        1
+    );
     assert!(!follow_up["input"].to_string().contains("call-directly"));
     assert!(
         !follow_up["input"]
@@ -1316,8 +1345,11 @@ command = "{}"
     let usage1 = run_turn_and_read_usage(&mut app, thread, "first gemini turn").await?;
     let req1 = captured(home)?;
     let input1 = req1["input"].to_string();
+    assert!(!input1.contains("<follow_up_actions>"), "{input1}");
     assert!(!input1.contains("<permissions instructions>"), "{input1}");
-    assert!(input1.contains("Hook standing rule v1."), "{input1}");
+    assert!(req1["input"].as_array().unwrap().iter().any(|item|
+        item["role"] == "developer" && item["content"][0]["text"] == "<hook name=\"session-start.sh\" event=\"SessionStart\">\nHook standing rule v1.\n</hook>"
+    ), "{input1}");
     assert_eq!(usage1["tokenUsage"]["modelContextWindow"], json!(258_400));
     assert_eq!(usage1["tokenUsage"]["contextEstimated"], json!(true));
     assert_eq!(usage1["tokenUsage"]["usageUnavailable"], json!(true));
