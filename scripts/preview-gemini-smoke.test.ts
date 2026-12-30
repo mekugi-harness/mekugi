@@ -8,6 +8,7 @@ import {
   AppServerRpcClient,
   evaluateSmokeReport,
   extractListedItems,
+  isTurnBridge,
   matchesProcessArgv,
   parseArgs,
   resolveAppServerProcess,
@@ -176,7 +177,7 @@ describe("preview-gemini-smoke", () => {
     expect(staleRes.ok).toBe(false);
     expect(staleRes.error).toContain("hash mismatch");
 
-    const missingRes = verifyBinaryHash("mekugi-devbox", built, undefined);
+    const missingRes = verifyBinaryHash("turn bridge", built, undefined);
     expect(missingRes.ok).toBe(false);
     expect(missingRes.error).toContain("no running");
 
@@ -186,10 +187,10 @@ describe("preview-gemini-smoke", () => {
     expect(urlCheck.ok).toBe(false);
     expect(urlCheck.error).toContain("--app-server-pid");
 
-    const ambigCheck = verifyBinaryHash("mekugi-devbox", built, {
+    const ambigCheck = verifyBinaryHash("turn bridge", built, {
       kind: "ambiguous",
       pids: [10, 20],
-      reason: "multiple mekugi-devbox processes matched (pids: 10, 20)",
+      reason: "multiple turn bridge processes matched (pids: 10, 20)",
     });
     expect(ambigCheck.ok).toBe(false);
     expect(ambigCheck.error).toContain("multiple");
@@ -221,13 +222,46 @@ describe("preview-gemini-smoke", () => {
         ["/tmp/mekugi-gemini-preview/app-server-control.sock"],
       ),
     ).toBe(true);
-    expect(
-      matchesProcessArgv(
-        ["just", "preview-gemini-smoke", "--devbox-bin", "/home/user/.local/bin/mekugi-devbox"],
-        "mekugi-devbox",
-      ),
-    ).toBe(false);
-    expect(matchesProcessArgv(["/home/user/.local/bin/mekugi-devbox"], "mekugi-devbox")).toBe(true);
+    const binary = "/usr/bin/mekugi-app-server";
+    expect(isTurnBridge([binary, "--managed-daemon", "--listen", "unix:///app.sock"])).toBe(false);
+    expect(isTurnBridge(["just", binary, "--turn-bridge-listen", "127.0.0.1:88"])).toBe(false);
+    expect(isTurnBridge([binary, "--turn-bridge-listen", "127.0.0.1:88"])).toBe(true);
+    expect(isTurnBridge([binary, "--turn-bridge-listen=127.0.0.1:88"])).toBe(true);
+  });
+
+  test("a named MCP must succeed live and survive reload, not just appear in the reply", () => {
+    const opts = parseArgs(["--expect-mcp", "probe/echo", "--prompt", "Call probe/echo"]);
+    expect(opts.expectMcp).toBe("probe/echo");
+    expect(() => parseArgs(["--expect-mcp", "echo"])).toThrow("SERVER/TOOL");
+    expect(() => parseArgs(["--expect-mcp", "probe/echo"])).toThrow("--prompt");
+    expect(() => parseArgs(["--bridge-pid", "1"])).toThrow("--app-server-bin");
+
+    const call = { type: "mcpToolCall", server: "probe", tool: "echo", status: "completed" };
+    const summary = (item: Record<string, unknown>) => summarizeItems([
+      { type: "agentMessage", text: "I used probe/echo" },
+      { type: "commandExecution", exitCode: 0, status: "completed" },
+      item,
+    ]);
+    const run = (live: typeof call, reloaded: typeof call) => evaluateSmokeReport(
+      {
+        socketOrUrl: "/tmp/test.sock",
+        binaries: [],
+        live: { ...summary(live), reasoningSummaryDeltas: 0, reasoningTextDeltas: 0, turnStatus: "completed" },
+        reloaded: { ...summary(reloaded), source: "thread/items/list" },
+        rollout: { exists: true, lineCount: 6 },
+      },
+      { requireReasoning: false, requireTool: true, checkRollout: true, expectMcp: opts.expectMcp },
+    );
+    expect(run(call, call).ok).toBe(true);
+    for (const bad of [
+      { ...call, status: "failed" },
+      { ...call, error: { message: "denied" } },
+      { ...call, tool: "other" },
+      { ...call, server: "other" },
+    ]) {
+      expect(run(bad, call).failures).toEqual(["missing successful probe/echo MCP call in live transcript"]);
+      expect(run(call, bad).failures).toEqual(["missing successful probe/echo MCP call in reloaded transcript"]);
+    }
   });
 
   test("evaluateSmokeReport rejects declined or nonzero-exit command executions", () => {
