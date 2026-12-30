@@ -82,8 +82,10 @@ Native-local filesystem/editor actions remain native-terminal-only.
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
-  to all standalone threads. Both scopes and the workbench sort by total
-  score, then latest update (falling back to start time), descending.
+  to all standalone threads. Fresh threads appear only after the first
+  turn starts, even when another client creates them. Both scopes and
+  the workbench sort by total score, then latest update (falling back
+  to start time), descending.
   Count one activity: approval 200, question 120, command wait 40,
   retry or usage-reset wait 35, other active work 50, otherwise 0.
   Approvals take precedence over questions and both override work.
@@ -91,6 +93,7 @@ Native-local filesystem/editor actions remain native-terminal-only.
   independently, once each.
   A sidebar dot marks unread messages
   (assistant messages, final replies, and async user messages).
+  Keep background results unread after the transcript detaches.
   An online idle thread with scheduled wake-ups shows a moon and the
   countdown to the earliest alarm, or Due until admitted. Active work
   and requests for attention take precedence. Keep the bell visible until

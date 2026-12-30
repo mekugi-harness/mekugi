@@ -274,6 +274,24 @@ async (page) => {
   await stale.continue();
   await peerDot.waitFor({ state: "hidden" });
   if (await dot.count()) throw Error("Background update undid the foreground read");
+  // A detached thread gets a global result receipt, not transcript events.
+  notify("thread/status/changed", { threadId: "Second", status: { type: "idle" } });
+  const cli = { id: "cli", name: null, preview: "", cwd: "/src/unused", status: { type: "idle" } };
+  notify("thread/started", { thread: cli });
+  active("Third");
+  await showOrder("Third", "Second");
+  if (await card(page, "unused").count()) throw Error("Pre-turn CLI thread appeared");
+  active("cli");
+  await card(page, "unused").waitFor();
+  notify("thread/readState/changed", {
+    threadId: "cli",
+    readState: { firstUnread: { type: "turn", turnId: "reply" }, revision: "new" },
+  });
+  notify("thread/status/changed", { threadId: "cli", status: { type: "idle" } });
+  notify("thread/status/changed", { threadId: "Third", status: { type: "idle" } });
+  await card(page, "unused").getByRole("img", { name: "Unread" }).waitFor();
+  await showOrder("unused", "Second");
+  notify("thread/archived", { threadId: "cli" });
   await action("Second", "Unpin");
   await peer.locator(".navigation-thread[data-pinned]").waitFor({ state: "hidden" });
   await peer.close();

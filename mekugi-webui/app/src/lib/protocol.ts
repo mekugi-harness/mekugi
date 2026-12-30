@@ -13,6 +13,8 @@ import type { Thread as StableThread } from "@codex-protocol/v2/Thread";
 import type { ThreadExtra } from "@codex-protocol/v2/ThreadExtra";
 import type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 import type { ThreadItem } from "@codex-protocol/v2/ThreadItem";
+import type { ThreadListResponse as StableThreadListResponse } from "@codex-protocol/v2/ThreadListResponse";
+import type { ThreadReadState } from "@codex-protocol/v2/ThreadReadState";
 import type { ThreadResumeResponse as StableThreadResumeResponse } from "@codex-protocol/v2/ThreadResumeResponse";
 import type { ThreadStartResponse as StableThreadStartResponse } from "@codex-protocol/v2/ThreadStartResponse";
 import type { Turn } from "@codex-protocol/v2/Turn";
@@ -50,7 +52,6 @@ export type { ThreadChangesReadResponse } from "@codex-protocol/v2/ThreadChanges
 export type { ThreadFileSearchResponse } from "@codex-protocol/v2/ThreadFileSearchResponse";
 export type { ThreadForkResponse } from "@codex-protocol/v2/ThreadForkResponse";
 export type { ThreadListParams } from "@codex-protocol/v2/ThreadListParams";
-export type { ThreadListResponse } from "@codex-protocol/v2/ThreadListResponse";
 export type { ThreadPresetsListResponse } from "@codex-protocol/v2/ThreadPresetsListResponse";
 export type { ThreadPresetWriteParams } from "@codex-protocol/v2/ThreadPresetWriteParams";
 export type { ThreadPresetWriteResponse } from "@codex-protocol/v2/ThreadPresetWriteResponse";
@@ -167,6 +168,10 @@ export type ServerRequest =
       };
     });
 
+export type ThreadListResponse = StableThreadListResponse & {
+  readStates?: Record<string, ThreadReadState> | null;
+};
+
 export type ThreadPredictionRequestResponse = { text: string | null };
 
 export type ThreadSettingsUpdateParams = {
@@ -260,6 +265,7 @@ export type Status = {
 };
 
 export type Listed = {
+  nativeReceipt?: ThreadReadState;
   modelProvider?: Thread["modelProvider"];
   capabilities?: Thread["capabilities"];
   id: string;

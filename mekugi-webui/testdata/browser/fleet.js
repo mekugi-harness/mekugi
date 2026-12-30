@@ -193,7 +193,11 @@ async (page) => {
       status: { type: "notLoaded" } },
   ];
   notify[0]("thread/started", { thread: { ...storedReviewer, id: "live-reviewer" } });
-  for (const sample of examples) notify[0]("thread/started", { thread: sample });
+  notify[0]("thread/started", { thread: {
+    id: "empty-cli", name: null, preview: "", cwd: "/src/unused", status: { type: "idle" },
+  } });
+  for (const sample of examples)
+    notify[0]("thread/started", { thread: { ...sample, preview: "First message" } });
   const notices = page.getByRole("region", { name: "Notifications" });
   await notices.getByRole("link", { name: /Approval needed for deployment.*Studio.*Approval needed/ }).waitFor();
   await capture("Incoming approval", notices.getByRole("article").filter({ hasText: "Approval needed for deployment" }));
@@ -202,6 +206,7 @@ async (page) => {
   const filters = workbench.getByRole("group", { name: "Filter by activity" });
   const rows = workbench.getByRole("list", { name: "Threads on Studio" });
   await thread("Review draft").waitFor();
+  check(await thread("unused").count() === 0, "Pre-turn CLI thread appeared");
   check(await thread("Guardian review").count() === 0, "Live Guardian reviewer appeared");
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -402,6 +407,12 @@ async (page) => {
     "Thread without a timestamp inherited a neighbor's age");
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const sessionURL = page.url();
+  // Bring the older rows into the virtual transcript before locating the anchor.
+  await page.locator(".transcript-scroller").evaluate((el) => new Promise((resolve) => {
+    el.addEventListener("scroll", () => resolve(), { once: true });
+    el.scrollTop = 0;
+  }));
+  await page.clock.runFor(100);
   const note = page.getByText("Review note 10", { exact: true });
   await note.evaluate((el) => el.scrollIntoView({ block: "start" }));
   await button("Latest").waitFor();
