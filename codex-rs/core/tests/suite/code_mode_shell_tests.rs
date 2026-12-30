@@ -22,7 +22,7 @@ const foreground = {cmd: "printf 'first'; exit 7", max_output_tokens: 1};
 const background = {cmd: "printf 'second'", background: true};
 const first = await tools.exec_command(foreground);
 const job = await tools.exec_command(background);
-const wait = {session_ids:[job.session_id],wait_mode:"all"};
+const wait = {};
 const done = await tools.wait_command(wait);
 text([[foreground,first],[background,job],[wait,done]]);
 "#,
@@ -364,12 +364,10 @@ async fn shell_run_survives_cell_yield_and_repeated_command_waits() -> Result<()
     let code = r#"// @exec: {"yield_time_ms": 1}
 const started = await tools.exec_command({cmd:"printf 'one\\ntwo\\nthree\\n'; exit 9", background:true});
 while (await fs.readFile("continue","utf8") === "hold") await tools.get_context_remaining({});
-const wait = async max_output_tokens => (await tools.wait_command({
-  session_ids:[started.session_id], max_output_tokens
-})).results[0];
-const tail = await wait(2);
+const {results:[tail]} = await tools.wait_command({max_output_tokens:2});
 text([tail.exit_code, tail.output]);
-text((await wait(100)).output);
+const reread = await tools.wait_command({session_ids:[started.session_id], max_output_tokens:100});
+text(reread.results[0].output);
 "#;
     let follow = mount_code_mode_turn(&server, code).await;
     test.submit_turn("wait for the gate").await?;
@@ -558,23 +556,24 @@ async fn selected_background_sessions_before_and_after_exit() -> Result<()> {
 const a = await tools.exec_command({cmd:"while [ ! -f a ]; do sleep .01; done; printf alpha; exit 7", background:true});
 const b = await tools.exec_command({cmd:"while [ ! -f b ]; do sleep .01; done; printf beta", background:true});
 const session_ids = [a.session_id, b.session_id];
-const wait = async (wait_mode, max_output_tokens) =>
-  (await tools.wait_command({session_ids, wait_mode, max_output_tokens})).results.map(
+const wait = async (ids, max_output_tokens) =>
+  (await tools.wait_command({session_ids: ids, max_output_tokens})).results.map(
     r => [session_ids.indexOf(r.session_id), r.exit_code, r.output,
           r.truncated, r.original_token_count, r.returned_token_count,
           r.event_call_id === [a, b][session_ids.indexOf(r.session_id)].event_call_id]);
-const first = wait("any");
+const first = wait([a.session_id]);
 await fs.writeFile("a","done");
 text(await first);
-text(await wait("any"));
-const both = wait("all", 2);
+const remaining = wait();
 await fs.writeFile("b","done");
-text(await both);
-text(await wait("all", 4));
+text(await remaining);
+text(await wait());
+text(await wait(session_ids, 2));
+text(await wait(session_ids, 4));
 "#).await?;
     let request = mock.single_request();
     let items = custom_tool_output_items(&request, "call-1");
-    let values = (1..=4)
+    let values = (1..=5)
         .map(|index| serde_json::from_str::<Value>(text_item(&items, index)))
         .collect::<Result<Vec<_>, _>>()?;
     let a = json!([0, 7, "alpha", false, 2, 2, true]);
@@ -582,7 +581,13 @@ text(await wait("all", 4));
     let b = json!([1, 0, "beta", false, 1, 1, true]);
     assert_eq!(
         values,
-        vec![json!([a]), json!([a]), json!([clipped, b]), json!([a, b])]
+        vec![
+            json!([a]),
+            json!([b]),
+            json!([]),
+            json!([clipped, b]),
+            json!([a, b])
+        ]
     );
     assert!(text_item(&items, 0).contains("Runs: [r1] exit 7 [r2:2] exit 0\n"));
     assert!(command_notices(&request).is_empty());
@@ -769,6 +774,8 @@ text([r.session_id,r.output]);
                     "exec",
                     &format!(
                         r#"
+const empty = await tools.wait_command({{}});
+if (empty.results.length || empty.pending.length) throw Error("unrelated cell selected");
 const {{results:[r]}} = await tools.wait_command({{session_ids:[{id}]}});
 text([r.termination_reason,r.log_path]);
 "#
@@ -902,8 +909,8 @@ text(job.session_id);
 async fn background_pty_prompt_wakes_wait_and_preserves_the_transcript() -> Result<()> {
     let server = responses::start_mock_server().await;
     let (_, mock) = run_code_mode_turn(&server, "collect a background terminal", r#"
-const {session_id} = await tools.exec_command({cmd:"printf prompt; while [ ! -f finish ]; do sleep .01; done; printf done", tty:true, background:true});
-const wait = () => tools.wait_command({session_ids:[session_id]});
+await tools.exec_command({cmd:"printf prompt; while [ ! -f finish ]; do sleep .01; done; printf done", tty:true, background:true});
+const wait = () => tools.wait_command({});
 const batch = await wait();
 text([batch.wake_reason, batch.pending[0].status, batch.pending[0].output_tail]);
 await fs.writeFile("finish", "");

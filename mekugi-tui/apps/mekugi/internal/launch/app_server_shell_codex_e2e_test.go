@@ -33,9 +33,9 @@ printf 'piped input\n' | mrun --max-tokens 1024 -- sh -c 'printf "%s|%s|%s|%s|" 
 const first = await tools.exec_command({cmd:%s,shell:%s,login:false,workdir:%s});
 if (first.exit_code !== 0) throw new Error(JSON.stringify(first));
 text(first.output);
-const started = await tools.exec_command({cmd:"IFS= read -r value; printf 'continued:%%s\\n' \"$value\"",shell:%s,login:false,stdin:"codex-input\n",background:true});
+const started = await tools.exec_command({cmd:"test -t 0 && test -t 1 || exit 1; printf 'codex-input\\n' | { IFS= read -r value; printf 'continued:%%s\\n' \"$value\"; }",shell:%s,login:false,tty:true,background:true});
 if (typeof started.session_id !== "number") throw new Error("background command did not return session_id");
-const waited = await tools.wait_command({session_ids:[started.session_id],wait_mode:"all"});
+const waited = await tools.wait_command({});
 if (waited.results.length !== 1 || waited.results[0].exit_code !== 0) throw new Error(JSON.stringify(waited));
 text(waited.results[0].output);
 text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(workspace), e2eMustMarshalJSON(bash)),

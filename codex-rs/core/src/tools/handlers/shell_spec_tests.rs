@@ -55,13 +55,10 @@ fn shell_inputs_match_the_handler_and_the_published_catalog() {
     check_inputs::<WaitArgs>(
         wait,
         &[
+            (json!({}), true),
             (json!({"session_ids":[1]}), true),
-            (
-                json!({"session_ids":[1,2],"wait_mode":"all","max_output_tokens":0}),
-                true,
-            ),
-            (json!({"session_ids":[1],"wait_mode":"any"}), true),
-            (json!({"session_ids":[1],"wait_mode":"unknown"}), false),
+            (json!({"session_ids":[1,2],"max_output_tokens":0}), true),
+            (json!({"session_ids":[1],"wait_mode":"all"}), false),
             (json!({"session_ids":[1.5]}), false),
             (json!({"session_id":1}), false),
             (json!({"session_ids":[1],"yield_time_ms":5}), false),

@@ -1,6 +1,7 @@
 use crate::function_tool::FunctionCallError;
 use crate::maybe_emit_implicit_skill_invocation;
 use crate::tools::context::ExecCommandToolOutput;
+use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -192,6 +193,10 @@ impl ExecCommandHandler {
         let tool_cwd =
             (!prepared.turn_environment.environment().is_remote()).then(|| prepared.cwd.clone());
         let request = ExecCommandRequest {
+            cell_id: match invocation.source {
+                ToolCallSource::CodeMode { cell_id, .. } => Some(cell_id),
+                ToolCallSource::Direct | ToolCallSource::DirectPlaintextMessage => None,
+            },
             prepared,
             reservation,
         };

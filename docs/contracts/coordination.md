@@ -64,6 +64,10 @@ Inherited from [product requirements](../product.md#user-requirements):
   At task registration, only the current unexpired claim can consume the
   alarm. An interruption before admission leaves it retriable. After admission
   the alarm is spent, even if the turn is interrupted before it finishes.
+  For an intentional long wait, schedule one check, record the session
+  IDs in the reason and end the turn. An idle thread records native
+  command results without starting a turn or advancing the alarm.
+  The alarm survives restart, not the running shell or its handles.
 - **Shell sessions** use `exec_command` as their sole launcher. The default
   foreground wait pauses the JavaScript cell deadline until exit or a single
   handoff at the runtime threshold. `background: true` hands off on launch.
@@ -80,15 +84,24 @@ Inherited from [product requirements](../product.md#user-requirements):
   is clipped to a tail. An active wait can deliver the output directly,
   leaving only a short notice.
   Blocked results expose neither output nor the log path.
-  `wait_command({session_ids, wait_mode})` pauses the ordinary cell timer.
-  It returns `wake_reason`, `waited_ms`, `results` and `pending`. Each selected
-  ID appears once, in request order within its array. Completed results
-  remain available until eviction or shutdown. A blocked item returns only
+  `wait_command({})` waits for all uncollected shell sessions handed off
+  in this JavaScript cell, including those already finished. Each wait
+  snapshots its selection when it starts. With none it returns immediately.
+  A delivered result (implicit or explicit) leaves the implicit selection;
+  a pending session stays eligible. A completion notice is not collection.
+  Pass a nonempty `session_ids` array to select specific sessions, including
+  earlier cells. The wait targets all selected IDs. There is no `wait_mode`.
+
+  Native waits pause the ordinary cell timer.
+  They return `wake_reason`, `waited_ms`, `results` and `pending`.
+  Each selected ID appears once per wait. Explicit IDs follow request
+  order within each array. Completed results remain available until
+  eviction or shutdown. A blocked item returns only
   `session_id`, `event_call_id`, `status: "completed"` and `result_blocked: true`.
   Only a delivered wait suppresses the unattended output. Review alone
   does not count as delivery.
 
-  - `completed`: any (default) or all selected results are ready.
+  - `completed`: all selected results are ready.
   - `wait_elapsed`: 300 seconds since the wait began, even with output or
     partial completions. No caller timer is needed.
   - `output_idle`: a non-PTY was silent for 120 seconds within this wait.
@@ -111,7 +124,12 @@ Inherited from [product requirements](../product.md#user-requirements):
   `log_error` and a tail from the captured stream without a `log_path`.
   Managed one-shot execution exposes no handles, waits or stdin.
 
-  Each unblocked shell output includes `truncated`, `original_token_count`
+  ACP/MCP uses the same selection rules but collects each result only
+  once. Its `yield_time_ms` limits the wait for the entire batch. It
+  returns `results` and `pending` (session IDs in `{session_id}` objects),
+  retaining unread output for the next wait.
+
+  Each unblocked native shell output includes `truncated`, `original_token_count`
   and `returned_token_count`. The counts estimate tokens from captured bytes
   and returned UTF-8 bytes respectively, rounding up at four bytes per token.
   They cover the current batch or, for a wait, the selected transcript.

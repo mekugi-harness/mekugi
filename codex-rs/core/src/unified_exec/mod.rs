@@ -95,6 +95,7 @@ impl UnifiedExecContext {
 }
 
 pub(crate) struct ExecCommandRequest {
+    pub cell_id: Option<String>,
     pub prepared: PreparedExecCommand,
     pub reservation: Arc<ProcessIdReservation>,
 }
@@ -130,12 +131,9 @@ impl From<&ProcessEntry> for TerminalSession {
     }
 }
 
-#[derive(Default, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum WaitMode {
-    #[default]
-    Any,
-    All,
+pub(crate) enum CommandSelection<'a> {
+    Cell(&'a str),
+    Ids(&'a [i32]),
 }
 
 #[derive(Default)]

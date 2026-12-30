@@ -3,10 +3,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use codex_code_mode::CellId;
 use codex_tools::ToolSpec;
 use codex_tools::code_mode_mcp_contract::mcp_shell_guidance;
 use codex_tools::code_mode_mcp_contract::typed_tool;
@@ -78,19 +80,10 @@ struct ExecOptions {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WaitArgs {
+    /// Omit for this cell's uncollected sessions.
     #[schemars(length(min = 1))]
-    session_ids: Vec<u64>,
-    #[serde(default)]
-    wait_mode: WaitMode,
+    session_ids: Option<Vec<u64>>,
     yield_time_ms: Option<u64>,
-}
-
-#[derive(Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum WaitMode {
-    #[default]
-    Any,
-    All,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -125,6 +118,12 @@ enum WaitResult {
 #[serde(deny_unknown_fields)]
 struct WaitOutput {
     results: Vec<WaitResult>,
+    pending: Vec<PendingCommand>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PendingCommand {
+    session_id: u64,
 }
 
 pub(super) fn tool_specs() -> [ToolSpec; 3] {
@@ -143,7 +142,7 @@ pub(super) fn tool_specs() -> [ToolSpec; 3] {
         ToolSpec::Function(exec),
         ToolSpec::Function(typed_tool::<WaitArgs, WaitOutput>(
             "wait_command",
-            "Collect finished sessions once. Rewait on IDs missing from results.",
+            "Wait for all, collecting each once. Rewait on pending IDs after a yield.",
         )),
         ToolSpec::Function(typed_tool::<StdinArgs, CommandOutput>(
             "write_stdin",
@@ -161,7 +160,14 @@ pub(crate) struct ActiveProcessInfo {
 }
 
 struct RunningProcess {
+    cell_id: CellId,
     handle: ProcessHandle,
+    output: Arc<Mutex<ProcessOutput>>,
+}
+
+// Keep partially read output with the session across yields and interrupted waits.
+struct ProcessOutput {
+    buffer: Vec<u8>,
     output_rx: broadcast::Receiver<Vec<u8>>,
     exit_rx: Option<oneshot::Receiver<i32>>,
     exit_code: Option<i32>,
@@ -204,7 +210,10 @@ impl PtyManager {
         let mut guard = self.state.lock().await;
         // Opportunistically reap any yielded processes that have already exited.
         let mut finished = Vec::new();
-        for (&sid, proc) in &mut guard.sessions {
+        for (&sid, session) in &guard.sessions {
+            let Ok(mut proc) = session.output.try_lock() else {
+                continue;
+            };
             if let Some(rx) = proc.exit_rx.as_mut() {
                 match rx.try_recv() {
                     Ok(code) => {
@@ -254,6 +263,7 @@ impl PtyManager {
 
     pub(crate) async fn exec_command(
         &self,
+        cell_id: CellId,
         args: &Value,
         default_workdir: &Path,
         cancellation: CancellationToken,
@@ -389,10 +399,14 @@ impl PtyManager {
             guard.active_cancels.insert(session_id, proc_cancel.clone());
         }
         let mut proc = RunningProcess {
+            cell_id,
             handle: spawned.session,
-            output_rx: combined_rx,
-            exit_rx: Some(spawned.exit_rx),
-            exit_code: None,
+            output: Arc::new(Mutex::new(ProcessOutput {
+                buffer: Vec::new(),
+                output_rx: combined_rx,
+                exit_rx: Some(spawned.exit_rx),
+                exit_code: None,
+            })),
         };
 
         let outcome = collect_output(
@@ -408,105 +422,81 @@ impl PtyManager {
 
     pub(crate) async fn wait_command(
         &self,
+        cell_id: &CellId,
         args: &Value,
         cancellation: CancellationToken,
     ) -> Result<Value, String> {
         let args = WaitArgs::deserialize(args).map_err(|err| err.to_string())?;
-        if args.session_ids.is_empty() {
-            return Err("wait_command requires at least one session_id".to_string());
-        }
-        let mut ids = Vec::with_capacity(args.session_ids.len());
-        for sid in args.session_ids {
-            if !ids.contains(&sid) {
-                ids.push(sid);
+        let mut selected = {
+            let guard = self.state.lock().await;
+            if guard.shutting_down {
+                return Err("session is shutting down".to_string());
             }
-        }
-        let wait_all = matches!(args.wait_mode, WaitMode::All);
-        let yield_time_ms = args
+            let ids = match args.session_ids {
+                Some(ids) if ids.is_empty() => {
+                    return Err("wait_command requires at least one session_id".to_string());
+                }
+                Some(ids) => ids,
+                None => {
+                    let mut ids: Vec<_> = guard
+                        .sessions
+                        .iter()
+                        .filter_map(|(&id, proc)| (&proc.cell_id == cell_id).then_some(id))
+                        .collect();
+                    ids.sort_unstable();
+                    ids
+                }
+            };
+            // Claim all readers before consuming anything. Dropping the future
+            // leaves every session and its buffered bytes available for retry.
+            let mut selected = Vec::new();
+            for id in ids {
+                if selected.iter().any(|(sid, _)| *sid == id) {
+                    continue;
+                }
+                let proc = guard
+                    .sessions
+                    .get(&id)
+                    .ok_or_else(|| format!("unknown session_id {id}"))?;
+                let reader = Arc::clone(&proc.output)
+                    .try_lock_owned()
+                    .map_err(|_| format!("session_id {id} is busy"))?;
+                selected.push((id, reader));
+            }
+            selected
+        };
+        let yield_ms = args
             .yield_time_ms
             .unwrap_or(DEFAULT_YIELD_TIME_MS)
             .min(MAX_YIELD_TIME_MS);
-        let deadline = Instant::now() + Duration::from_millis(yield_time_ms);
-
+        let deadline = Instant::now() + Duration::from_millis(yield_ms);
+        tokio::select! {
+            _ = cancellation.cancelled() => return Err("command cancelled".to_string()),
+            _ = futures::future::join_all(selected.iter_mut()
+                .map(|(_, reader)| reader.collect_until(deadline))) => {}
+        }
         let mut results = Vec::new();
-        let mut remaining = ids;
-
-        loop {
-            let mut still_running = Vec::new();
-            for sid in remaining {
-                let proc_opt = {
-                    let mut guard = self.state.lock().await;
-                    if guard.shutting_down {
-                        return Err("session is shutting down".to_string());
-                    }
-                    let proc = guard.sessions.remove(&sid);
-                    if proc.is_some() {
-                        guard.in_flight += 1;
-                    }
-                    proc
-                };
-                let Some(mut proc) = proc_opt else {
-                    return Err(format!("unknown session_id {sid}"));
-                };
-                let slice_ms = if wait_all || still_running.is_empty() {
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(200))
-                } else {
-                    Duration::from_millis(50)
-                };
-                let outcome =
-                    collect_output(&mut proc, slice_ms, false, cancellation.clone()).await;
-                if outcome.cancelled {
-                    proc.handle.terminate();
-                    self.clear_process_meta(sid).await;
-                    self.release_in_flight().await;
-                    return Err("command cancelled".to_string());
-                }
-                if let Some(code) = outcome.exit_code {
-                    self.clear_process_meta(sid).await;
-                    self.release_in_flight().await;
-                    results.push(WaitResult::Completed {
-                        session_id: sid,
-                        output: outcome.output,
-                        exit_code: code,
-                    });
-                } else {
-                    let rejected = {
-                        let mut guard = self.state.lock().await;
-                        guard.in_flight = guard.in_flight.saturating_sub(1);
-                        if guard.shutting_down {
-                            guard.active_meta.remove(&sid);
-                            guard.active_cancels.remove(&sid);
-                            Some(proc)
-                        } else {
-                            guard.sessions.insert(sid, proc);
-                            None
-                        }
-                    };
-                    if let Some(proc) = rejected {
-                        proc.handle.terminate();
-                        return Err("session is shutting down".to_string());
-                    }
-                    still_running.push(sid);
-                }
-            }
-
-            if still_running.is_empty()
-                || (!wait_all && !results.is_empty())
-                || Instant::now() >= deadline
-                || cancellation.is_cancelled()
-            {
-                break;
-            }
-            remaining = still_running;
-            tokio::select! {
-                _ = cancellation.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+        let mut pending = Vec::new();
+        let mut guard = self.state.lock().await;
+        if guard.shutting_down {
+            return Err("session is shutting down".to_string());
+        }
+        for (session_id, mut reader) in selected {
+            if let Some(exit_code) = reader.exit_code {
+                guard.sessions.remove(&session_id);
+                guard.active_meta.remove(&session_id);
+                guard.active_cancels.remove(&session_id);
+                results.push(WaitResult::Completed {
+                    session_id,
+                    output: reader.take_output(),
+                    exit_code,
+                });
+            } else {
+                pending.push(PendingCommand { session_id });
             }
         }
-
-        Ok(json!(WaitOutput { results }))
+        drop(guard);
+        Ok(json!(WaitOutput { results, pending }))
     }
 
     pub(crate) async fn write_stdin(
@@ -527,10 +517,16 @@ impl PtyManager {
             if guard.shutting_down {
                 return Err("session is shutting down".to_string());
             }
+            let Some(proc) = guard.sessions.get(&session_id) else {
+                return Err(format!("unknown session_id {session_id}"));
+            };
+            if proc.output.try_lock().is_err() {
+                return Err(format!("session_id {session_id} is busy"));
+            }
             let proc = guard
                 .sessions
                 .remove(&session_id)
-                .ok_or_else(|| format!("unknown session_id {session_id}"))?;
+                .expect("checked under lock");
             guard.in_flight += 1;
             proc
         };
@@ -647,87 +643,60 @@ async fn collect_output(
     terminate_on_timeout: bool,
     cancellation: CancellationToken,
 ) -> CollectOutcome {
-    let deadline = Instant::now() + yield_time;
-    let mut buf = Vec::new();
-    let mut exited = proc.exit_code;
-    let mut cancelled = false;
+    let mut reader = proc.output.lock().await;
+    let cancelled = tokio::select! {
+        _ = cancellation.cancelled() => true,
+        _ = reader.collect_until(Instant::now() + yield_time) => false,
+    };
+    if terminate_on_timeout && reader.exit_code.is_none() {
+        proc.handle.terminate();
+        reader.exit_code = Some(-1);
+    }
+    CollectOutcome {
+        output: reader.take_output(),
+        exit_code: reader.exit_code,
+        cancelled,
+    }
+}
 
-    loop {
-        if exited.is_some() {
-            // Drain any already-buffered chunks after process exit.
-            let drain_deadline = Instant::now() + Duration::from_millis(25);
-            loop {
-                match tokio::time::timeout_at(drain_deadline, proc.output_rx.recv()).await {
-                    Ok(Ok(chunk)) => append_bounded(&mut buf, &chunk),
-                    Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
-                    Ok(Err(broadcast::error::RecvError::Closed)) | Err(_) => break,
-                }
-            }
-            break;
-        }
-
-        let now = Instant::now();
-        if now >= deadline {
-            if terminate_on_timeout {
-                proc.handle.terminate();
-                exited = Some(-1);
-            }
-            break;
-        }
-
-        let sleep = tokio::time::sleep_until(deadline);
-        tokio::pin!(sleep);
-
-        let RunningProcess {
-            handle,
-            output_rx,
-            exit_rx,
-            exit_code,
-        } = proc;
-
-        if let Some(rx) = exit_rx.as_mut() {
-            tokio::select! {
-                _ = cancellation.cancelled() => {
-                    handle.terminate();
-                    cancelled = true;
-                    break;
-                }
-                _ = &mut sleep => {
-                    if terminate_on_timeout {
-                        handle.terminate();
-                        *exit_code = Some(-1);
-                        exited = Some(-1);
-                    }
-                    break;
-                }
-                code = rx => {
-                    *exit_rx = None;
-                    let resolved = code.unwrap_or(-1);
-                    *exit_code = Some(resolved);
-                    exited = Some(resolved);
-                }
-                chunk = output_rx.recv() => match chunk {
-                    Ok(bytes) => append_bounded(&mut buf, &bytes),
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => {
-                        if let Some(rx) = exit_rx.take() {
-                            let resolved = rx.await.unwrap_or(-1);
-                            *exit_code = Some(resolved);
-                            exited = Some(resolved);
-                        }
-                        break;
-                    }
-                }
-            }
-        } else {
-            break;
-        }
+impl ProcessOutput {
+    fn take_output(&mut self) -> String {
+        let text = String::from_utf8_lossy(&self.buffer).into_owned();
+        self.buffer.clear();
+        text
     }
 
-    CollectOutcome {
-        output: String::from_utf8_lossy(&buf).into_owned(),
-        exit_code: exited,
-        cancelled,
+    async fn collect_until(&mut self, deadline: Instant) {
+        if let Some(exit) = self.exit_rx.as_mut() {
+            let mut open = true;
+            loop {
+                if Instant::now() >= deadline {
+                    return;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => return,
+                    code = &mut *exit => {
+                        self.exit_code = Some(code.unwrap_or(-1));
+                        self.exit_rx = None;
+                        break;
+                    }
+                    chunk = self.output_rx.recv(), if open => match chunk {
+                        Ok(bytes) => append_bounded(&mut self.buffer, &bytes),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => open = false,
+                    }
+                }
+            }
+        }
+        // The output pump may still be delivering the last bytes after exit.
+        let drain_deadline = Instant::now() + Duration::from_millis(25);
+        loop {
+            match tokio::time::timeout_at(drain_deadline, self.output_rx.recv()).await {
+                Ok(Ok(chunk)) => append_bounded(&mut self.buffer, &chunk),
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) | Err(_) => break,
+            }
+        }
     }
 }
 

@@ -70,7 +70,9 @@ git diff rust-v0.173.0 HEAD
   nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
   sibling `codex-code-mode-host` for bundled ACP sessions. Its `ALL_TOOLS`
   signatures describe ACP's own PTY inputs and results, including
-  `argv`, polling and `write_stdin`. It persists
+  `argv`, polling and `write_stdin`. ACP `wait_command` shares native
+  session selection but collects results once, accepts `yield_time_ms`
+  and reports pending session IDs on yield. It persists
   structured execution receipts in `<figure_dir>/receipts/`. Frozen views
   travel in those receipts, not separate files or Markdown links. The
   helper does not expose a figure download route. Async
@@ -179,8 +181,10 @@ git diff rust-v0.173.0 HEAD
   Shell results carry `status` and background handoffs add
   `handoff_reason`. Completion notices include reviewed output or a tail
   unless a wait accepted the result. A cancelled
-  caller does not suppress unattended output. `wait_command` can await or
-  reread any or all selected results. It returns pending sessions on
+  caller does not suppress unattended output. `wait_command` waits for
+  all uncollected sessions from this cell or all explicit `session_ids`,
+  including retained results from earlier cells. Both native and ACP
+  reject `wait_mode`. Native waits return pending sessions on
   silence, PTY output, user steering or a five-minute wake. Hook blocks
   affect individual results. Shell observations yield the live cell
   after at most 330 seconds without terminating commands.
