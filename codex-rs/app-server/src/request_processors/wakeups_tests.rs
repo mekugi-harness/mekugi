@@ -177,6 +177,90 @@ text(await tools.schedule_wakeup({after:"24h", reason:"SSD metrics"}))"#,
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn command_completion_while_idle_is_recorded_until_the_scheduled_turn() -> anyhow::Result<()>
+{
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex().build_with_auto_env(&server).await?;
+    let db = test
+        .thread_store
+        .as_any()
+        .downcast_ref::<LocalThreadStore>()
+        .unwrap()
+        .state_db()
+        .await
+        .unwrap();
+    let (mut processor, _outgoing) = test_processor(&test).await?;
+    processor.state_db = Some(Arc::clone(&db));
+    let changes = db.subscribe_wakeups();
+    responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            responses::ev_response_created("launch"),
+            responses::ev_custom_tool_call(
+                "launch",
+                "exec",
+                r#"
+const job = await tools.exec_command({
+  cmd:"while [ ! -f release ]; do sleep .02; done; printf command-ready",
+  background:true, shell:"/bin/sh", login:false, timeout_ms:30000
+});
+text(await tools.schedule_wakeup({after:"10m",reason:"Check command " + job.session_id}));
+"#,
+            ),
+            responses::ev_completed("launch"),
+        ]),
+    )
+    .await;
+    let receipt = responses::mount_sse_once(&server, responses::sse_completed("scheduled")).await;
+    test.submit_text_turn("Run the build and check later")
+        .await?;
+    let due = db.next_wakeup_ms().await?.unwrap_or_else(|| {
+        panic!(
+            "missing alarm: {}",
+            receipt.single_request().custom_tool_call_output("launch")
+        )
+    });
+    assert!(changes.has_changed()?);
+    let wake = responses::mount_sse_once(&server, responses::sse_completed("awake")).await;
+    std::fs::write(test.workspace_path("release"), "")?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            test.codex.flush_rollout().await?;
+            let history = test.codex.load_history(/*include_archived*/ false).await?;
+            if history.items.iter().any(|item| {
+                matches!(item,
+                    codex_rollout::RolloutItem::ResponseItem(envelope)
+                        if envelope.metadata.as_ref().is_some_and(|m| m.background_terminal_notice)
+                )
+            }) {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+    processor.deliver_next_wakeup(&db, due - 1).await?;
+    assert!(!test.codex.has_active_turn().await);
+    assert!(wake.requests().is_empty());
+    assert_eq!(db.next_wakeup_ms().await?, Some(due));
+
+    processor.deliver_next_wakeup(&db, due).await?;
+    wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    assert_eq!(db.next_wakeup_ms().await?, None);
+    let request = wake.single_request();
+    assert!(request.has_content_kinds(&["scheduled_wakeup.internal_context"]));
+    assert!(
+        request
+            .message_input_texts("user")
+            .iter()
+            .any(|text| text.contains("command_sessions") && text.contains("command-ready"))
+    );
+    processor.skills_watcher.shutdown();
+    Ok(())
+}
+
 #[derive(Default)]
 struct AdmissionGate {
     armed: std::sync::atomic::AtomicBool,
