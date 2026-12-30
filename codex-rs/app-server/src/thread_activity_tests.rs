@@ -401,10 +401,6 @@ fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
             "await tools.exec_command({ cmd: 'ls' })",
             Some("Preparing a command"),
         ),
-        (
-            "await tools.write_stdin({ session_id: 1 })",
-            Some("Sending input"),
-        ),
         ("await fs.readFile('a.rs')", Some("Reading files")),
         ("await fs.writeFile('a.rs', 'ok')", Some("Preparing edits")),
         ("await fs.rm('a.rs')", Some("Preparing edits")),

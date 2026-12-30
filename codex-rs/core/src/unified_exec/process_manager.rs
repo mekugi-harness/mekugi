@@ -1334,7 +1334,7 @@ impl UnifiedExecProcessManager {
                 return None;
             }
 
-            // Do not prune processes while write_stdin or terminal event
+            // Do not prune processes while terminal event
             // publication holds their interaction lock.
             if let Some(interaction_lock) = candidate_process
                 .as_ref()

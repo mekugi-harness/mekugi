@@ -171,9 +171,7 @@ impl GuardianScope {
             return None;
         }
         match tool.name.as_str() {
-            "shell" | "shell_command" | "exec_command" | "write_stdin" | "execve" => {
-                Some(Self::Shell)
-            }
+            "shell" | "shell_command" | "exec_command" | "execve" => Some(Self::Shell),
             "request_permissions" => Some(Self::Permissions),
             _ => None,
         }
