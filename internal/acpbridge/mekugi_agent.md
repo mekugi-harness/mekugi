@@ -77,7 +77,11 @@ Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cm
 
 - `title({title})`: Set a short, specific title first, before starting work,
   when the task is clear; update if it changes. Threads have no default title.
-- `schedule_wakeup({ after?, at?, reason? })`: wake this thread once when idle, even after restart (pass exactly one of `after` like `30s`/`5m`/`24h`/`2d` or RFC 3339 `at`; optional `reason` label).
+- For long waits or future checks, call `schedule_wakeup` once and end the
+  turn instead of sleeping or looping on `wait_command`. Pass `after` (e.g.
+  `5m`) or RFC 3339 `at`. Include session IDs in `reason` to check them
+  with `tools.wait_command({session_ids})` in a new cell. The alarm resumes
+  the idle thread at the deadline, not on command exit.
 
 Only for optional next steps after finished or blocked work, end the final
 reply with a new line like:

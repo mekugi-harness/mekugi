@@ -191,7 +191,7 @@ pub fn validate_title_args(args: Value) -> Result<String, String> {
 pub fn schedule_wakeup_tool_spec() -> ToolSpec {
     ToolSpec::Function(ResponsesApiTool {
         name: "schedule_wakeup".to_string(),
-        description: r#"For a user-requested future check, schedule one wake-up instead of sleeping or polling. Use after: "5m" or at: an RFC 3339 timestamp with offset. Resumes this thread when idle, even after restart."#.to_string(),
+        description: r#"For a long wait or future check, schedule once and end the turn instead of sleeping, polling or looping on wait_command. Use after: "5m" or at: RFC 3339 with offset. Put session IDs in reason for later checks. Resumes this idle thread at the deadline, not on command exit."#.to_string(),
         strict: false,
         defer_loading: None,
         parameters: JsonSchema::object(

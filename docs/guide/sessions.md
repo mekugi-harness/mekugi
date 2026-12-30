@@ -23,8 +23,10 @@ rewind a remote conversation.
 
 For a one-time follow-up, ask the agent to check back later. For example,
 “Check the SSD metrics again in 24 hours and compare them with today.”
-The agent can set a wake-up in a saved main conversation. You can close
-the UI. The managed daemon needs to be running to act on it. If it was
+The agent can also schedule a check during a long wait. Finishing a
+background command early doesn't wake an idle conversation sooner.
+Wake-ups work in saved main conversations. You can close the UI.
+The managed daemon needs to be running to act on a wake-up. If it was
 offline, it checks overdue wake-ups at startup. The follow-up waits for
 the conversation to be idle and uses its existing permissions. Archiving
 the conversation cancels pending wake-ups. In the Web UI sidebar,
