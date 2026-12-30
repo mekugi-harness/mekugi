@@ -46,7 +46,7 @@ func setupImageConnector(t *testing.T, origin, machines string) {
 	}
 	bridge, err := acpbridge.New(acpbridge.Config{Agents: []acpbridge.AgentConfig{{
 		ID: "review", Label: "Antigravity", Kind: "agy", DefaultCwd: cwd,
-		Command: "node", Args: []string{fixture, path, "--gemini-dir", filepath.Join(dir, ".gemini")},
+		Command: "node", Args: []string{fixture, path, cwd, "--gemini-dir", filepath.Join(dir, ".gemini")},
 	}}})
 	if err != nil {
 		t.Fatal(err)

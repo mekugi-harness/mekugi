@@ -49,6 +49,11 @@ async (page) => {
   await page.getByRole("button", { name: "Open Proposal" }).click();
   await page.getByRole("dialog", { name: "Proposal" }).waitFor();
   await page.keyboard.press("Escape");
+  const mark = page.locator("#activity-details mark");
+  await page.getByRole("link", { name: "Source", exact: true }).click();
+  await mark.filter({ hasText: '"name": "Mekugi"' }).waitFor();
+  await page.locator('[data-file-link="manifest.webmanifest:4"]').click();
+  await mark.filter({ hasText: '"short_name": "Mekugi"' }).waitFor();
   await page.goto(base + "/?native#machine=demo&thread=native");
   await verify("Native", 64);
   await verify("View layout", 64);

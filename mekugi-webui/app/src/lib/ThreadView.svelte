@@ -455,8 +455,7 @@
 
   const fileWorkspace = $derived(session?.workspace);
   const commandFiles = $derived.by(() => {
-    if (acpStream) return undefined;
-    const active = stream;
+    const active = activeStream;
     const owner = machine;
     const thread = displayed;
     const workspace = fileWorkspace;
@@ -487,11 +486,14 @@
           if (paths.length === 32) break;
         }
         try {
-          const result = await owner.resource<{ paths: string[] }>(
-            "file",
-            { thread, body: { paths } },
-            { signal: lifetime.signal },
-          );
+          const result =
+            "file" in active
+              ? await active.file(paths, lifetime.signal)
+              : await owner.resource<{ paths: string[] }>(
+                  "file",
+                  { thread, body: { paths } },
+                  { signal: lifetime.signal },
+                );
           if (!lifetime.signal.aborted) {
             const found = new Set(result.paths);
             for (const path of paths) {
@@ -523,7 +525,7 @@
       }
     }
 
-    let unsubscribe: () => void;
+    let unsubscribe: (() => void) | undefined;
     function saved(path: string, sequence?: number) {
       const candidate = candidates.get(path);
       if (!candidate) return;
@@ -545,7 +547,7 @@
         for (const path of paths) if (!inFlight.has(path)) enqueue(path);
       },
       watch(path: string) {
-        if (!candidates.size) {
+        if (!candidates.size && "onSavedFile" in active) {
           unsubscribe = active.onSavedFile({
             needsCheck: () => missing.size > 0 || inFlight.size > 0,
             saved,
@@ -564,7 +566,7 @@
             paths.delete(path);
             missing.delete(path);
             if (!paths.size) candidates.delete(key);
-            if (!candidates.size) unsubscribe();
+            if (!candidates.size) unsubscribe?.();
           }
         };
       },
@@ -1359,6 +1361,7 @@
             />
           {:else if panel === "details" && (selectedEntry || selectedLink)}
             <DetailsPanel
+              {acpStream}
               entry={selectedEntry}
               link={selectedLink}
               thread={displayed}

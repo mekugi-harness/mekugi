@@ -16,6 +16,7 @@ const (
 	RPCPath              = "/api/control"
 	RPCSubprotocol       = "mekugi.control.v" + ProtocolVersion
 	ACPPath              = "/api/acp"
+	ACPFilePath          = "/api/acp/file"
 	ACPMarkdownImagePath = "/api/acp/markdown-image"
 	ACPFiguresPath       = "/api/acp/figures/"
 	ACPSubprotocol       = "mekugi.acp.v1"

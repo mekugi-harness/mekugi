@@ -270,7 +270,7 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.resource(w, r)
 		return
 	}
-	if r.URL.Path == controlapi.ACPMarkdownImagePath || strings.HasPrefix(r.URL.Path, controlapi.ACPFiguresPath) {
+	if r.URL.Path == controlapi.ACPFilePath || r.URL.Path == controlapi.ACPMarkdownImagePath || strings.HasPrefix(r.URL.Path, controlapi.ACPFiguresPath) {
 		if c.acp == nil {
 			http.NotFound(w, r)
 			return

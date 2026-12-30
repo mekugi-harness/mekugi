@@ -12,6 +12,8 @@ for await (const raw of createInterface({ input: process.stdin })) {
   } else {
     if (method === "session/load") {
       const text = [
+        "[Source](file://" + process.argv[3] + "/manifest.webmanifest#L3)",
+        "`manifest.webmanifest:4`",
         "![Proposal](" + process.argv[2] + ")",
         "![Workspace](icon-64.png)",
         "![Replay](" + process.argv[2].replace("btw-proposal.png", "demo.webm") + ")",

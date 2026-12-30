@@ -17,6 +17,7 @@
   import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
   import ReferenceSelection, { type SelectionActions } from "./ReferenceSelection.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import SourceDetails from "./SourceDetails.svelte";
   import { mcpToolEnvelope, streams } from "./stream.svelte";
   import { errorText } from "./transport";
@@ -27,6 +28,7 @@
     entry,
     link,
     machine,
+    acpStream,
     thread,
     onclose,
     selectionActions,
@@ -36,6 +38,7 @@
     entry?: Entry;
     link?: DetailLink;
     machine: Machine;
+    acpStream?: AcpStreamAdapter;
     thread: string;
     onclose: () => void;
     selectionActions?: SelectionActions;
@@ -82,7 +85,9 @@
     const id = thread;
     const ref = entry?.content;
     const fileKey =
-      target?.kind === "file" ? JSON.stringify([owner.id, id, target.path]) : undefined;
+      target?.kind === "file"
+        ? JSON.stringify([owner.id, acpStream?.agentId, id, acpStream?.workspace, target.path])
+        : undefined;
     const keepFile = fileKey !== undefined && fileKey === loadedFileKey && file !== undefined;
     snapshot = undefined;
     edit = undefined;
@@ -98,11 +103,13 @@
     const signal = getAbortSignal();
     const request =
       target?.kind === "file"
-        ? owner.resource<{ text: string }>(
-            "file",
-            { thread: id, body: { path: target.path } },
-            { signal },
-          )
+        ? acpStream
+          ? acpStream.file(target.path, signal)
+          : owner.resource<{ text: string }>(
+              "file",
+              { thread: id, body: { path: target.path } },
+              { signal },
+            )
         : target?.kind === "capture"
           ? streams.current.readEditDetails(target.itemId, signal, target.path)
           : retainedEdit && (entry?.editItemIds?.length || ref?.itemId)

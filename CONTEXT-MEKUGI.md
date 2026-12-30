@@ -96,7 +96,7 @@ Non-TUI Go owners under root `internal/`:
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/acpbridge` | Stdio ACP, `/api/acp`, local media and AGY dictation |
+| `internal/acpbridge` | Stdio ACP, `/api/acp`, file previews, local media and AGY dictation |
 | `internal/connector` | Remote admission, native relay, Gemini sync and speech |
 | `internal/gemini` | Bun: cookies, WebChannel, media and speech |
 | `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |

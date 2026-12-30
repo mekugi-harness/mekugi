@@ -108,7 +108,7 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 
 func (c *Connector) acpResource(w http.ResponseWriter, r *http.Request) {
 	method := http.MethodGet
-	if r.URL.Path == controlapi.ACPMarkdownImagePath {
+	if r.URL.Path == controlapi.ACPFilePath || r.URL.Path == controlapi.ACPMarkdownImagePath {
 		method = http.MethodPost
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
@@ -130,6 +130,10 @@ func (c *Connector) acpResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.URL.Path == controlapi.ACPFilePath {
+		c.acp.ServeFile(w, r.WithContext(ctx))
+		return
+	}
 	if r.URL.Path == controlapi.ACPMarkdownImagePath {
 		c.acp.ServeMarkdownImage(w, r.WithContext(ctx))
 		return

@@ -871,6 +871,37 @@ export class AcpConnector {
     });
   }
 
+  #postResource(kind: "file" | "markdown-image", body: URLSearchParams, signal: AbortSignal) {
+    return fetch(`${this.endpoint}/api/acp/${kind}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.#token}` },
+      body,
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.any([signal, this.#lifetime.signal]),
+    });
+  }
+
+  async fetchFile(
+    agentId: string,
+    sessionId: string,
+    paths: string | string[],
+    signal: AbortSignal,
+  ) {
+    const body = new URLSearchParams({ agentId, sessionId });
+    if (typeof paths === "string") body.set("path", paths);
+    else for (const path of paths) body.append("paths", path);
+    const response = await this.#postResource("file", body, signal);
+    if (!response.ok)
+      throw new Error(
+        response.status === 422
+          ? "Preview requires a UTF-8 text file up to 8 MiB."
+          : "The requested file is unavailable.",
+      );
+    return response.json();
+  }
+
   async fetchMarkdownImage(
     agentId: string,
     sessionId: string,
@@ -879,15 +910,11 @@ export class AcpConnector {
   ): Promise<Blob> {
     // ACP has no retained remote copies. Never fetch a transcript URL directly.
     if (/^https?:\/\//i.test(path)) throw new Error("No saved image.");
-    const response = await fetch(`${this.endpoint}/api/acp/markdown-image`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${this.#token}` },
-      body: new URLSearchParams({ agentId, sessionId, path }),
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.any([signal, this.#lifetime.signal]),
-    });
+    const response = await this.#postResource(
+      "markdown-image",
+      new URLSearchParams({ agentId, sessionId, path }),
+      signal,
+    );
     if (!response.ok) throw new Error("Image unavailable.");
     return response.blob();
   }

@@ -533,6 +533,14 @@ export class AcpStreamAdapter extends AcpThreadActions {
     return undefined;
   }
 
+  file(path: string, signal: AbortSignal): Promise<{ text: string }>;
+  file(paths: string[], signal: AbortSignal): Promise<{ paths: string[] }>;
+  async file(paths: string | string[], signal: AbortSignal) {
+    const state = this.machineState;
+    if (!state) throw new Error("The file's machine is disconnected.");
+    return state.file(this.agentId, this.threadId, paths, signal);
+  }
+
   async markdownImage(
     path: string,
     _itemId: string | undefined,

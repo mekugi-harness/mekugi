@@ -34,12 +34,12 @@ func (b *Bridge) ServeMarkdownImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !serveLocalImage(w, imageRoot(cfg, key.sessionID, cwd, path), path) {
+	if !serveLocalImage(w, resourceRoot(cfg, key.sessionID, cwd, path), path) {
 		http.NotFound(w, r)
 	}
 }
 
-func imageRoot(cfg AgentConfig, sessionID, cwd, path string) string {
+func resourceRoot(cfg AgentConfig, sessionID, cwd, path string) string {
 	if cfg.Kind != "agy" || !filepath.IsAbs(path) {
 		return cwd
 	}
@@ -178,30 +178,8 @@ func mentionsImage(messages []string, path string) bool {
 }
 
 func serveLocalImage(w http.ResponseWriter, dir, path string) bool {
-	if !filepath.IsAbs(dir) {
-		return false
-	}
-	if filepath.IsAbs(path) {
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return false
-		}
-		path = rel
-	}
-	if !filepath.IsLocal(path) {
-		return false
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return false
-	}
-	defer root.Close()
-	info, err := root.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxMarkdownImage {
-		return false
-	}
-	f, err := root.Open(path)
-	if err != nil {
+	f := openLocalResource(dir, path, maxMarkdownImage)
+	if f == nil {
 		return false
 	}
 	defer f.Close()

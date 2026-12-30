@@ -150,9 +150,14 @@ Select a local video link to open the player in a dialog. Playback
 depends on your browser's codec support. In Codex sessions, links to
 files in `SESSION_TMP` work alongside workspace links.
 
+In ACP sessions, select a workspace file link to preview UTF-8 text
+up to 8 MiB in Details. Relative paths use the session workspace.
+Antigravity also supports absolute paths in the current conversation's
+brain directory. Links such as `src/main.go#L12` highlight the cited line.
+
 In ACP sessions, local images and videos must still exist in the workspace
 or the current Antigravity conversation's brain directory. Remote media
-remain links. ACP previews are limited to 20 MiB each. The browser
+remain links. ACP media previews are limited to 20 MiB each. The browser
 never loads remote media directly.
 
 In Codex sessions, the execution machine can fetch public HTTP(S)

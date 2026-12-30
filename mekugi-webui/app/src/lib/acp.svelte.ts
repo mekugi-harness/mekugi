@@ -1751,6 +1751,10 @@ export class AcpMachineState {
     }
   }
 
+  file(agentId: string, sessionId: string, paths: string | string[], signal: AbortSignal) {
+    return this.#connector.fetchFile(agentId, sessionId, paths, signal);
+  }
+
   markdownImage(agentId: string, sessionId: string, path: string, signal: AbortSignal) {
     return this.#connector.fetchMarkdownImage(agentId, sessionId, path, signal);
   }
