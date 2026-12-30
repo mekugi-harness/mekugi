@@ -69,6 +69,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   assets-only Go host. In `app/src/lib/`, `hub.svelte.ts` owns machine connections and lists,
   `NewThread.svelte` selects profiles from the native `profile/list` catalog,
   `view.svelte.ts` owns target navigation and `Workbench.svelte` renders the selected machine.
+  Under `app/src/lib/`, `Markdown.svelte` renders run citations,
+  `inline-details.ts` shares the command and excerpt limits, and
+  `detail-link.ts` resolves line ranges for quotes and Details.
   `mekugi-webui/AGENTS.md` owns WebUI invariants, gotchas, and render verification.
 
 ## Application owners (`mekugi-tui/apps/mekugi/internal/`)

@@ -22,6 +22,13 @@
   Stop allows immediate preview edits and inserts the reconciled final
   text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.
+- Show cited command output automatically in assistant replies as a
+  copyable code block. Apply the command row's inline limits to the
+  script plus the cited lines (or all output for an unranged link).
+  Only quote results the server confirms passed completion review.
+  Leave long, unverified or unavailable results as links. Opening the
+  block or link shows the full command in Details with the cited lines
+  highlighted.
 - Render compiled assistant views inline. Keep controls local to the
   displayed block as text streams. Render option previews without actions.
 - Show “Hook running” above the composer while a hook is running in the
