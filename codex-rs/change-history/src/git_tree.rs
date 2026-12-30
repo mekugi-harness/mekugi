@@ -1,6 +1,7 @@
 //! Executor-local, private Git index for comparing two shell invocation endpoints.
 //! The session owns the object database. Nothing updates refs, runs maintenance,
 //! or prunes its immutable trees while shell invocations can still compare them.
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsStr;
@@ -15,9 +16,10 @@ use std::process::Command;
 use std::process::Output;
 use std::process::Stdio;
 
+use crate::CapturedEvidence;
 use crate::ChangeHistoryStore;
-use crate::FileEvidence;
 use crate::exclusions::EvidenceExclusions;
+use crate::model::ShellRoot;
 
 mod checkout;
 mod compare;
@@ -28,7 +30,9 @@ pub use checkout::GitActivity;
 /// One immutable private tree with eligibility rules and optional Git metadata.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GitSnapshot {
-    identity: crate::model::CheckoutIdentity,
+    identity: ShellRoot,
+    administration: BTreeSet<PathBuf>,
+    nested: BTreeMap<PathBuf, ShellRoot>,
     token: String,
     activity: GitActivity,
     checkouts: checkout::Checkouts,
@@ -37,39 +41,72 @@ pub struct GitSnapshot {
 #[cfg(test)]
 mod git_tree_tests;
 
+impl GitSnapshot {
+    /// Reject replacement before refreshing the private index, not only
+    /// when deciding whether to publish its contents.
+    pub fn verify_root(&self, root: &Path) -> io::Result<()> {
+        if self.identity != ShellRoot::read(root)? {
+            return Err(invalid(
+                "shell directory or checkout replaced during command",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Keep checkout-relative labels for display and path filters even
+    /// when the private index covers just one nested directory.
+    pub fn workspace_root<'a>(&'a self, launch: &'a Path) -> &'a Path {
+        self.identity.rules_root(launch)
+    }
+}
+
 pub struct GitWorkspace;
 
 impl GitWorkspace {
-    /// Resolve the command's actual checkout. Never infer a whole home or filesystem root.
-    pub fn discover(start: &Path) -> io::Result<Option<PathBuf>> {
+    /// Pin the launch directory itself. Do not inventory Git administration
+    /// data, the entire home or temp tree, or a filesystem root.
+    pub fn discover(start: &Path, private_dirs: &[&Path]) -> io::Result<Option<PathBuf>> {
         let start = start.canonicalize()?;
-        let result = git(&start)
-            .args(["rev-parse", "--show-toplevel"])
-            .output()?;
-        if !result.status.success() {
-            let message = String::from_utf8_lossy(&result.stderr);
-            if message.starts_with("fatal: not a git repository")
-                || message.starts_with("fatal: this operation must be run in a work tree")
-            {
-                return Ok(None);
-            }
-            return Err(git_error(&result));
-        }
-        let path = result
-            .stdout
-            .strip_suffix(b"\n")
-            .ok_or_else(|| invalid("missing Git root"))?;
-        let top = path_from_git(path)?.canonicalize()?;
-        if top != start
-            && (top.parent().is_none()
-                || env::home_dir()
-                    .and_then(|home| home.canonicalize().ok())
-                    .as_ref()
-                    == Some(&top))
+        if start.parent().is_none()
+            || start.iter().any(|part| part == ".git")
+            || [
+                env::home_dir(),
+                Some(env::temp_dir()),
+                #[cfg(unix)]
+                Some(PathBuf::from("/tmp")),
+                #[cfg(unix)]
+                Some(PathBuf::from("/var/tmp")),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.canonicalize().ok())
+            .any(|path| path.starts_with(&start))
         {
             return Ok(None);
         }
-        Ok(Some(top))
+        for dir in private_dirs {
+            // History can be created lazily under a symlinked CODEX_HOME.
+            // Resolve the existing prefix before comparing either direction.
+            let mut prefix = *dir;
+            let resolved = loop {
+                match prefix.canonicalize() {
+                    Ok(path) => {
+                        break path.join(dir.strip_prefix(prefix).map_err(io::Error::other)?);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                        prefix = prefix.parent().ok_or(err)?;
+                    }
+                    Err(err) => return Err(err),
+                }
+            };
+            if resolved.starts_with(&start) || start.starts_with(&resolved) {
+                return Ok(None);
+            }
+        }
+        if inside_git_directory(&start)? {
+            return Ok(None);
+        }
+        Ok(Some(start))
     }
 
     /// Refresh the private index and pin its tree and eligibility rules to this
@@ -80,7 +117,6 @@ impl GitWorkspace {
         readable: impl Fn(&Path) -> bool,
         activity: GitActivity,
     ) -> io::Result<GitSnapshot> {
-        let identity = crate::model::CheckoutIdentity::read(root)?;
         fs::create_dir_all(private)?;
         let lock = File::options()
             .create(true)
@@ -96,15 +132,37 @@ impl GitWorkspace {
                     .arg(&repo),
             )?;
         }
-        let mut exclusions = EvidenceExclusions::new(vec![root.to_owned()]);
+        let identity = ShellRoot::read(root)?;
+        let mut exclusions = EvidenceExclusions::new(vec![identity.rules_root(root).to_owned()]);
         let mut paths = BTreeSet::new();
         let mut special_paths = BTreeSet::new();
-        let mut directories = vec![root.to_owned()];
+        let mut administration = BTreeSet::new();
+        let mut nested = BTreeMap::new();
+        let mut directories = Vec::new();
+        if !exclusions.ignored_with(root, true, &readable)? {
+            directories.push(root.to_owned());
+        }
         while let Some(directory) = directories.pop() {
             require_read(&readable, &directory)?;
+            // Bare stores need not be named .git. Probe only plausible
+            // Git directories, before opening any payload or ignore files.
+            if fs::symlink_metadata(directory.join("HEAD")).is_ok()
+                && inside_git_directory(&directory)?
+            {
+                administration.insert(
+                    directory
+                        .strip_prefix(root)
+                        .map_err(io::Error::other)?
+                        .to_owned(),
+                );
+                continue;
+            }
             for entry in fs::read_dir(&directory)? {
                 let entry = entry?;
                 if entry.file_name() == ".git" {
+                    if directory != root {
+                        nested.insert(directory.clone(), ShellRoot::read(&directory)?);
+                    }
                     continue;
                 }
                 let absolute = entry.path();
@@ -177,10 +235,18 @@ impl GitWorkspace {
                 .args(["hash-object", "-w", "--stdin", "--no-filters"])
                 .stdin(rules),
         )?)?;
+        let directories = identity
+            .in_checkout()
+            .then_some(root)
+            .into_iter()
+            .chain(nested.keys().map(PathBuf::as_path));
+        let checkouts = checkout::Checkouts::capture(root, directories, &activity, &readable);
         Ok(GitSnapshot {
             identity,
             token: format!("{tree}:{rules}"),
-            checkouts: checkout::Checkouts::capture(root, &activity, &readable),
+            administration,
+            nested,
+            checkouts,
             activity,
         })
     }
@@ -192,13 +258,46 @@ impl GitWorkspace {
         before: &GitSnapshot,
         after: &GitSnapshot,
         store: &ChangeHistoryStore,
-    ) -> io::Result<Vec<FileEvidence>> {
-        if before.identity != after.identity
-            || after.identity != crate::model::CheckoutIdentity::read(root)?
-        {
-            return Err(invalid("checkout replaced during command"));
+    ) -> io::Result<CapturedEvidence> {
+        if before.identity != after.identity {
+            return Err(invalid(
+                "shell directory or checkout replaced during command",
+            ));
         }
-        compare::compare(root, private, before, after, store)
+        let files = compare::compare(root, private, before, after, store)?;
+        let mut evidence = CapturedEvidence::new(files, None, Vec::new());
+        after.verify_root(root)?;
+        // A moved checkout may no longer be visible at publication. Keep
+        // the original boundary on just its files, not on sibling edits.
+        if !before.nested.is_empty() {
+            for file in &evidence.files {
+                for dir in file.abs_path.ancestors().skip(1) {
+                    if let Some(pin) = before.nested.get(dir) {
+                        evidence
+                            .shell_roots
+                            .entry(dir.to_owned())
+                            .or_insert_with(|| pin.clone());
+                    }
+                }
+            }
+        }
+        evidence
+            .shell_roots
+            .insert(root.to_owned(), before.identity.clone());
+        Ok(evidence)
+    }
+}
+
+fn inside_git_directory(path: &Path) -> io::Result<bool> {
+    let result = git(path)
+        .args(["rev-parse", "--is-inside-git-dir"])
+        .output()?;
+    if result.status.success() {
+        Ok(result.stdout == b"true\n")
+    } else if result.stderr.starts_with(b"fatal: not a git repository") {
+        Ok(false)
+    } else {
+        Err(git_error(&result))
     }
 }
 

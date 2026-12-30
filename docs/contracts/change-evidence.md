@@ -189,18 +189,29 @@ change or a usable rewind.
 
 ### Agent shell runs
 
-Ask Git for the checkout containing each command's effective launch cwd,
-including an explicit `workdir`. Pin that root for both endpoints. Normal
-checkouts, checked-out submodules and linked worktrees qualify. Never
-infer the entire home directory or filesystem root from a subdirectory.
-Outside a qualifying tree run normally without shell evidence. A shell
-`cd` never retargets an interval. A thread `cd(path)` changes subsequent
-defaults only, requires idle commands and cells, and works after edits.
+Pin each command's canonical launch cwd, including an explicit `workdir`,
+for both endpoints. Never widen to a containing checkout. Plain directories,
+worktrees and subdirectories qualify. Skip filesystem roots, home and temp
+roots and their ancestors, Git administration directories and roots that
+overlap session scratch or change history. Run commands even when capture
+is unavailable. A shell `cd` never retargets an interval. Thread `cd(path)`
+changes subsequent defaults only, requires idle commands and cells, and
+works after edits.
 
-Retain absolute file targets and checkout identities for published edits.
-Reject undo or reapply against a vanished or replaced checkout before
-writing. Older records without checkout evidence remain readable but
-cannot authorize writes. A directory change never rebases a target.
+Retain the launch directory's identity alongside absolute file targets and
+applicable checkout identities. Before undo or reapply, reject a missing
+or replaced directory or checkout, even if file bytes match. Preserve the
+checkout checks on existing records. Legacy records without checkout
+evidence remain readable but cannot authorize writes. A directory change
+never rebases a target. Revert and apply records carry forward the pins
+for the selected paths, including selections spanning multiple roots.
+If a nested checkout is removed or replaced during a command, keep the
+diff but reject writes to its paths. Unrelated paths remain reversible.
+Older readers ignore these pins. Use a current reader for undo and reapply.
+
+Keep path labels and filters relative to the checkout where available,
+or to the launch directory elsewhere. A filtered mutation must not write
+different targets sharing an ambiguous relative name.
 
 Use Git's index and object store privately, outside the workspace. Keep
 the user's index, objects, refs and configuration untouched. Select the
@@ -224,6 +235,8 @@ Capture the two endpoints as follows.
    private store, but index refresh and tree creation must be serialized
    together. Each run retains its own before-tree until publication.
 
+In a checkout, inherit ignore rules from the checkout down to the launch
+directory without scanning sibling paths. Otherwise start at launch cwd.
 Use only workspace `.ignore` and `.gitignore` files for shell evidence
 exclusions, not `.git/info/exclude` or a user's global excludes file. A
 linked rules file must resolve to a readable file inside the workspace; if
@@ -241,8 +254,10 @@ Include eligible working files inside nested checkouts and initialized
 submodules. Keep parent exclusions in force across checkout boundaries
 and also apply nested ignore files. A parent `build/` exclusion still
 excludes a nested checkout's tracked `build/gen.go`. Skip Git
-administration files and directories. Feed the individual paths to the
-same private index, relative to the command checkout. A gitlink alone would
+administration files and directories, including nested bare repositories.
+Use the checkouts encountered in the scan to verify Git transitions even
+when the launch directory is outside Git. Feed the individual paths to
+the same private index relative to the launch cwd. A gitlink alone would
 miss a dirty file when the submodule commit stays unchanged. Rewind the
 recorded file change without resetting the checkout or moving its HEAD.
 The comparison records file contents, executable bits and symlink

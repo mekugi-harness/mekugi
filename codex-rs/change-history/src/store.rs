@@ -270,6 +270,7 @@ impl ChangeHistoryStore {
         let mut index = self.read_index_locked()?;
 
         let CapturedEvidence {
+            shell_roots,
             checkouts,
             files,
             incomplete,
@@ -310,6 +311,7 @@ impl ChangeHistoryStore {
                 .ok()
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok()),
             metadata,
+            shell_roots,
             checkouts,
             files,
             incomplete,

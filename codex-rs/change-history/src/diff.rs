@@ -539,6 +539,7 @@ fn captured_file_transition(
         started_at_ms: record.started_at_ms,
         recorded_at_ms: record.recorded_at_ms,
         metadata: record.metadata.clone(),
+        shell_roots: Default::default(),
         checkouts: Default::default(),
         files: files.iter().map(|file| (*file).clone()).collect(),
     };

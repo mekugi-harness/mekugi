@@ -1559,6 +1559,53 @@ fn allow_managed_hooks_only_keeps_managed_requirement_and_config_layer_hooks() {
     assert!(discovered.hook_entries.iter().all(|entry| entry.is_managed));
 }
 
+#[tokio::test]
+async fn deleted_cwd_fallback_cannot_activate_a_project_hook() -> anyhow::Result<()> {
+    let temp = tempdir()?;
+    let root = AbsolutePathBuf::try_from(temp.path())?;
+    let stack = ConfigLayerStack::new(
+        vec![ConfigLayerEntry::new(
+            ConfigLayerSource::Project {
+                dot_codex_folder: root.join(".codex"),
+            },
+            config_toml_with_pre_tool_use("./hook"),
+        )],
+        ConfigRequirements::default(),
+        ConfigRequirementsToml::default(),
+    )?;
+    let (hooks, _receiver) = crate::Hooks::new(
+        crate::HooksConfig {
+            feature_enabled: true,
+            bypass_hook_trust: true,
+            config_layer_stack: Some(stack),
+            ..Default::default()
+        },
+        ThreadId::new(),
+        mcp_executor(),
+    )?;
+    let mut hooks = hooks.bind_project_cwd(root.as_path());
+    let event = HookEventName::PreToolUse;
+    assert_eq!(
+        hooks.execution_mode_for_event(event),
+        Some(HookExecutionMode::Sync)
+    );
+    let mut fallback = hooks.clone();
+    let mut tool = Some(PathUri::from_abs_path(&root));
+    assert_eq!(
+        fallback
+            .resolve_local_cwd(root.join("gone"), &mut tool)
+            .await,
+        root
+    );
+    assert_eq!(fallback.execution_mode_for_event(event), None);
+    assert_eq!(hooks.resolve_local_cwd(root.clone(), &mut None).await, root);
+    assert_eq!(
+        hooks.execution_mode_for_event(event),
+        Some(HookExecutionMode::Sync)
+    );
+    Ok(())
+}
+
 #[test]
 fn discovers_hooks_from_json_and_toml_in_the_same_layer() {
     let temp = tempdir().expect("create temp dir");

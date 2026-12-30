@@ -29,10 +29,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        let fixture = Self::plain();
+        git_in(&fixture.root, &["init", "--template=", "-q"]);
+        fixture
+    }
+
+    fn plain() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path().join("repo");
+        let root = dir.path().canonicalize().unwrap().join("repo");
         fs::create_dir(&root).expect("create worktree");
-        git_in(&root, &["init", "--template=", "-q"]);
         Self {
             root,
             private: dir.path().join("private"),
@@ -52,6 +57,7 @@ impl Fixture {
     fn compare(&self, before: &GitSnapshot, after: &GitSnapshot) -> Vec<FileEvidence> {
         GitWorkspace::compare(&self.root, &self.private, before, after, &self.store)
             .expect("compare")
+            .files
     }
 
     fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
@@ -80,32 +86,50 @@ fn git_in(root: &Path, args: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn discovers_nearest_worktree_root() {
+fn pins_launch_directory_without_scanning_git_metadata_or_broad_roots() {
     let f = Fixture::new();
     let root = f.root.canonicalize().expect("resolve");
     assert_eq!(
-        GitWorkspace::discover(&root).expect("discover"),
+        GitWorkspace::discover(&root, &[]).expect("discover"),
         Some(root.clone())
     );
     let child = root.join("child");
     fs::create_dir(&child).expect("child");
     assert_eq!(
-        GitWorkspace::discover(&child).expect("subdir"),
-        Some(root.clone())
+        GitWorkspace::discover(&child, &[]).expect("subdir"),
+        Some(child.clone())
     );
     assert_eq!(
-        GitWorkspace::discover(f._dir.path()).expect("non-repository"),
+        GitWorkspace::discover(f._dir.path(), &[]).expect("non-repository"),
+        Some(f._dir.path().canonicalize().unwrap())
+    );
+    assert_eq!(
+        GitWorkspace::discover(&root.join(".git"), &[]).unwrap(),
         None
     );
+    assert_eq!(
+        GitWorkspace::discover(&std::env::temp_dir(), &[]).unwrap(),
+        None
+    );
+    assert_eq!(
+        GitWorkspace::discover(root.ancestors().last().unwrap(), &[]).unwrap(),
+        None
+    );
+    #[cfg(unix)]
+    for dir in [Path::new("/tmp"), Path::new("/var/tmp")] {
+        if dir.is_dir() {
+            assert_eq!(GitWorkspace::discover(dir, &[]).unwrap(), None);
+        }
+    }
     let bare = f._dir.path().join("bare");
     git_in(f._dir.path(), &["init", "--bare", "--template=", "bare"]);
-    assert_eq!(GitWorkspace::discover(&bare).expect("bare"), None);
+    assert_eq!(GitWorkspace::discover(&bare, &[]).expect("bare"), None);
 
     git_in(&root, &["commit", "--allow-empty", "-m", "initial"]);
     git_in(&root, &["worktree", "add", "--detach", "../linked"]);
     let linked = f._dir.path().join("linked").canonicalize().expect("linked");
     assert_eq!(
-        GitWorkspace::discover(&linked).expect("linked root"),
+        GitWorkspace::discover(&linked, &[]).expect("linked root"),
         Some(linked)
     );
     git_in(
@@ -117,9 +141,213 @@ fn discovers_nearest_worktree_root() {
         ],
     );
     assert_eq!(
-        GitWorkspace::discover(&child).expect("submodule-style gitfile"),
+        GitWorkspace::discover(&child, &[]).expect("submodule-style gitfile"),
         Some(child)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn private_history_under_a_symlinked_home_is_not_a_capture_root() {
+    let f = Fixture::new();
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let history = alias.join("change-history/session");
+    assert_eq!(GitWorkspace::discover(&f.root, &[&history]).unwrap(), None);
+    fs::create_dir_all(history.join("blobs")).unwrap();
+    assert_eq!(
+        GitWorkspace::discover(&history.join("blobs"), &[&history]).unwrap(),
+        None
+    );
+    assert_eq!(GitWorkspace::discover(&f.root, &[&history]).unwrap(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_launch_is_rejected_before_indexing() {
+    let f = Fixture::plain();
+    f.write("local", "original");
+    f.snapshot();
+    let other = f._dir.path().join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("private"), "do not index").unwrap();
+    fs::rename(&f.root, f._dir.path().join("saved")).unwrap();
+    std::os::unix::fs::symlink(other, &f.root).unwrap();
+    let after = GitWorkspace::snapshot(&f.root, &f.private, |_| true, GitActivity::default());
+    assert_eq!(
+        git_in(&f.private.join("index.git"), &["ls-files"]),
+        b"local\n"
+    );
+    assert!(after.is_err());
+}
+
+#[test]
+fn bare_git_data_under_plain_launch_is_not_an_edit() {
+    let f = Fixture::plain();
+    let before = f.snapshot();
+    git_in(&f.root, &["init", "--bare", "--template=", "mirror"]);
+    f.write("authored", "write");
+    let mirror = f.root.join("mirror");
+    let after = GitWorkspace::snapshot(
+        &f.root,
+        &f.private,
+        |path| path == mirror || !path.starts_with(&mirror),
+        GitActivity::default(),
+    )
+    .expect("do not inventory Git administration files");
+    let files = f.compare(&before, &after);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].rel_path, "authored");
+}
+
+#[test]
+fn plain_launch_recognizes_nested_switch_and_restore() {
+    let f = Fixture::plain();
+    git_in(&f.root, &["init", "--template=", "-b", "one", "nested"]);
+    let nested = f.root.join("nested");
+    f.write("nested/tracked", "base");
+    git_in(&nested, &["add", "tracked"]);
+    git_in(&nested, &["commit", "-m", "first"]);
+    git_in(&nested, &["switch", "-c", "two"]);
+    f.write("nested/tracked", "next");
+    git_in(&nested, &["commit", "-am", "second"]);
+    let activity = GitActivity {
+        update: true,
+        ..Default::default()
+    };
+    let before = f.capture(activity.clone());
+    git_in(&f.root, &["-C", "nested", "switch", "one"]);
+    f.write("nested/untracked", "authored");
+    let files = f.compare(&before, &f.capture(activity));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].rel_path, "nested/untracked");
+
+    f.write("nested/tracked", "dirty");
+    let activity = GitActivity {
+        standalone: Some((GitAction::Restore, nested)),
+        ..Default::default()
+    };
+    let before = f.capture(activity.clone());
+    git_in(&f.root, &["-C", "nested", "restore", "tracked"]);
+    assert!(f.compare(&before, &f.capture(activity)).is_empty());
+}
+
+#[test]
+fn plain_launch_excludes_its_only_linked_worktree_transition() {
+    let f = Fixture::plain();
+    let source = f._dir.path().join("outside");
+    git_in(f._dir.path(), &["init", "--template=", "outside"]);
+    fs::write(source.join("tracked"), "committed").unwrap();
+    git_in(&source, &["add", "."]);
+    git_in(&source, &["commit", "-m", "base"]);
+    let activity = GitActivity {
+        worktrees: true,
+        ..Default::default()
+    };
+    let before = f.capture(activity.clone());
+    git_in(&source, &["worktree", "add", "--detach", "../repo/task"]);
+    let added = f.capture(activity.clone());
+    assert!(f.compare(&before, &added).is_empty());
+    git_in(&source, &["worktree", "remove", "../repo/task"]);
+    assert!(f.compare(&added, &f.capture(activity)).is_empty());
+}
+
+#[test]
+fn shell_diff_survives_nested_checkout_replacement_but_undo_cannot_cross_it() {
+    let f = Fixture::plain();
+    for dir in ["removed", "replaced"] {
+        git_in(&f.root, &["init", "--template=", dir]);
+        f.write(&format!("{dir}/file"), "old");
+    }
+    let before = f.snapshot();
+    for dir in ["removed", "replaced"] {
+        fs::rename(f.root.join(dir), f._dir.path().join(dir)).unwrap();
+    }
+    git_in(&f.root, &["init", "--template=", "replaced"]);
+    f.write("replaced/file", "different");
+    f.write("neighbor", "authored");
+    let evidence =
+        GitWorkspace::compare(&f.root, &f.private, &before, &f.snapshot(), &f.store).unwrap();
+    let record = f
+        .store
+        .record_captured(
+            crate::ChangeMetadata {
+                thread_id: "t1".into(),
+                session_id: "s1".into(),
+                turn_id: "turn".into(),
+                call_id: "shell".into(),
+                author: None,
+                source_kind: crate::ChangeSourceKind::GitShell,
+                workspace_root: f.root.clone(),
+                created_at: 1,
+                exit_code: Some(0),
+                summary: None,
+            },
+            evidence,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        crate::compose_diff(&f.store, std::slice::from_ref(&record), &[])
+            .unwrap()
+            .len(),
+        3
+    );
+    let undo = |path: &str| {
+        f.store.mutate_workspace(
+            crate::MutationDirection::Revert,
+            std::slice::from_ref(&record.id),
+            &[path.into()],
+            "t1",
+            "s1",
+        )
+    };
+    for path in ["replaced/file", "removed/file"] {
+        assert!(matches!(
+            undo(path),
+            Err(crate::ChangeHistoryError::DriftConflict { .. })
+        ));
+    }
+    undo("neighbor").unwrap();
+    assert!(!f.root.join("neighbor").exists());
+    assert!(!f.root.join("removed").exists());
+    assert_eq!(
+        fs::read(f.root.join("replaced/file")).unwrap(),
+        b"different"
+    );
+}
+
+#[test]
+fn nested_launch_respects_parent_rules_and_projects_git_transitions() {
+    let mut f = Fixture::new();
+    f.write(".gitignore", "/child/private\n");
+    f.write(".ignore", "/child/cache\n");
+    fs::create_dir(f.root.join("child")).unwrap();
+    f.write("child/tracked", "base");
+    f.write("tracked", "sibling");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "first"]);
+    f.root = f.root.join("child");
+    let activity = GitActivity {
+        update: true,
+        ..Default::default()
+    };
+    let before = f.capture(activity.clone());
+    f.write("tracked", "next");
+    git_in(&f.root, &["commit", "-am", "second"]);
+    f.write("private", "hidden");
+    f.write("cache", "hidden");
+    f.write("real", "untracked");
+    let after = GitWorkspace::snapshot(
+        &f.root,
+        &f.private,
+        |p| !p.ends_with("private") && !p.ends_with("cache"),
+        activity,
+    )
+    .unwrap();
+    let files = f.compare(&before, &after);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].rel_path, "child/real");
 }
 
 #[test]

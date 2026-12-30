@@ -13,7 +13,14 @@ else text(run);
 The next step uses the new directory for relative files, shell commands,
 instructions and skills. The same thread moves in the sidebar and resumes
 there. Paths can be relative or absolute. Return with another `cd` even
-after edits, before removing a worktree.
+after edits. To remove the current worktree, run `cd(mainPath)` in one
+cell and remove the worktree in the next. That way, commands and hooks
+already run from the surviving checkout.
+
+If a command removes the current directory before the switch commits,
+local tool hooks use the command's surviving `workdir` or the nearest
+existing parent. Project hooks never run from a fallback directory.
+A relative `cd('../..')` can still return from a removed worktree.
 
 Finish pending cells and commands first. The thread needs one local
 environment it controls. A failed or cancelled cell doesn't move it.
@@ -121,12 +128,25 @@ queries can exceed the shared 30-second deadline.
 
 ## Captured changes
 
-Filesystem edits can produce change IDs even outside Git. To capture agent
-**shell** changes too, run commands inside a Git worktree. Mekugi compares
-the checkout containing the command's starting directory, including an
-explicit `workdir`. A shell `cd` doesn't retarget that comparison.
-Undo targets the original paths and stops if a recorded checkout is gone
-or has been replaced.
+Both filesystem edits and agent shell commands can produce change IDs
+without a Git checkout. Each command compares only the directory it starts
+in and its descendants. For example, with `workdir: "src"`, writing
+`main.rs` counts but writing `../README.md` does not. A shell `cd` doesn't
+move the comparison. A successful cell's `cd(path)` changes the default
+for later commands.
+
+Shell capture uses the Git executable but creates no `.git` in your
+directory. It skips broad roots such as your home and the system temp
+directory, Git metadata and Mekugi's own session storage. Undo and reapply
+use the original paths and stop if the recorded starting directory or
+checkout is gone or has been replaced. You can still view the diff and
+undo unaffected paths separately. Use the current version for undo and
+reapply: older versions don't check the starting directory.
+
+In a Git checkout, `mchanges` paths stay relative to the checkout root.
+Elsewhere they're relative to the command's starting directory. If a
+path filter matches the same name in multiple projects, narrow the range
+of change IDs before applying or reverting.
 
 For example, if the agent runs a formatter, Mekugi compares eligible files
 at launch and confirmed exit, including dirty and untracked files. Its

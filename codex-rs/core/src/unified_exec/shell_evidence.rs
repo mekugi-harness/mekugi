@@ -85,17 +85,17 @@ struct Root {
 }
 
 impl Root {
-    fn discover(cwd: &PathUri, session: SessionId) -> Option<Self> {
+    fn discover(cwd: &PathUri, session: SessionId, history: &Path) -> Option<Self> {
         use sha1::{Digest, Sha1};
         let cwd = cwd.to_abs_path().ok()?;
-        let workspace = GitWorkspace::discover(cwd.as_path()).unwrap_or_else(|err| {
-            tracing::warn!(%err, "could not identify Git evidence root");
-            None
-        })?;
+        let scratch = crate::exec_env::session_tmp_path(session);
+        let workspace = GitWorkspace::discover(cwd.as_path(), &[&scratch, history])
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "could not identify shell evidence root");
+                None
+            })?;
         let key = Sha1::digest(workspace.as_os_str().as_encoded_bytes());
-        let private = crate::exec_env::session_tmp_path(session)
-            .join("shell-index")
-            .join(format!("{key:x}"));
+        let private = scratch.join("shell-index").join(format!("{key:x}"));
         Some(Self { workspace, private })
     }
 }
@@ -110,7 +110,8 @@ impl ShellChangeWatch {
         let cwd = request.prepared.cwd.clone();
         let session = context.session.session_id();
         let (before_stamp, root) = tokio::task::spawn_blocking(move || {
-            (index_stamp(&stamp_dir), Root::discover(&cwd, session))
+            let root = Root::discover(&cwd, session, &stamp_dir);
+            (index_stamp(&stamp_dir), root)
         })
         .await
         .unwrap_or_default();
@@ -221,14 +222,17 @@ impl ShellInterval {
         exit_code: Option<i32>,
     ) -> Result<Option<ChangeRecord>, codex_change_history::ChangeHistoryError> {
         self.operation.metadata.exit_code = exit_code;
-        let files = (|| {
+        let evidence = (|| {
             if exit_code.is_none() {
                 return Err(io::Error::other("shell exit was not confirmed"));
             }
             let before = self.before?;
+            self.operation.metadata.workspace_root =
+                before.workspace_root(&self.root.workspace).to_owned();
+            before.verify_root(&self.root.workspace)?;
             let after = self.root.snapshot(&self.sandbox, self.activity)?;
             if before == after {
-                return Ok(Vec::new());
+                return Ok(CapturedEvidence::default());
             }
             let store =
                 ChangeHistoryStore::open(&self.operation.store_dir).map_err(io::Error::other)?;
@@ -240,10 +244,8 @@ impl ShellInterval {
                 &store,
             )
         })();
-        let evidence = match files {
-            Ok(files) => CapturedEvidence::new(files, None, Vec::new()),
-            Err(err) => CapturedEvidence::new(Vec::new(), Some(err.to_string()), Vec::new()),
-        };
-        self.operation.publish(evidence)
+        self.operation.publish(evidence.unwrap_or_else(|err| {
+            CapturedEvidence::new(Vec::new(), Some(err.to_string()), Vec::new())
+        }))
     }
 }

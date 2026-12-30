@@ -551,3 +551,316 @@ text(r.output);
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_shell_evidence_pins_workdir_and_plain_directory_for_undo() -> Result<()> {
+    use codex_change_history::{ChangeHistoryStore, MutationDirection, compose_diff};
+
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[]).build(&server).await?;
+    let base = test.cwd_path().canonicalize()?;
+    let nested = base.join("repo/src");
+    let plain = base.join("plain");
+    fs::create_dir_all(&nested)?;
+    fs::create_dir(&plain)?;
+    fixture_git(&base, &["init", "repo"])?;
+    fs::write(base.join("repo/.gitignore"), "/src/secret\n")?;
+    fs::write(plain.join("edit"), "old\n")?;
+    fs::write(plain.join("remove"), "gone\n")?;
+    fs::write(plain.join(".ignore"), "ignored\n")?;
+
+    let _mock = responses::mount_sse_sequence(&server, vec![
+        cell("explicit", r#"
+await tools.exec_command({workdir:"repo", cmd:"echo checkout > file"});
+await tools.exec_command({workdir:"repo/src", cmd:"echo local > file; echo hidden > secret; echo sibling > ../outside"});
+cd("plain");
+"#),
+        cell("plain", r#"
+await tools.exec_command({cmd:"echo new > edit; echo added > create; rm remove; echo hidden > ignored"});
+cd("..");
+"#),
+        sse(vec![ev_completed("done")]),
+    ]).await;
+    test.submit_turn("Edit in a subdirectory and a plain directory.")
+        .await?;
+    assert_eq!(fs::read(base.join("repo/outside"))?, b"sibling\n");
+    assert!(!plain.join(".git").exists());
+    let store =
+        ChangeHistoryStore::open_existing(codex_protocol::shell_environment::change_history_path(
+            test.codex_home_path(),
+            test.session_configured.session_id,
+        ))?;
+    let ids = store
+        .list_entries()?
+        .into_iter()
+        .map(|e| e.id)
+        .collect::<Vec<_>>();
+    let records = store.load_records(&ids)?;
+    assert_eq!(records.len(), 3, "{records:?}");
+    assert_eq!(records[1].metadata.workspace_root, base.join("repo"));
+    assert!(records[1].shell_roots.contains_key(&nested));
+    assert_eq!(records[2].metadata.workspace_root, plain);
+    let diffs = compose_diff(&store, &records, &[])?;
+    let paths = diffs
+        .iter()
+        .map(|d| d.stats.rel_path.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        paths,
+        ["file", "src/file", "create", "edit", "remove"]
+            .into_iter()
+            .collect()
+    );
+    assert!(diffs.iter().any(|d| d.unified_diff.contains("-old\n+new")));
+    let filter = ["file".to_owned()];
+    store.mutate_workspace(MutationDirection::Revert, &ids, &filter, "agent", "session")?;
+    assert!(!base.join("repo/file").exists());
+    assert_eq!(fs::read(nested.join("file"))?, b"local\n");
+    store.mutate_workspace(MutationDirection::Apply, &ids, &filter, "agent", "session")?;
+
+    let mutate = |direction| store.mutate_workspace(direction, &ids, &[], "agent", "session");
+    mutate(MutationDirection::Revert)?;
+    assert!(!nested.join("file").exists());
+    assert_eq!(fs::read(nested.join("secret"))?, b"hidden\n");
+    assert_eq!(fs::read(base.join("repo/outside"))?, b"sibling\n");
+    assert_eq!(fs::read(plain.join("edit"))?, b"old\n");
+    assert_eq!(fs::read(plain.join("remove"))?, b"gone\n");
+    assert!(!plain.join("create").exists());
+    assert_eq!(fs::read(plain.join("ignored"))?, b"hidden\n");
+    let reapplied = mutate(MutationDirection::Apply)?.recorded.unwrap();
+    assert_eq!(fs::read(nested.join("file"))?, b"local\n");
+    assert_eq!(fs::read(plain.join("edit"))?, b"new\n");
+    assert_eq!(fs::read(plain.join("create"))?, b"added\n");
+    assert!(!plain.join("remove").exists());
+
+    fs::rename(&plain, base.join("original"))?;
+    fs::create_dir(&plain)?;
+    fs::write(plain.join("edit"), "new\n")?;
+    fs::write(plain.join("create"), "added\n")?;
+    for selection in [&ids[..], std::slice::from_ref(&reapplied.id)] {
+        let err = store
+            .mutate_workspace(
+                MutationDirection::Revert,
+                selection,
+                &[],
+                "agent",
+                "session",
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("replaced"), "{err}");
+    }
+    assert_eq!(fs::read(plain.join("edit"))?, b"new\n");
+    assert_eq!(fs::read(nested.join("file"))?, b"local\n");
+    Ok(())
+}
+
+fn fixture_git(cwd: &Path, args: &[&str]) -> Result<()> {
+    let output = std::process::Command::new("git")
+        .current_dir(cwd)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()?;
+    anyhow::ensure!(output.status.success(), "{output:?}");
+    Ok(())
+}
+
+fn record_cwd_hooks(home: &Path) {
+    let script = home.join("record.py");
+    fs::write(&script, r#"import json, pathlib, sys
+event = json.load(sys.stdin)
+with pathlib.Path(__file__).with_name("events").open("a") as log:
+    print(json.dumps([event["hook_event_name"],event.get("tool_name"),event["cwd"],str(pathlib.Path.cwd())]),file=log)
+"#).unwrap();
+    let command = json!([{"type":"command","command":format!("python3 \"{}\"", script.display())}]);
+    let group = json!([{"hooks":command}]);
+    fs::write(
+        home.join("hooks.json"),
+        json!({"hooks":{
+            "PostToolUse":[{"matcher":"^(Bash|mcp__rmcp__echo)$","hooks":command}],
+            "UserPromptSubmit":group,"Stop":group,"Interrupt":group,"CwdChanged":group
+        }})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn cwd_events(test: &TestCodex) -> Result<Vec<Value>> {
+    Ok(fs::read_to_string(test.codex_home_path().join("events"))?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<serde_json::Result<_>>()?)
+}
+
+fn cell(id: &str, code: &str) -> String {
+    sse(vec![
+        ev_response_created(id),
+        ev_custom_tool_call(id, "exec", code),
+        ev_completed(id),
+    ])
+}
+
+#[test_case(true; "same_cell")]
+#[test_case(false; "committed_switch")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_worktree_cleanup_keeps_hooks_live(same_cell: bool) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let bin = stdio_server_bin()?;
+    let test = code_mode_test_builder(&[])
+        .with_pre_build_hook(record_cwd_hooks)
+        .with_config(move |config| {
+            core_test_support::hooks::trust_discovered_hooks(config);
+            let mcp = serde_json::from_value(json!({"command":bin, "cwd":config.cwd})).unwrap();
+            config
+                .mcp_servers
+                .set(HashMap::from([("rmcp".to_string(), mcp)]))
+                .unwrap();
+            config.notify = Some(vec![
+                "python3".into(),
+                "-c".into(),
+                r#"import json,pathlib,sys
+data=json.loads(sys.argv[2])
+if data["last-assistant-message"]=="cleaned":
+    path=pathlib.Path(sys.argv[1])
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(data["cwd"])
+    tmp.replace(path)"#
+                    .into(),
+                config.codex_home.join("notified").display().to_string(),
+            ]);
+        })
+        .build(&server)
+        .await?;
+    wait_for_mcp_server(&test.codex, "rmcp").await?;
+    let root = test.cwd_path().canonicalize()?;
+    let task = root.join(".worktrees/task");
+    fixture_git(&root, &["init"])?;
+    fixture_git(&root, &["commit", "--allow-empty", "-m", "initial"])?;
+    fixture_git(&root, &["worktree", "add", "--detach", ".worktrees/task"])?;
+    let mut steps = vec![
+        cell("enter", "cd('.worktrees/task')"),
+        sse(vec![
+            ev_assistant_message("ready", "ready"),
+            ev_completed("entered"),
+        ]),
+        cell("fail", "cd('../..'); throw Error('not committed')"),
+    ];
+    if !same_cell {
+        steps.push(cell("leave", "cd('../..')"));
+    }
+    let cleanup = format!(
+        r#"
+{}
+const result = await tools.exec_command({{workdir:{}, cmd:"GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git worktree remove .worktrees/task"}});
+if(result.exit_code !== 0) throw Error(result.output);
+await tools.mcp__rmcp__echo({{message:"one"}});
+await tools.mcp__rmcp__echo({{message:"two"}});
+"#,
+        if same_cell { "cd('../..');" } else { "" },
+        json!(root)
+    );
+    steps.push(cell("cleanup", &cleanup));
+    steps.push(sse(vec![
+        ev_assistant_message("finish", "cleaned"),
+        ev_completed("done"),
+    ]));
+    let mock = responses::mount_sse_sequence(&server, steps).await;
+    test.submit_turn("Enter the task checkout.").await?;
+    test.submit_text_turn("Return to main and clean up.")
+        .await?;
+    let events = cwd_events(&test)?;
+    assert!(!task.exists(), "{events:?}");
+    let fallback = if same_cell {
+        root.join(".worktrees")
+    } else {
+        root.clone()
+    };
+    let mut expected = vec![
+        json!(["UserPromptSubmit", null, root, root]),
+        json!(["CwdChanged", null, task, task]),
+        json!(["Stop", null, task, task]),
+        json!(["UserPromptSubmit", null, task, task]),
+    ];
+    let changed = json!(["CwdChanged", null, root, root]);
+    if !same_cell {
+        expected.push(changed.clone());
+    }
+    expected.push(json!(["PostToolUse", "Bash", root, root]));
+    for _ in 0..2 {
+        expected.push(json!([
+            "PostToolUse",
+            "mcp__rmcp__echo",
+            fallback,
+            fallback
+        ]));
+    }
+    if same_cell {
+        expected.push(changed);
+    }
+    expected.push(json!(["Stop", null, root, root]));
+    assert_eq!(
+        events,
+        expected,
+        "{:?}",
+        custom_tool_output_items(mock.requests().last().unwrap(), "cleanup")
+    );
+    let notify = test.codex_home_path().join("notified");
+    core_test_support::fs_wait::wait_for_path_exists(&notify, Duration::from_secs(5)).await?;
+    assert_eq!(fs::read_to_string(notify)?, root.display().to_string());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cd_steered_input_and_interrupt_observe_committed_cwd() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[Feature::InstantInterrupt])
+        .with_pre_build_hook(record_cwd_hooks)
+        .with_config(core_test_support::hooks::trust_discovered_hooks)
+        .build(&server)
+        .await?;
+    let root = test.cwd_path().canonicalize()?;
+    let next = root.join("next");
+    fs::create_dir(&next)?;
+    let _mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            cell("enter", "cd('next')"),
+            cell(
+                "wait",
+                r#"await tools.exec_command({cmd:"while [ ! -f release ]; do sleep .01; done"})"#,
+            ),
+            cell("interrupt", r#"await tools.exec_command({cmd:"sleep 60"})"#),
+        ],
+    )
+    .await;
+    test.start_text_turn("Move and wait.").await?;
+    wait_for_event(&test.codex, |ev| {
+        matches!(ev, EventMsg::ExecCommandBegin(_))
+    })
+    .await;
+    test.start_text_turn("Continue.").await?;
+    fs::write(next.join("release"), "")?;
+    wait_for_event(&test.codex, |ev| {
+        matches!(ev, EventMsg::ExecCommandBegin(_))
+    })
+    .await;
+    test.codex.submit(Op::Interrupt).await?;
+    wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
+    let mut events = cwd_events(&test)?;
+    events.retain(|event| event[0] == "UserPromptSubmit" || event[0] == "Interrupt");
+    assert_eq!(
+        events,
+        vec![
+            json!(["UserPromptSubmit", null, root, root]),
+            json!(["UserPromptSubmit", null, next, next]),
+            json!(["Interrupt", null, next, next]),
+        ]
+    );
+    Ok(())
+}

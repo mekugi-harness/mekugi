@@ -134,9 +134,10 @@ Rank tradeoffs within a change, while preserving correctness:
 - **Model input.** Deduplicate repeated output and keep guidance, tool
   descriptions and results concise. Native helpers include `mcat`, `mrun`,
   `msymbol`, `mfinspect` and `mchanges`.
-- **Edit capture.** Mekugi records explicit filesystem changes. For
-  sessions started at a Git worktree root, it also compares eligible files
-  across each agent shell run. Concurrent edits can appear in that diff.
+- **Edit capture.** Mekugi records explicit filesystem changes. It also
+  compares eligible files under each agent shell command's starting
+  directory, with or without a Git checkout. Concurrent edits can appear
+  in that diff.
 
 See the [user guides](../README.md#guides), [contributor workflows](contributing/development.md)
 and [specifications and contracts](index.md).

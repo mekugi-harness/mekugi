@@ -83,11 +83,18 @@ pub(super) fn compare(
         return Ok(Vec::new());
     }
     let repo = private.join("index.git");
+    let workspace = before.workspace_root(root);
+    let excluded = |path: &Path| {
+        (!before.administration.is_empty() || !after.administration.is_empty())
+            && path.ancestors().any(|dir| {
+                before.administration.contains(dir) || after.administration.contains(dir)
+            })
+    };
     let old_checkouts = &before.checkouts;
     let new_checkouts = &after.checkouts;
     let changes = old_checkouts.changes(new_checkouts, root, &before.activity);
-    let mut before = Endpoint::load(&repo, root, &before.token)?;
-    let mut after = Endpoint::load(&repo, root, &after.token)?;
+    let mut before = Endpoint::load(&repo, before.identity.rules_root(root), &before.token)?;
+    let mut after = Endpoint::load(&repo, after.identity.rules_root(root), &after.token)?;
     let diff = checked(private_git(&repo).args([
         "diff-tree",
         "-r",
@@ -121,6 +128,9 @@ pub(super) fn compare(
             .next()
             .ok_or_else(|| invalid("missing raw diff path"))?;
         let path = path_from_git(raw_path)?;
+        if excluded(&path) {
+            continue;
+        }
         let absolute = root.join(&path);
         // A missing entry in an excluded tree is not evidence of physical absence.
         if before.rules.ignored(&absolute, false)? || after.rules.ignored(&absolute, false)? {
@@ -177,13 +187,15 @@ pub(super) fn compare(
             .map(|transition| {
                 let before = stage(&mut stream, transition.before, store)?;
                 let after = stage(&mut stream, transition.after, store)?;
-                let rel_path = transition
-                    .path
+                let abs_path = root.join(&transition.path);
+                let rel_path = abs_path
+                    .strip_prefix(workspace)
+                    .map_err(io::Error::other)?
                     .to_str()
                     .ok_or_else(|| invalid("change path cannot be represented as UTF-8"))?;
                 Ok(FileEvidence {
                     rel_path: rel_path.to_owned(),
-                    abs_path: root.join(&transition.path),
+                    abs_path,
                     moved_from: None,
                     kind: FileChangeKind::from_endpoints(&before, &after),
                     before,

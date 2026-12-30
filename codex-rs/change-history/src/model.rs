@@ -528,6 +528,8 @@ impl ChangeMetadata {
 /// Observed operation endpoints ready for publication after the blobs are staged.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CapturedEvidence {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) shell_roots: std::collections::BTreeMap<PathBuf, ShellRoot>,
     #[serde(default)]
     pub(crate) checkouts: Option<std::collections::BTreeMap<PathBuf, CheckoutIdentity>>,
     pub files: Vec<FileEvidence>,
@@ -545,11 +547,52 @@ impl CapturedEvidence {
         unchanged: Vec<String>,
     ) -> Self {
         Self {
+            shell_roots: Default::default(),
             checkouts: Some(CheckoutIdentity::capture(&files)),
             files,
             incomplete,
             unchanged,
         }
+    }
+}
+
+/// A launch directory is a mutation boundary even without a Git marker.
+/// Keep the enclosing checkout as an additional guard, not the scan root.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ShellRoot {
+    directory: FileIdentity,
+    checkout: Option<(PathBuf, CheckoutIdentity)>,
+}
+
+impl ShellRoot {
+    pub(crate) fn read(root: &Path) -> std::io::Result<Self> {
+        if root.canonicalize()? != root {
+            return Err(std::io::Error::other("shell directory has been redirected"));
+        }
+        let directory = FileIdentity::read(root)?;
+        let mut checkout = None;
+        for dir in root.ancestors() {
+            match CheckoutIdentity::read(dir) {
+                Ok(identity) => {
+                    checkout = Some((dir.to_owned(), identity));
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(Self {
+            directory,
+            checkout,
+        })
+    }
+
+    pub(crate) fn in_checkout(&self) -> bool {
+        self.checkout.is_some()
+    }
+
+    pub(crate) fn rules_root<'a>(&'a self, root: &'a Path) -> &'a Path {
+        self.checkout.as_ref().map_or(root, |(dir, _)| dir)
     }
 }
 
@@ -630,6 +673,8 @@ pub struct ChangeRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at_ms: Option<i64>,
     pub metadata: ChangeMetadata,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shell_roots: std::collections::BTreeMap<PathBuf, ShellRoot>,
     /// None denotes legacy history without a verified checkout boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkouts: Option<std::collections::BTreeMap<PathBuf, CheckoutIdentity>>,

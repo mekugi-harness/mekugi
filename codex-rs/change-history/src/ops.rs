@@ -85,6 +85,11 @@ pub struct MutationOutcome {
     pub affected_paths: Vec<String>,
 }
 
+struct MutationPlan {
+    writes: Vec<PlannedWrite>,
+    shell_roots: BTreeMap<PathBuf, crate::model::ShellRoot>,
+}
+
 struct PlannedWrite {
     rel_path: String,
     abs_path: PathBuf,
@@ -171,7 +176,10 @@ impl ChangeHistoryStore {
             .last()
             .map(|r| r.metadata.workspace_root.clone())
             .unwrap_or_else(|| PathBuf::from("."));
-        let planned = self.plan_workspace_mutation(direction, records, path_filters)?;
+        let MutationPlan {
+            writes: planned,
+            shell_roots,
+        } = self.plan_workspace_mutation(direction, records, path_filters)?;
 
         if planned.is_empty() {
             return Ok(MutationOutcome {
@@ -211,7 +219,9 @@ impl ChangeHistoryStore {
                     scope: write.scope,
                 })
                 .collect();
-            self.record_evidence(
+            let mut evidence = CapturedEvidence::new(files, None, Vec::new());
+            evidence.shell_roots = shell_roots;
+            self.record_captured(
                 ChangeMetadata {
                     thread_id: actor_thread_id.to_string(),
                     session_id: actor_session_id.to_string(),
@@ -224,8 +234,7 @@ impl ChangeHistoryStore {
                     exit_code: Some(0),
                     summary: Some(format!("mchanges {verb} {id_list}")),
                 },
-                files,
-                None,
+                evidence,
                 None,
             )
         })?;
@@ -331,7 +340,7 @@ impl ChangeHistoryStore {
         direction: MutationDirection,
         records: &[ChangeRecord],
         path_filters: &[String],
-    ) -> Result<Vec<PlannedWrite>, ChangeHistoryError> {
+    ) -> Result<MutationPlan, ChangeHistoryError> {
         for record in records {
             if let Some(detail) = &record.incomplete {
                 return Err(ChangeHistoryError::MissingEvidence {
@@ -344,6 +353,19 @@ impl ChangeHistoryStore {
         if transitions.is_empty() {
             return Err(ChangeHistoryError::NoMatchingPaths);
         }
+        // Distinct projects (including plain directories) can give the
+        // same name to different targets. Require a narrower ID selection.
+        if !path_filters.is_empty() {
+            let mut names = HashSet::new();
+            for tr in &transitions {
+                if !names.insert(&tr.rel_path) {
+                    return Err(conflict(
+                        &tr.abs_path,
+                        "ambiguous path filter across directories; select fewer change IDs",
+                    ));
+                }
+            }
+        }
         // Only validate retained targets in this selection. Never substitute the
         // caller's cwd or recreate a vanished worktree as a plain directory.
         let selected: HashSet<_> = transitions
@@ -352,14 +374,41 @@ impl ChangeHistoryStore {
             .map(|tr| tr.abs_path.as_path())
             .collect();
         let mut live = LiveCheckouts::default();
+        let mut shell_roots = BTreeMap::new();
         for record in records {
             for file in &record.files {
-                if selected.contains(file.abs_path.as_path()) {
-                    live.verify(&file.abs_path, record.checkouts.as_ref())?;
+                if !selected.contains(file.abs_path.as_path()) {
+                    continue;
+                }
+                live.verify(&file.abs_path, record.checkouts.as_ref())?;
+                if record.shell_roots.is_empty() {
+                    continue;
+                }
+                // Revert/apply may combine several launch directories. Carry
+                // every applicable pin into the new, itself reversible record.
+                for dir in file.abs_path.ancestors().skip(1) {
+                    let Some(expected) = record.shell_roots.get(dir) else {
+                        continue;
+                    };
+                    if !shell_roots.contains_key(dir) {
+                        let current = crate::model::ShellRoot::read(dir)
+                            .map_err(|err| conflict(dir, err.to_string()))?;
+                        shell_roots.insert(dir.to_owned(), current);
+                    }
+                    if shell_roots.get(dir) != Some(expected) {
+                        return Err(conflict(
+                            dir,
+                            "original shell directory or checkout has been replaced",
+                        ));
+                    }
                 }
             }
         }
-        self.plan_transitions(direction, transitions, records)
+        let writes = self.plan_transitions(direction, transitions, records)?;
+        Ok(MutationPlan {
+            writes,
+            shell_roots,
+        })
     }
 
     fn plan_transitions(
