@@ -132,6 +132,40 @@ export const Empty: Story = { args: { threads: [] } };
 export const Loading: Story = { args: { threads: [], status: "loading" } };
 export const ListFailed: Story = { args: { status: "failed" } };
 export const NoMachines: Story = { args: { status: "unconfigured" } };
+export const WorktreeBranches: Story = {
+  tags: ["webui-only"],
+  args: {
+    machine: "arch-dev",
+    selected: "wt-1",
+    pinnedIds: ["wt-1", "wt-2", "wt-3"],
+    threads: [
+      {
+        id: "wt-1",
+        title: "Clean up references to removed tools",
+        workspace: "/home/yusing/projects/mekugi/.worktrees/cleanup-removed-tools",
+        branch: "chore/cleanup-removed-tools",
+        status: { running: true },
+        updated: now,
+      },
+      {
+        id: "wt-2",
+        title: "MEKUGI-1067: one Gemini connection",
+        workspace: "/home/yusing/projects/mekugi/.worktrees/feat-mekugi-1067",
+        branch: "feat/mekugi-1067",
+        status: { running: true },
+        updated: now - 120000,
+      },
+      {
+        id: "wt-3",
+        title: "Verify CD shell capture behavior",
+        workspace: "/home/yusing/projects/mekugi",
+        branch: "main",
+        status: {},
+        updated: now - 2700000,
+      },
+    ],
+  },
+};
 export const WithGeminiThreads: Story = {
   tags: ["webui-only"],
   args: {

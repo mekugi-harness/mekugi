@@ -38,6 +38,8 @@ test("workspace labels identify different machines, including worktree-only root
     "/shared/api": "api",
   });
   expect(projectLabels(rows, "thread").get("/mac/studio")).toBe("studio");
+  expect(projectLabels(rows, "thread").get("/linux/studio/.worktrees/review")).toBe("studio");
+  expect(projectLabels(rows, "thread").get("/linux/studio")).toBe("studio");
   const mixed = projectLabels(
     [...rows, { workspace: "/drive/studio", machine: "mac-mini" }],
     "workspace",
@@ -205,4 +207,31 @@ test("matchesWorkspace includes nested worktrees for a parent workspace and isol
   expect(matchesWorkspace(parent, wtA)).toBe(false);
   expect(matchesWorkspace(wtB, wtA)).toBe(false);
   expect(matchesWorkspace(undefined, parent)).toBe(false);
+});
+
+test("thread cards derive monogram from project root and render branch glyph and name", () => {
+  const thread = {
+    id: "wt-1",
+    title: "Clean up references to removed tools",
+    workspace: "/home/yusing/projects/mekugi/.worktrees/cleanup-removed-tools",
+    branch: "chore/cleanup-removed-tools",
+    updated: now,
+    status: { running: true, text: "Working" },
+  };
+  const html = render(ThreadCard, {
+    props: {
+      thread,
+      project: "mekugi",
+      machine: "arch-dev",
+      current: true,
+      href: "#thread=wt-1",
+      now,
+      onnavigate() {},
+    },
+  }).body;
+  expect(html).toContain(">ME</span>");
+  expect(html).toContain("mekugi");
+  expect(html).toContain("chore/cleanup-removed-tools");
+  expect(html).toContain('title="chore/cleanup-removed-tools"');
+  expect(html).not.toContain(">CL</span>");
 });
