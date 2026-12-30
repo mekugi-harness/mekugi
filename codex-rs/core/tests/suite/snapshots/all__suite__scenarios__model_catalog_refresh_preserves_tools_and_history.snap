@@ -14,8 +14,8 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (4; hash=b3e57c8fcb0879ec):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=8cadadb40d4b6185
+  tools (4; hash=a71d161f2149897a):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=beb787f85aa89983
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
     - web_search; hash=8586237e354ee5ed

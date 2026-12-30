@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=58b58a5f03ef7f93):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=14e71bb8fd663c1d
+  tools (4; hash=a6bdb5e4c2604961):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=65354f4e0a1b546f
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
     - web_search; hash=f103e327c6870a46
@@ -52,8 +52,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 02)
 Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
-  tools (4; hash=c0ff594886b05058):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=3516174c879978f2
+  tools (4; hash=8b79a5ad9a6d08f0):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=79ea4354b1124d56
 -- request 3 (turn; joiner) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
