@@ -353,8 +353,7 @@
                 pinned={hub.isPinned(owner.id, stateId, acpRow?.pinned)}
                 unread={hub.isUnread(owner.id, thread)}
                 onnavigate={() => {
-                  if (acpRow) acp.focusSession(owner.id, acpRow.agentId, acpRow.sessionId, thread);
-                  else hub.focusThread(owner.id, thread.id, thread);
+                  hub.openThread(owner.id, thread);
                   onnavigate();
                 }}
                 machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}

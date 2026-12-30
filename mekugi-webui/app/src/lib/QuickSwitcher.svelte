@@ -106,7 +106,7 @@
           current: view.machine === machine.id && view.session === s.id && !view.acpAgent,
           run: () => {
             select(machine.id, s.id);
-            hub.focusThread(machine.id, s.id, s);
+            hub.openThread(machine.id, s);
             onclose();
           },
         });
@@ -144,7 +144,7 @@
               view.acpSession === row.sessionId,
             run: () => {
               selectAcp(machine.id, row.agentId, row.sessionId);
-              acp.focusSession(machine.id, row.agentId, row.sessionId, s);
+              hub.openThread(machine.id, s);
               onclose();
             },
           });

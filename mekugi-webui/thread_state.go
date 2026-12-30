@@ -9,18 +9,27 @@ import (
 	"strings"
 )
 
+// UnreadPosition identifies the first background message, or the last
+// acknowledged update when a detached native receipt repeats an old turn.
+type UnreadPosition struct {
+	TurnID string `json:"turnId,omitempty"`
+	ItemID string `json:"itemId,omitempty"`
+	After  int64  `json:"after,omitzero"`
+}
+
 // ThreadState describes server-side web UI state for a thread on a machine.
 type ThreadState struct {
-	MachineID     string `json:"machineId"`
-	ThreadID      string `json:"threadId"`
-	Pinned        bool   `json:"pinned,omitempty"`
-	Unpinned      bool   `json:"unpinned,omitempty"`
-	Alias         string `json:"alias,omitempty"`
-	Archived      bool   `json:"archived,omitempty"`
-	ReadUpdatedAt *int64 `json:"readUpdatedAt,omitempty"`
-	ReadAt        int64  `json:"readAt,omitempty"`
-	StateKey      string `json:"stateKey,omitempty"`
-	Unread        bool   `json:"unread,omitempty"`
+	MachineID     string         `json:"machineId"`
+	ThreadID      string         `json:"threadId"`
+	Pinned        bool           `json:"pinned,omitempty"`
+	Unpinned      bool           `json:"unpinned,omitempty"`
+	Alias         string         `json:"alias,omitempty"`
+	Archived      bool           `json:"archived,omitempty"`
+	ReadUpdatedAt *int64         `json:"readUpdatedAt,omitempty"`
+	ReadAt        int64          `json:"readAt,omitempty"`
+	StateKey      string         `json:"stateKey,omitempty"`
+	FirstUnread   UnreadPosition `json:"firstUnread,omitzero"`
+	Unread        bool           `json:"unread,omitempty"`
 }
 
 func (s ThreadState) isEmpty() bool {
@@ -43,22 +52,24 @@ func equalThreadState(a, b ThreadState) bool {
 		a.Archived == b.Archived &&
 		a.ReadAt == b.ReadAt &&
 		a.StateKey == b.StateKey &&
+		a.FirstUnread == b.FirstUnread &&
 		a.Unread == b.Unread &&
 		equalInt64Ptr(a.ReadUpdatedAt, b.ReadUpdatedAt)
 }
 
 type threadStatePatch struct {
-	MachineID      string  `json:"machineId,omitempty"`
-	ThreadID       string  `json:"threadId,omitempty"`
-	ReadUpdatedAt  *int64  `json:"readUpdatedAt,omitempty"`
-	ExpectedReadAt *int64  `json:"expectedReadAt,omitempty"`
-	Pinned         *bool   `json:"pinned,omitempty"`
-	Unpinned       *bool   `json:"unpinned,omitempty"`
-	Alias          *string `json:"alias,omitempty"`
-	Archived       *bool   `json:"archived,omitempty"`
-	ReadAt         *int64  `json:"readAt,omitempty"`
-	StateKey       *string `json:"stateKey,omitempty"`
-	Unread         *bool   `json:"unread,omitempty"`
+	MachineID      string         `json:"machineId,omitempty"`
+	ThreadID       string         `json:"threadId,omitempty"`
+	ReadUpdatedAt  *int64         `json:"readUpdatedAt,omitempty"`
+	ExpectedReadAt *int64         `json:"expectedReadAt,omitempty"`
+	Pinned         *bool          `json:"pinned,omitempty"`
+	Unpinned       *bool          `json:"unpinned,omitempty"`
+	Alias          *string        `json:"alias,omitempty"`
+	Archived       *bool          `json:"archived,omitempty"`
+	ReadAt         *int64         `json:"readAt,omitempty"`
+	StateKey       *string        `json:"stateKey,omitempty"`
+	FirstUnread    UnreadPosition `json:"firstUnread,omitzero"`
+	Unread         *bool          `json:"unread,omitempty"`
 }
 
 type threadStatesPayload struct {
@@ -130,6 +141,12 @@ func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePa
 			merged.StateKey = strings.TrimSpace(*patch.StateKey)
 		}
 		if patch.Unread != nil {
+			if !*patch.Unread {
+				merged.FirstUnread = UnreadPosition{}
+			} else if !merged.Unread || patch.ReadAt != nil {
+				// A second tab reporting a later message must not move the anchor.
+				merged.FirstUnread = patch.FirstUnread
+			}
 			merged.Unread = *patch.Unread
 		}
 		if merged.isEmpty() {

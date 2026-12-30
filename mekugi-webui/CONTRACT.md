@@ -18,9 +18,11 @@ across coordinated updates while preserving those requirements.
   merges supplied fields and returns the saved state. Reads store the
   machine’s last update in `readUpdatedAt` separately from the browser’s
   `readAt`, both in Unix milliseconds. Background unread patches include
-  `expectedReadAt` so a later read wins. Pins merge
-  independently. `DELETE` on the same path clears the state. Responses
-  use `Cache-Control: no-store`.
+  `expectedReadAt` so a later read wins. The first accepted unread
+  patch records `firstUnread` (turn and/or item ID, or the prior
+  update time for a repeated native receipt). A read clears it.
+  Pins merge independently. `DELETE` on the same path clears the state.
+  Responses use `Cache-Control: no-store`.
 - **CSP & untrusted content**: responses forbid framing, plugins, and base-URL changes, restrict
   scripts/styles to bundled assets (+ inline styles), and permit connections only to explicitly
   selected WS(S) connectors. Markdown raw HTML and unsafe schemes stay inert; remote Markdown

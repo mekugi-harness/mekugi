@@ -25,7 +25,7 @@ import type {
   AcpSessionSubagent,
 } from "./acp-transport";
 import { prepareAttachments } from "./attachments";
-import { hub, type Machine } from "./hub.svelte";
+import { hub, type Machine, type UnreadPosition } from "./hub.svelte";
 import type {
   Agent,
   BackgroundTerminal,
@@ -248,6 +248,17 @@ export class AcpStreamAdapter extends AcpThreadActions {
       this.#cachedEntryBySeq = index;
     }
     return index.get(seq);
+  }
+
+  unreadEntry({ itemId }: UnreadPosition): Entry | undefined {
+    // ACP projects one message or tool receipt into several text/figure rows.
+    let latest: Entry | undefined;
+    for (const entry of this.transcriptEntries) {
+      if (entry.kind !== "final" && entry.kind !== "figure") continue;
+      if (itemId && entry.itemId?.startsWith(itemId + ":")) return entry;
+      latest = entry;
+    }
+    if (!itemId || !this.hasEarlier) return latest;
   }
 
   async earlier(): Promise<boolean> {

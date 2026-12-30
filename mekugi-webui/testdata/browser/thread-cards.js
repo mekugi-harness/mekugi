@@ -9,6 +9,16 @@ async (page) => {
   }));
   threads.push({ ...threads[0],id:"Shortcut",name:"Shortcut",updatedAt:490 });
   const actions = [];
+  const message = (id, text) => ({ id, type: "agentMessage", text });
+  const updates = Array.from({ length: 50 }, (_, i) => message("later-" + i, "Later update " + i));
+  const longText = updates.map((item) => item.text).join("\n\n");
+  const firstUnread = message("msg-1", "First unseen reply");
+  const earlier = {
+    id: "turn", status: "completed",
+    items: [...updates.map((item) => message("old-" + item.id, "Already seen")), firstUnread,
+      message("next", "Second unseen reply")],
+  };
+  const latest = { id: "recent", status: "completed", items: updates };
   const open = async (tab) => {
     tab.setDefaultTimeout(4000);
     await tab.setViewportSize({ width: 1280, height: 800 });
@@ -31,8 +41,21 @@ async (page) => {
           threads.push(branch);
           return send({ id, result: { thread: branch } });
         }
-        if (method === "thread/resume")
-          return send({ id, result: { thread, model: "fixture", initialTurnsPage: { data: [] } } });
+        if (method === "thread/resume") {
+          const initialTurnsPage = thread?.id === "Second"
+            ? { data: [latest], nextCursor: "older" }
+            : thread?.id === "cli"
+              ? { data: [{ id: "reply", status: "completed", items: [
+                  { id: "request", type: "userMessage", content: [
+                    { type: "text", text: longText, text_elements: [] },
+                  ] },
+                  message("tail", "Unread at the very end"),
+                ] }] }
+              : { data: [] };
+          return send({ id, result: { thread, model: "fixture", initialTurnsPage } });
+        }
+        if (method === "thread/turns/list" && params.cursor === "older")
+          return send({ id, result: { data: [earlier] } });
         if (method === "thread/archive" || method === "thread/delete") {
           actions.push([method, thread.id]);
           if (actions.length === 1)
@@ -218,8 +241,9 @@ async (page) => {
   const activity = write();
   notify("item/completed", {
     threadId: "Second",
-    item: { id: "msg-1", type: "agentMessage", text: "Done" },
+    turnId: earlier.id, item: firstUnread,
   });
+  notify("item/completed", { threadId: "Second", turnId: earlier.id, item: earlier.items.at(-1) });
   await activity;
   await dot.waitFor();
   for (const colorScheme of ["light", "dark"]) {
@@ -244,6 +268,17 @@ async (page) => {
   await page.locator("#composer-text").waitFor();
   await dot.waitFor({ state: "hidden" });
   await peerDot.waitFor({ state: "hidden" });
+  const latestButton = page.getByRole("button", { name: "Latest", exact: true });
+  const atUnread = async (text) => {
+    await latestButton.waitFor();
+    await page.waitForFunction((text) => {
+      const view = document.querySelector(".transcript-scroller")?.getBoundingClientRect();
+      const row = [...document.querySelectorAll("[data-entry]")].find((el) => el.textContent.includes(text));
+      const top = row?.getBoundingClientRect().top;
+      return view && top >= view.top - 1 && top < view.top + 40;
+    }, text);
+  };
+  await atUnread(firstUnread.text);
   waiting(["waitingOnApproval"]);
   notify("item/commandExecution/requestApproval", { ...prompt, command: "pwd" }, 73);
   await bell.waitFor();
@@ -274,6 +309,9 @@ async (page) => {
   await stale.continue();
   await peerDot.waitFor({ state: "hidden" });
   if (await dot.count()) throw Error("Background update undid the foreground read");
+  await atUnread(firstUnread.text);
+  await latestButton.click();
+  await latestButton.waitFor({ state: "hidden" });
   // A detached thread gets a global result receipt, not transcript events.
   notify("thread/status/changed", { threadId: "Second", status: { type: "idle" } });
   const cli = { id: "cli", name: null, preview: "", cwd: "/src/unused", status: { type: "idle" } };
@@ -291,6 +329,23 @@ async (page) => {
   notify("thread/status/changed", { threadId: "Third", status: { type: "idle" } });
   await card(page, "unused").getByRole("img", { name: "Unread" }).waitFor();
   await showOrder("unused", "Second");
+  // Even when the anchor is at the bottom, new output must not pull it away.
+  threads.push(cli);
+  await card(page, "unused").getByRole("link").click();
+  await latestButton.waitFor();
+  const tail = page.getByText("Unread at the very end", { exact: true });
+  await tail.waitFor();
+  notify("item/completed", { threadId: "cli", turnId: "reply",
+    item: message("extra", "Another result\n\n" + longText) });
+  await page.getByText("Another result", { exact: true }).waitFor();
+  if (!await tail.evaluate((el) => {
+    const view = el.closest(".transcript-scroller").getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.top >= view.top && rect.bottom <= view.bottom + 1;
+  })) throw Error("New output displaced the unread reply");
+  await latestButton.waitFor();
+  await second.getByRole("link").click();
+  threads.pop();
   notify("thread/archived", { threadId: "cli" });
   await action("Second", "Unpin");
   await peer.locator(".navigation-thread[data-pinned]").waitFor({ state: "hidden" });
@@ -328,6 +383,9 @@ async (page) => {
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   const notifications = page.getByRole("region", { name: "Notifications" });
+  // Six real undo windows would consume half the fixture's entire deadline.
+  await page.clock.install();
+  const commitUndo = () => page.clock.fastForward(5100);
   const undoToast = (label) => notifications.getByRole("status").filter({ hasText: label });
   await action("Third", "Delete");
   await card(page, "Third").waitFor({ state: "detached" });
@@ -338,11 +396,13 @@ async (page) => {
   if (actions.length) throw Error("Cancelled deletion sent a request");
   await action("Third", "Delete");
   await card(page, "Third").waitFor({ state: "detached" });
+  await commitUndo();
   await notifications.getByRole("alert").waitFor({ timeout: 10000 });
   await card(page, "Third").waitFor();
   await notifications.getByRole("button", { name: "Dismiss notification" }).click();
   await action("Third", "Delete");
   await card(page, "Third").waitFor({ state: "detached" });
+  await commitUndo();
   await deleteToast.waitFor({ state: "detached", timeout: 10000 });
   await page.waitForFunction(() => true);
   if (await card(page, "Third").count()) throw Error("Deleted thread reappeared");
@@ -413,6 +473,7 @@ async (page) => {
   await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await page.keyboard.press("Control+Shift+j");
   await second.waitFor({ state: "detached" });
+  await commitUndo();
   await archiveToast.waitFor({ state: "detached", timeout: 10000 });
   await page.locator("#composer-text").waitFor();
   await card(page, "First").waitFor();
@@ -430,8 +491,10 @@ async (page) => {
   await card(page, "First").getByRole("link").click();
   await page.getByRole("heading", {name:"First", exact:true}).waitFor();
   // The toast disappears before the RPC returns. Wait for listing cleanup.
-  await page.waitForResponse((r) => r.url().includes("/api/threads/state/demo/") &&
+  const removed = page.waitForResponse((r) => r.url().includes("/api/threads/state/demo/") &&
     r.request().method() === "DELETE" && r.ok(), { timeout: 10000 });
+  await commitUndo();
+  await removed;
   await archiveToast.waitFor({ state: "detached" });
   if (actions.at(-1)?.[1] !== "Shortcut")
     throw Error("Archive followed navigation: " + JSON.stringify(actions));
@@ -453,9 +516,11 @@ async (page) => {
   await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await archiveItem.press("Control+Shift+j");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).waitFor({ state: "detached" });
+  await commitUndo();
   await archiveToast.waitFor({ state: "detached", timeout: 10000 });
   await workbenchAction("First", "Delete");
   await page.getByRole("button", { name: "Thread actions for First", exact: true }).waitFor({ state: "detached" });
+  await commitUndo();
   await deleteToast.waitFor({ state: "detached", timeout: 10000 });
   if (JSON.stringify(actions) !== JSON.stringify([
     ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
@@ -466,7 +531,20 @@ async (page) => {
     id: "review", label: "Antigravity", kind: "agy", ready: true, defaultCwd: "/work",
     agentCapabilities: { sessionCapabilities: { fork: {}, close: {} } },
   };
+  const agentItems = [{ kind: "assistant", id: "old", text: "Already seen" }];
+  let publishAcp;
   await page.routeWebSocket("**/api/acp", (socket) => {
+    publishAcp = (itemId, text) => {
+      agentItems.push({ kind: "assistant", id: itemId, text });
+      socket.send(JSON.stringify({
+        jsonrpc: "2.0", method: "session/update", params: {
+          agentId: agent.id, sessionId: "source", update: {
+            sessionUpdate: "agent_message_chunk", itemId, generation: 1, sequence: 1,
+            content: { type: "text", text },
+          },
+        },
+      }));
+    };
     socket.onMessage((raw) => {
       const { id, method, params } = JSON.parse(raw);
       const reply = (result) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -476,7 +554,8 @@ async (page) => {
       if (method === "session/fork" && params.agentId === agent.id && params.sessionId === "source")
         return reply({ sessionId: "branch" });
       if (method === "bridge/session/snapshot")
-        return reply({ attached: true, title: params.sessionId === "branch" ? "Branch" : "Source", items: [] });
+        return reply({ attached: true, title: params.sessionId === "branch" ? "Branch" : "Source",
+          items: params.sessionId === "source" ? agentItems : [] });
       reply({});
     });
   });
@@ -497,4 +576,10 @@ async (page) => {
   await menu.getByRole("menuitem", { name: "Fork" }).click();
   await page.getByRole("heading", { name: "Branch", exact: true }).waitFor();
   await card(page, "Review notes").waitFor();
+  publishAcp("reply", "First unseen agent reply");
+  publishAcp("later", longText);
+  const source = card(page, "Review notes");
+  await source.getByRole("img", { name: "Unread" }).waitFor();
+  await source.getByRole("link").click();
+  await atUnread("First unseen agent reply");
 }
