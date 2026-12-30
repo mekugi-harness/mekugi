@@ -180,8 +180,10 @@ the top of the sidebar) and allow notifications for the site. Keep Mekugi
 open on HTTPS or localhost. Select an alert to return to the thread.
 In-app notifications work even if the browser blocks desktop alerts.
 
-A dot marks unread activity. Open the thread or interact with its
-transcript or composer to clear it. The Web UI host saves pins and read
+A dot marks unread activity. Open the thread from the list or switcher
+to jump to the first unread message. Select **Latest** to follow new
+output again. Opening the thread or interacting with its transcript or
+composer clears the dot. The Web UI host saves pins and read
 status in `thread-state.json` beside the machines file. Reserve that name
 for thread state when choosing a custom machines file.
 

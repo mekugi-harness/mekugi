@@ -103,7 +103,9 @@ Native-local filesystem/editor actions remain native-terminal-only.
   scheduling from actual wake-up, including the optional reason.
   Existing threads without read history start clear. Opening a thread
   from the list or switcher, focusing its transcript or composer, or sending
-  a message marks it read.
+  a message marks it read. Opening an unread thread from a list or
+  switcher jumps to its first unread message without following new
+  output. Latest resumes following.
   Opening a thread preserves the selected scope. In All machines, New thread
   uses the current or last selected machine, even when offline. Without a
   saved selection, it uses the first connected machine or the first configured

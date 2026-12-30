@@ -211,6 +211,7 @@ function listingChanges(
   if (update.sessionUpdate === "agent_message_chunk") {
     const content = update.content as { type?: string; text?: string } | undefined;
     return {
+      itemId: typeof update.itemId === "string" ? update.itemId : nextProjection.items.at(-1)?.id,
       isMessage:
         content?.type === "text" && typeof content.text === "string" && content.text.length > 0,
       questionsChanged: false,
@@ -225,6 +226,7 @@ function listingChanges(
       ? nextProjection.items.find((it) => it.kind === "tool_call" && it.toolCallId === toolCallId)
       : nextProjection.items.at(-1);
     return {
+      itemId: toolCallId,
       isMessage: !hasAsyncUserMessage(prevItem) && hasAsyncUserMessage(nextItem),
       questionsChanged: hasQuestionTool(prevItem) || hasQuestionTool(nextItem),
     };
@@ -742,12 +744,12 @@ export class AcpMachineState {
     return nextRow;
   }
 
-  #syncReadState(agentId: string, sessionId: string, row?: AcpListedRow): void {
+  #syncReadState(agentId: string, sessionId: string, itemId?: string, row?: AcpListedRow): void {
     if (!row) return;
     if (isAcpSessionFocused(this.machine.id, agentId, sessionId)) {
       void hub.markRead(this.machine.id, row.stateId, row.thread, true);
     } else {
-      void hub.markUnread(this.machine.id, row.stateId);
+      void hub.markUnread(this.machine.id, row.stateId, { itemId });
     }
   }
 
@@ -852,7 +854,7 @@ export class AcpMachineState {
           });
         }
         const now = Date.now();
-        const { isMessage, questionsChanged } = listingChanges(
+        const { isMessage, itemId, questionsChanged } = listingChanges(
           update,
           prevProjection,
           nextProjection,
@@ -873,7 +875,7 @@ export class AcpMachineState {
           ...(isMessage ? { updatedAt: now } : {}),
           running: hasLiveItem || session.working,
         });
-        if (isMessage) this.#syncReadState(agentId, sessionId, row);
+        if (isMessage) this.#syncReadState(agentId, sessionId, itemId, row);
         break;
       }
 
@@ -1892,13 +1894,11 @@ class AcpStore {
     );
   }
 
-  focusSession(machineId: string, agentId: string, sessionId: string, listing?: Listed): void {
+  focusSession(machineId: string, agentId: string, sessionId: string): void {
     const stateId = acpThreadStateId(agentId, sessionId);
-    const thread =
-      listing ??
-      this.forMachine(machineId)?.rows.find(
-        (r) => r.agentId === agentId && r.sessionId === sessionId,
-      )?.thread;
+    const thread = this.forMachine(machineId)?.rows.find(
+      (r) => r.agentId === agentId && r.sessionId === sessionId,
+    )?.thread;
     hub.focusThread(machineId, stateId, thread);
   }
 }

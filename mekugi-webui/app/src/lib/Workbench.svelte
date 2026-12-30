@@ -381,8 +381,7 @@
               {href}
               onclick={(event) => {
                 if (href && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-                  if (acpRow) acp.focusSession(owner.id, acpRow.agentId, acpRow.sessionId, thread);
-                  else hub.focusThread(owner.id, thread.id, thread);
+                  hub.openThread(owner.id, thread);
                 }
               }}
               title={[name, acpRow?.agentLabel, thread.workspace, statusLabel]

@@ -255,7 +255,6 @@ Edit src/mod.rs +1 −1
 
 Attachment Details
 @delivery.txt
-
 café
 Ready to ship.
 Image 2
@@ -272,7 +271,7 @@ Context reset at 60% (171300 tokens) • 1.1s
 
 Desktop, light, 1280×900
   Sidebar: docked
-  Transcript: 732px, 3 prose lines; code scrolls locally
+  Transcript: 700px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
@@ -289,7 +288,7 @@ Desktop, light, 1280×900
 
 Desktop, dark, 1280×900
   Sidebar: docked
-  Transcript: 732px, 3 prose lines; code scrolls locally
+  Transcript: 700px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
@@ -306,7 +305,7 @@ Desktop, dark, 1280×900
 
 Tablet, light, 820×900
   Sidebar: closed drawer
-  Transcript: 676px, 4 prose lines; code scrolls locally
+  Transcript: 644px, 4 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
@@ -323,7 +322,7 @@ Tablet, light, 820×900
 
 Tablet, dark, 820×900
   Sidebar: closed drawer
-  Transcript: 676px, 4 prose lines; code scrolls locally
+  Transcript: 644px, 4 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable

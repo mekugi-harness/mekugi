@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import { hub, type UnreadPosition } from "./hub.svelte";
   import { preferredScrollBehavior } from "./diff";
   import FollowUps from "./FollowUps.svelte";
   import EntryView from "./EntryView.svelte";
@@ -627,7 +628,7 @@
 
   function findJumpTarget(
     viewport: HTMLElement,
-    target: { id?: string; turnId?: string; itemId?: string; seq: number },
+    target: JumpTarget,
   ): { id: string; row?: HTMLElement; activityId?: string } {
     const id = target.id ?? JSON.stringify([target.turnId, target.itemId ?? target.seq]);
     const byId = rowNodes.get(id);
@@ -641,31 +642,47 @@
     return { id };
   }
 
-  async function jumpToEntry(target: {
+  type JumpTarget = {
     id?: string;
     turnId?: string;
     itemId?: string;
     seq: number;
-  }) {
+  };
+
+  async function jumpToEntry(request: JumpTarget | { unread: UnreadPosition }) {
     const viewport = scroller;
     const source = transcript;
     if (!viewport) return;
     const token = ++scrubSeq;
     cancelJump();
-    let found = findJumpTarget(viewport, target);
-    let segIdx =
-      !found.row && !found.activityId ? findSegmentIndex(found.id, target.seq) : undefined;
-    if (!found.row && !found.activityId && segIdx === undefined && source) {
-      for (
-        let pages = 0;
-        !found.row && !found.activityId && segIdx === undefined && pages < 20;
-        pages++
-      ) {
-        if (!source.hasEarlier || !(await source.earlier())) break;
-        await tick();
-        if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
+    const unread = "unread" in request;
+    if (unread) {
+      // Stop tail-follow before paging or mounting the target. Otherwise
+      // the pinned window effect immediately evicts the requested segment.
+      pinned = false;
+      jumping = true;
+    }
+    let target: JumpTarget;
+    let found: ReturnType<typeof findJumpTarget>;
+    let segIdx: number | undefined;
+    for (let pages = 0; ; pages++) {
+      // Prepending a page renumbers entries. Resolve against the new projection.
+      const entry = unread ? source?.unreadEntry(request.unread) : undefined;
+      const candidate = unread ? entry && { id: rowIdentity(entry), seq: entry.seq } : request;
+      if (candidate) {
+        target = candidate;
         found = findJumpTarget(viewport, target);
-        if (!found.row && !found.activityId) segIdx = findSegmentIndex(found.id, target.seq);
+        if (found.row || found.activityId) break;
+        segIdx = findSegmentIndex(found.id, target.seq);
+        if (segIdx !== undefined) break;
+      }
+      const loaded = pages < 20 && source?.hasEarlier && (await source.earlier());
+      await tick();
+      if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
+      if (!loaded) {
+        jumping = false;
+        if (unread && source) source.scroll = readingPosition(viewport);
+        return;
       }
     }
     if (!found.row && !found.activityId && windowActive && segIdx !== undefined) {
@@ -685,7 +702,10 @@
       found = findJumpTarget(viewport, target);
     }
     const row = found.row;
-    if (!row) return;
+    if (!row) {
+      jumping = false;
+      return;
+    }
     for (
       let ancestor = row.parentElement?.closest<HTMLDetailsElement>("details");
       ancestor && viewport.contains(ancestor);
@@ -696,13 +716,11 @@
     row.setAttribute("data-anchor-layout", "");
     pinned = false;
     jumping = true;
+    const offset = () => (unread ? 0 : (viewport.clientHeight - row.offsetHeight) / 2);
     const computeTop = () => {
       const viewRect = viewport.getBoundingClientRect();
       const rowRect = row.getBoundingClientRect();
-      return Math.max(
-        0,
-        viewport.scrollTop + rowRect.top - viewRect.top - (viewRect.height - rowRect.height) / 2,
-      );
+      return Math.max(0, viewport.scrollTop + rowRect.top - viewRect.top - offset());
     };
     const targetTop = computeTop();
     const rowId = row.dataset.entryId ?? found.id;
@@ -710,24 +728,28 @@
       source.scroll = {
         top: targetTop,
         pinned: false,
-        anchor: { id: rowId, offset: (viewport.clientHeight - row.offsetHeight) / 2 },
+        anchor: { id: rowId, offset: offset() },
       };
     }
-    viewport.scrollTo({ top: targetTop, behavior: preferredScrollBehavior() });
+    viewport.scrollTo({ top: targetTop, behavior: unread ? "instant" : preferredScrollBehavior() });
     const settle = () => {
-      jumpCleanup = undefined;
       if (scroller === viewport && row.isConnected) {
-        // Deferred rows expanding during smooth scroll can shift the target;
-        // recenter once if it landed outside the visible band.
+        // Deferred rows can shift the target as they expand above it.
         const viewRect = viewport.getBoundingClientRect();
         const rowRect = row.getBoundingClientRect();
-        if (rowRect.top < viewRect.top + 24 || rowRect.bottom > viewRect.bottom - 24) {
+        if (unread || rowRect.top < viewRect.top + 24 || rowRect.bottom > viewRect.bottom - 24) {
           viewport.scrollTop = computeTop();
         }
         if (source) source.scroll = readingPosition(viewport);
       }
       jumpSettleFrame = requestAnimationFrame(() => {
         jumpSettleFrame = undefined;
+        jumpCleanup = undefined;
+        if (unread && row.isConnected && scroller === viewport) {
+          // Measure again after deferred rows above the target have expanded.
+          viewport.scrollTop = computeTop();
+          if (source) source.scroll = readingPosition(viewport);
+        }
         jumping = false;
         row.removeAttribute("data-anchor-layout");
         if (scroller === viewport && transcript === source) {
@@ -745,11 +767,15 @@
       viewport.removeEventListener("scrollend", onScrollEnd);
       row.removeAttribute("data-anchor-layout");
     };
-    viewport.addEventListener("scrollend", onScrollEnd, { once: true });
-    jumpGuardTimer = setTimeout(() => {
-      viewport.removeEventListener("scrollend", onScrollEnd);
-      settle();
-    }, 700);
+    if (unread) {
+      jumpSettleFrame = requestAnimationFrame(settle);
+    } else {
+      viewport.addEventListener("scrollend", onScrollEnd, { once: true });
+      jumpGuardTimer = setTimeout(() => {
+        viewport.removeEventListener("scrollend", onScrollEnd);
+        settle();
+      }, 700);
+    }
     flashedId = rowId;
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => {
@@ -893,11 +919,29 @@
     mountedScroller = viewport;
     const position = source?.scroll ?? { top: 0, pinned: true };
     pinned = position.pinned;
-    restorePosition(viewport, position);
+    untrack(() => restorePosition(viewport, position));
     return () => {
       cancelScrollMeasure();
       cancelJump();
     };
+  });
+
+  $effect(() => {
+    const request = hub.unreadJump;
+    const source = transcript;
+    if (
+      !request ||
+      !source ||
+      !scroller ||
+      source.machine?.id !== request.machineId ||
+      ("stateId" in source ? source.stateId : source.threadId) !== request.threadId ||
+      source.hydrating ||
+      source.loadingEarlier ||
+      !source.session
+    )
+      return;
+    hub.unreadJump = undefined;
+    untrack(() => void jumpToEntry({ unread: request.position }));
   });
 
   const focusables = "a[href], button, input, select, summary, textarea, [tabindex]";

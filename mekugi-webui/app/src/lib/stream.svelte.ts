@@ -16,7 +16,12 @@ import {
   textUploadFrames,
   type InitialInput,
 } from "./attachments";
-import { provisionalTitle, threadStatusToStatus, type Machine } from "./hub.svelte";
+import {
+  provisionalTitle,
+  threadStatusToStatus,
+  type Machine,
+  type UnreadPosition,
+} from "./hub.svelte";
 
 function approvalPolicyValue(policy: AskForApproval | null | undefined): string | null {
   if (typeof policy === "string") return policy;
@@ -2282,6 +2287,31 @@ export class Stream {
           : new TransportError("thread not found: " + this.#id, "refused"))
       );
     }
+  }
+
+  unreadEntry({ turnId, itemId, after }: UnreadPosition): Entry | undefined {
+    if (after) {
+      // A repeated receipt names the native client's old unread turn. Locate
+      // the first completion since our previous snapshot instead.
+      const first = this.#turns[0]?.completedAt;
+      if (this.#turnsBackwardsCursor && first && first * 1000 > after) return;
+      turnId = this.#turns.find(
+        (turn) =>
+          (turn.completedAt ?? 0) * 1000 > after &&
+          turn.items.some((item) => item.type === "agentMessage"),
+      )?.id;
+    }
+    let fallback: Entry | undefined;
+    for (const entry of this.allTranscriptEntries) {
+      if (turnId && entry.turnId !== turnId) continue;
+      if (entry.kind !== "assistant" && entry.kind !== "question") continue;
+      if (itemId && entry.itemId === itemId) return entry;
+      // Replayed item IDs can change. Fall back to the first reply in
+      // that turn, or the latest reply for cards saved without an anchor.
+      if (turnId) fallback ??= entry;
+      else if (!itemId) fallback = entry;
+    }
+    return fallback;
   }
 
   async earlier(): Promise<boolean> {

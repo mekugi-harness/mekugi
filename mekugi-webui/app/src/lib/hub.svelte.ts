@@ -51,6 +51,7 @@ import {
 import { compose, select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
+export type UnreadPosition = { turnId?: string; itemId?: string; after?: number };
 export type ThreadCardState = {
   machineId: string;
   threadId: string;
@@ -63,6 +64,7 @@ export type ThreadCardState = {
   readUpdatedAt?: number;
   stateKey?: string;
   unread?: boolean;
+  firstUnread?: UnreadPosition;
 };
 type ThreadStatePatch = Partial<
   Pick<
@@ -75,6 +77,7 @@ type ThreadStatePatch = Partial<
     | "readUpdatedAt"
     | "stateKey"
     | "unread"
+    | "firstUnread"
   >
 > & { expectedReadAt?: number };
 type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
@@ -801,7 +804,11 @@ export class Machine {
       receipt?.firstUnread?.type === "turn" &&
       receipt.revision !== previous.nativeReceipt.revision
     ) {
-      this.#syncListingReadState(incoming.id, incoming);
+      this.#syncListingReadState(
+        incoming.id,
+        incoming,
+        this.#receiptPosition(previous, receipt.firstUnread.turnId),
+      );
     }
   }
 
@@ -850,10 +857,22 @@ export class Machine {
     return merged;
   }
 
-  #syncListingReadState(threadId: string, updated: Listed | undefined): void {
+  #receiptPosition(previous: Listed | undefined, turnId: string): UnreadPosition {
+    // Native clients can leave a much older turn unread even after a WebUI read.
+    const prior = previous?.nativeReceipt?.firstUnread;
+    return prior?.type === "turn" && prior.turnId === turnId
+      ? { after: previous?.updated }
+      : { turnId };
+  }
+
+  #syncListingReadState(
+    threadId: string,
+    updated: Listed | undefined,
+    position: UnreadPosition,
+  ): void {
     if (hub.isActivelyFocused(this.id, threadId))
       void hub.markRead(this.id, threadId, updated, true);
-    else void hub.markUnread(this.id, threadId);
+    else void hub.markUnread(this.id, threadId, position);
   }
 
   removeListing(threadId: string): void {
@@ -888,6 +907,10 @@ export class Machine {
           this.#changeListing(threadId, { nativeReceipt: readState });
           break;
         }
+        const position = this.#receiptPosition(
+          this.sessions?.find((s) => s.id === threadId),
+          readState.firstUnread.turnId,
+        );
         const updated = this.#changeListing(
           threadId,
           {
@@ -897,14 +920,18 @@ export class Machine {
           "turn",
         );
         // A durable receipt can beat the first page containing its row.
-        this.#syncListingReadState(threadId, updated);
+        this.#syncListingReadState(threadId, updated, position);
         break;
       }
       case "item/completed": {
         const { threadId, item } = notification.params;
         if (item.type !== "agentMessage") break;
         const updated = this.#changeListing(threadId, { updated: Date.now() }, "turn");
-        if (updated) this.#syncListingReadState(threadId, updated);
+        if (updated)
+          this.#syncListingReadState(threadId, updated, {
+            turnId: notification.params.turnId,
+            itemId: item.id,
+          });
         break;
       }
       case "turn/started":
@@ -918,12 +945,10 @@ export class Machine {
         );
         if (notification.method === "turn/completed" && updated?.modelProvider === GEMINI_WEB)
           void this.refreshGemini();
-        if (
-          notification.method === "turn/completed" &&
-          updated &&
-          turn.items?.some((item) => item.type === "agentMessage")
-        ) {
-          this.#syncListingReadState(threadId, updated);
+        if (notification.method === "turn/completed" && updated) {
+          const message = turn.items?.find((item) => item.type === "agentMessage");
+          if (message)
+            this.#syncListingReadState(threadId, updated, { turnId: turn.id, itemId: message.id });
         }
         break;
       }
@@ -1390,6 +1415,23 @@ class Hub {
     );
   }
 
+  unreadJump = $state.raw<{ machineId: string; threadId: string; position: UnreadPosition }>();
+
+  openThread(machineId: string, thread: Listed): void {
+    // Capture before focus acknowledges the card, even on a same-thread click.
+    const state = this.threadState(machineId, thread.id);
+    this.unreadJump = undefined;
+    if (state?.unread) {
+      // Cards saved before message anchors may still have a native receipt.
+      const receipt = thread.nativeReceipt?.firstUnread;
+      const position =
+        state.firstUnread ??
+        (receipt?.type === "turn" ? { turnId: receipt.turnId } : { after: state.readUpdatedAt });
+      this.unreadJump = { machineId, threadId: thread.id, position };
+    }
+    this.focusThread(machineId, thread.id, thread);
+  }
+
   focusThread(machineId: string, threadId: string, listing?: Listed): void {
     if (typeof document !== "undefined" && document.hidden) return;
     const sessions = this.machines.find((m) => m.id === machineId)?.sessions;
@@ -1474,6 +1516,7 @@ class Hub {
       ...(thread ? { readUpdatedAt: threadUpdated } : {}),
       ...(nextStateKey ? { stateKey: nextStateKey } : {}),
       unread: false,
+      firstUnread: undefined,
     };
     const next: ThreadCardState = {
       machineId,
@@ -1486,7 +1529,11 @@ class Hub {
     await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch });
   }
 
-  async markUnread(machineId: string, threadId: string): Promise<void> {
+  async markUnread(
+    machineId: string,
+    threadId: string,
+    firstUnread: UnreadPosition,
+  ): Promise<void> {
     const current = this.threadState(machineId, threadId);
     if (current?.unread) return;
     const next: ThreadCardState = {
@@ -1494,11 +1541,12 @@ class Hub {
       threadId,
       ...current,
       unread: true,
+      firstUnread,
     };
     this.#setThreadState(next);
     await this.#enqueueThreadWrite(machineId, threadId, {
       delete: false,
-      patch: { unread: true, expectedReadAt: current?.readAt ?? 0 },
+      patch: { unread: true, firstUnread, expectedReadAt: current?.readAt ?? 0 },
     });
   }
 
