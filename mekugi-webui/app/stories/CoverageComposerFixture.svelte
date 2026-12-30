@@ -5,6 +5,7 @@
   import type { VoiceControls } from "../src/lib/dictation.svelte";
   import Composer from "../src/lib/Composer.svelte";
   import { Machine } from "../src/lib/hub.svelte";
+  import type { Status } from "../src/lib/protocol";
   import { semantic } from "../src/lib/semantic.svelte";
   import { Stream, streams } from "../src/lib/stream.svelte";
   import { models } from "./models";
@@ -14,6 +15,7 @@
     draftError,
     onSteer,
     speech,
+    status,
     mode = "ready",
     attachedFile = false,
     waiting = false,
@@ -27,6 +29,7 @@
     draftError?: string;
     onSteer?: (params: unknown) => void;
     speech?: VoiceControls;
+    status?: Status;
     mode?: "ready" | "working" | "offline" | "delegate" | "one-off" | "hook-review";
     attachedFile?: boolean;
     waiting?: boolean;
@@ -150,6 +153,7 @@
   machine.request = request;
   let shown = $state(false);
   $effect.pre(() => {
+    stream.status = status ?? {};
     stream.turnStartedAt = 1000;
     stream.lastActivityAt = quiet ? 2000 : 60000;
     machine.wakeups = sleeping ? { preview: Math.floor(Date.now() / 1000) + 300 } : {};

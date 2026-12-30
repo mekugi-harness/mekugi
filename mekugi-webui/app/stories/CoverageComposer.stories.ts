@@ -36,6 +36,20 @@ export const WorkingSteering: Story = {
     await waitFor(() => expect(canvas.getByRole("button", { name: "Steer turn" })).toBeEnabled());
   },
 };
+export const FailedTurn: Story = {
+  args: {
+    draft: "",
+    status: {
+      alert: true,
+      text: "Failed",
+      completed: 1_672_778,
+      failure: "No response after 240s.",
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("Failed in 27m 52s: No response after 240s.")).toBeVisible();
+  },
+};
 export const OfflineRetainsDraft: Story = {
   args: { mode: "offline" },
   async play({ canvas }) {

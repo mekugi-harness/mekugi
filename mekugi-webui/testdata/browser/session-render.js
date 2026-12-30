@@ -888,6 +888,14 @@ async (page) => {
   emit("turn/completed", { turn: { ...live, status: "completed", items: [item] } });
   await copyCode.nth(1).waitFor();
   if (await copyCode.count() !== 2) throw new Error("Expected one action per settled code block");
+  const failed = { ...live, id: "timeout" };
+  emit("turn/started", { turnId: failed.id, turn: failed });
+  emit("turn/completed", {
+    turnId: failed.id,
+    turn: { ...failed, status: "failed", durationMs: 1672778, error: { message: "No response after 240s." } },
+  });
+  const alert = page.locator("[data-thread-activity]").getByRole("status").filter({ hasText: "240s" });
+  const failure = await alert.innerText();
   return [
     `Profiles\n${profileBaseline}`,
     `Shell composer\n${firstShell}\n${shellPrompt}\n${shellTarget}`,
@@ -897,6 +905,7 @@ async (page) => {
     `Edit rows\n${edits}`,
     `Attachment Details\n${attachmentBaseline}`,
     `Context boundary\n${resetLabel}`,
+    `Failed turn\n${failure}`,
     cases.join("\n"),
   ].join("\n\n");
 }

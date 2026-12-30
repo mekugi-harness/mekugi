@@ -3476,11 +3476,7 @@ export class Stream {
             alert: failed,
             completed: elapsed,
             failure: turn.error?.message,
-            text: failed
-              ? turn.error?.message
-              : turn.status === "interrupted"
-                ? "Interrupted"
-                : undefined,
+            text: failed ? "Failed" : turn.status === "interrupted" ? "Interrupted" : undefined,
           };
           this.input = { ...this.input, stoppable: false };
           this.#upsertTurn(turn);
