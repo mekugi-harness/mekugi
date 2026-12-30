@@ -522,9 +522,12 @@ git diff rust-v0.173.0 HEAD
   `SESSION_TMP`, and appends it to `PATH` (reported via `on_path="true"` on
   `<session_tmp>`). The native skills extension uses the local `skills-mgr`
   catalog where configured and otherwise retains stock skill discovery.
-  Changing directory preserves managed discovery without transferring
-  command trust. Managed updates can send only differences against a
-  visible developer catalog, retaining complete snapshots for reset.
+  Changing directory re-evaluates read-only destination project trust from
+  configured non-project `[projects]` entries (including registered Git
+  worktrees) without transferring command trust to untrusted destinations;
+  untrusted destinations stay inventory-only. Managed updates send only
+  differences against a visible developer catalog inside `<skills_instructions>`,
+  retaining complete snapshots for reset.
 - Model requests reuse repeated tool output and source text without replacing
   the original retained records, preferring a single-base unified diff over
   fragmented multi-segment references when savings stay within a bounded
