@@ -771,7 +771,10 @@ git diff rust-v0.173.0 HEAD
   fires on `response.created`, both before response buffering or interception.
   Existing clients ignoring unknown notifications remain compatible.
 - `thread/list` accepts additive optional `compact` and `updatedAfter`
-  parameters. When `compact` is true, responses omit `gitInfo`, `path`, and
+  parameters. `thread/list` refreshes each thread's `gitInfo.branch` from
+  the live repository `HEAD` when `cwd` exists on disk (including linked
+  worktrees). When `compact` is true, responses keep only `gitInfo.branch`
+  and omit `gitInfo.sha`, `gitInfo.originUrl`, `path`, and
   `preview` for named threads (capping unnamed `preview` to 240 characters)
   and exclude internal threads (`guardian_review`, `mekugi_btw`,
   `mekugi_side`, `mekugi_side_question`, and guardian sub-agents) server-side.
