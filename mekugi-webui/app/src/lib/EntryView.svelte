@@ -22,7 +22,7 @@
   import * as Trace from "./ui/trace";
   import { caret } from "./ui/styles";
   import Tag from "./ui/Tag.svelte";
-  import ValueRow from "./ValueRow.svelte";
+  import ValueRow, { effectGrid, toolGrid as toolGridClasses } from "./ValueRow.svelte";
   import Wait from "./Wait.svelte";
 
   // owner is the agent whose activity the transcript shows. views are
@@ -230,10 +230,7 @@
   // Incoming replies use their summary or excerpt in the recipient's feed;
   // the displayed agent's own replies remain complete.
   const reply = $derived(traffic?.incoming);
-  const toolGrid = $derived([
-    "grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-2",
-    preferences.eventLabels && "max-sm:grid-cols-[minmax(0,1fr)_auto]",
-  ]);
+  const toolGrid = $derived(toolGridClasses(preferences.eventLabels));
   const thought = (ms?: number) => (ms && ms >= 1000 ? `Thought for ${duration(ms)}` : "Thought");
   // Consecutive thoughts fold into one line headed by the latest.
   const reasoning = $derived((thoughts ?? [entry]).flatMap((e) => e.values ?? []));
@@ -325,8 +322,8 @@
   {@const group = edits.via.get(index)!}
   <div
     class={[
-      "col-span-full grid grid-cols-subgrid items-start py-[5px]",
-      group.effect && "ml-3 border-l border-rule pl-3",
+      "col-span-full items-start py-[5px]",
+      group.effect ? effectGrid(preferences.eventLabels) : "grid grid-cols-subgrid",
     ]}
   >
     <span class="text-small leading-5 font-medium text-muted max-sm:col-span-full">Via</span>

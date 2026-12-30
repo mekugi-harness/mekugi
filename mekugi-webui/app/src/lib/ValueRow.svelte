@@ -1,3 +1,15 @@
+<script module lang="ts">
+  // An indented subgrid would widen the parent command's icon column.
+  export const toolGrid = (labels: boolean) => [
+    "grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-2",
+    labels && "max-sm:grid-cols-[minmax(0,1fr)_auto]",
+  ];
+  export const effectGrid = (labels: boolean) => [
+    ...toolGrid(labels),
+    "ml-3 border-l border-rule pl-3",
+  ];
+</script>
+
 <script lang="ts">
   import { preferences } from "./preferences.svelte";
   import { getContext, untrack } from "svelte";
@@ -97,6 +109,9 @@
   const normalizedWorkdir = $derived(normalizeWorkdir(value.workdir, workspace));
   const showWorkdir = $derived(
     !result && !!normalizedWorkdir && (!groupWorkdir || normalizedWorkdir !== groupWorkdir),
+  );
+  const hasSuffix = $derived(
+    showWorkdir || value.observers?.length || value.sources?.length || value.autoReload,
   );
   const editRoot = $derived(groupWorkdir || workspace);
   const displayPath = $derived(
@@ -306,9 +321,9 @@
   const toggle =
     "-my-1.5 inline-flex min-h-8 items-center gap-1 rounded-control px-2 font-sans text-small text-muted hover:bg-active hover:text-ink max-sm:min-h-11";
   const rowClasses = $derived([
-    "w-full min-w-0 col-span-full grid grid-cols-subgrid items-start",
+    "min-w-0 col-span-full items-start",
     value.pending ? "opacity-55" : value.subsumed && "opacity-70",
-    value.effect && "ml-3 border-l border-rule pl-3",
+    value.effect ? effectGrid(preferences.eventLabels) : "w-full grid grid-cols-subgrid",
   ]);
 </script>
 
@@ -436,7 +451,7 @@
           <div
             class={[
               "max-w-full min-w-0 items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code",
-              i === reads.length - 1 ? "inline-flex" : "flex",
+              hasSuffix && i === reads.length - 1 ? "inline-flex" : "flex",
               hasSeparateRanges && "flex-wrap",
             ]}
           >
@@ -558,7 +573,12 @@
           {/if}
         </span>
       {:else if value.path}
-        <div class="inline-flex max-w-full min-w-0 flex-wrap items-baseline gap-x-2">
+        <div
+          class={[
+            "max-w-full min-w-0 flex-wrap items-baseline gap-x-2",
+            hasSuffix ? "inline-flex" : "flex",
+          ]}
+        >
           <span class="min-w-0 font-mono text-code">
             {#if scriptOpen && value.foldSource}
               <bdi class="wrap-anywhere" style="direction: ltr">{value.path}</bdi>

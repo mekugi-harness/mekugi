@@ -420,7 +420,15 @@ export const ShellChanges: Story = {
       reply,
     ],
   },
-  async play({ canvas }) {
+  async play({ canvas, canvasElement }) {
+    const [commandGap, editGap] = Array.from(
+      canvasElement.querySelectorAll('[data-ai-element="tool"]'),
+      (row) => {
+        const icon = row.querySelector("svg")!.getBoundingClientRect();
+        return row.querySelector("code, .path")!.getBoundingClientRect().left - icon.right;
+      },
+    );
+    await expect(commandGap).toBe(editGap);
     await expect(canvas.getByText("Observed by 2 commands")).toBeVisible();
     await expect(canvas.getByText("src/report.json")).toBeVisible();
   },
