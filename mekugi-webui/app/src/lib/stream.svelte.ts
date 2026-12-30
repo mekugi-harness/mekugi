@@ -1093,6 +1093,8 @@ interface HookRecord {
   key: string;
   id: string;
   turnId: string | null;
+  afterItemId?: string;
+  afterNonHookId?: string;
   afterItemCount: number;
   run: HookRunSummary;
 }
@@ -1275,12 +1277,22 @@ export function buildFeed(
     if (list) list.push(hook);
     else hooksByTurn.set(hook.turnId, [hook]);
   }
-  for (const list of hooksByTurn.values()) {
-    if (list.length > 1) list.sort((a, b) => a.afterItemCount - b.afterItemCount);
-  }
   for (let t = 0; t < turns.length; t++) {
     const turn = turns[t];
     const turnHooks = hooksByTurn.get(turn.id) ?? [];
+    // Active snapshots can include hook rows that retained history omits.
+    // Resolve shifted anchors once for both follow-up scanning and rendering.
+    let positions: Map<string, number> | undefined;
+    for (const [index, hook] of turnHooks.entries()) {
+      const { afterItemId, afterItemCount } = hook;
+      if (!afterItemId || turn.items[afterItemCount - 1]?.id === afterItemId) continue;
+      positions ??= new Map(turn.items.map((item, i) => [item.id, i + 1]));
+      const position =
+        positions.get(afterItemId) ??
+        (hook.afterNonHookId !== undefined ? positions.get(hook.afterNonHookId) : 0);
+      if (position !== undefined) turnHooks[index] = { ...hook, afterItemCount: position };
+    }
+    if (turnHooks.length > 1) turnHooks.sort((a, b) => a.afterItemCount - b.afterItemCount);
     let lastMessage = turn.items.length - 1;
     while (lastMessage >= 0) {
       const { type } = turn.items[lastMessage];
@@ -1528,7 +1540,10 @@ export function buildFeed(
     }
     while (hookIdx < turnHooks.length) emitHook(turnHooks[hookIdx++]);
   }
-  for (const hook of hooks) emitHook(hook);
+  // A cached hook from a paged-out turn must not trail the newest reply.
+  for (const hook of hooks) {
+    if (!hook.turnId) emitHook(hook);
+  }
   const questions = [...calls.values()].flatMap((call) => {
     const remaining = call.questions.filter((q) => unsettled.has(q.id));
     return remaining.length ? [{ ...call, questions: remaining }] : [];
@@ -3800,11 +3815,21 @@ export class Stream {
     }
     if (!matched) {
       const turn = turnId ? this.#turns.find((t) => t.id === turnId) : undefined;
+      const items = turn?.items ?? [];
+      let anchor = items.length - 1;
+      while (
+        anchor >= 0 &&
+        (items[anchor].type === "hookRun" || items[anchor].type === "hookPrompt")
+      ) {
+        anchor--;
+      }
       this.#hooks.push({
         key: `${run.id}:${++this.#hookSeq}`,
         id: run.id,
         turnId,
-        afterItemCount: turn ? turn.items.length : 0,
+        afterItemId: items.at(-1)?.id,
+        afterNonHookId: items[anchor]?.id,
+        afterItemCount: items.length,
         run,
       });
     }

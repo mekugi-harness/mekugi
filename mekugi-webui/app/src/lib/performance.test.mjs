@@ -61,6 +61,56 @@ function fakeMachine(handlers = {}) {
   };
 }
 
+test("a blocked stop stays before the retry when refreshed history omits live hooks", async () => {
+  const thread = { id: "thread", cwd: "/repo", status: { type: "active", activeFlags: [] } };
+  const first = { type: "agentMessage", id: "first", phase: "final_answer", text: "Initial reply" };
+  const retry = { ...first, id: "retry", text: "Cleanup complete" };
+  const prior = {
+    type: "hookRun",
+    id: "prior",
+    run: { id: "check", eventName: "preToolUse", status: "completed", entries: [] },
+  };
+  const turn = {
+    id: "turn",
+    status: "inProgress",
+    items: [prior, first, { ...prior, id: "second-check" }],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread, model: "fixture", initialTurnsPage: { data: [turn] } }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  const emit = (method, params) =>
+    machine.emitNotification({
+      method,
+      params: { threadId: thread.id, turnId: turn.id, ...params },
+    });
+  const run = { id: "gate", eventName: "stop", entries: [], status: "blocked", startedAt: 1 };
+  emit("hook/started", { run: { ...run, status: "running" } });
+  emit("hook/completed", { run });
+  emit("item/completed", { item: retry });
+  emit("hook/completed", { run: { ...run, startedAt: 2, status: "completed" } });
+  const rows = () => stream.transcriptEntries.map((e) => e.values?.[0]?.hook?.status ?? e.itemId);
+  assert.deepEqual(rows(), ["completed", "first", "completed", "blocked", "retry", "completed"]);
+
+  turn.items = [first, retry];
+  turn.status = "completed";
+  await stream.refresh();
+  assert.deepEqual(rows(), ["first", "blocked", "retry", "completed"]);
+  const html = render(Transcript, { props: { entries: stream.transcriptEntries } }).body;
+  assert.match(text(html), /Initial reply[^]*blocked[^]*Cleanup complete/);
+
+  turn.items = [first, { type: "hookRun", id: "saved", run }, retry];
+  await stream.refresh();
+  assert.deepEqual(rows(), ["first", "blocked", "retry", "completed"]);
+
+  turn.id = "later";
+  turn.items = [{ ...retry, id: "later-reply" }];
+  await stream.refresh();
+  assert.deepEqual(rows(), ["later-reply"]);
+});
+
 test("live activity tracks overlapping stop hooks after the final reply", async () => {
   const { default: ThreadActivity } = await load("$lib/ThreadActivity.svelte");
   const thread = { id: "thread", cwd: "/repo", status: { type: "active", activeFlags: [] } };
