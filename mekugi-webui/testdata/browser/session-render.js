@@ -403,25 +403,26 @@ async (page) => {
   const preset = page.getByRole("dialog", { name: "Add preset 1", exact: true });
   const presetPrompt = preset.getByLabel("Prompt or slash command");
   const presetLabel = preset.getByLabel("Label", { exact: true });
-  const borderColor = (field) => field.evaluate(async (element) => {
+  const fieldFrame = (field) => field.evaluate(async (element) => {
     getComputedStyle(element).borderTopColor;
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
-    return getComputedStyle(element).borderTopColor;
+    const style = getComputedStyle(element);
+    return [style.borderTopColor, style.boxShadow, style.outlineStyle].join("|");
   });
   await presetPrompt.click();
   if (await presetPrompt.evaluate((field) => getComputedStyle(field).outlineStyle !== "none")) {
     throw new Error("Clicking the preset prompt showed a keyboard outline");
   }
-  const resting = await borderColor(presetLabel);
+  const resting = await fieldFrame(presetLabel);
   await page.keyboard.press("Tab");
   if (
     !(await presetLabel.evaluate((field) => {
       const style = getComputedStyle(field);
       return field === document.activeElement && field.matches(":focus-visible") &&
-        style.outlineStyle === "solid" && style.outlineWidth === "1px" &&
-        style.outlineColor !== style.caretColor;
-    })) || await borderColor(presetLabel) !== resting
-  ) throw new Error("Preset Label should retain one keyboard outline, not add an accent border");
+        field.matches(":read-write") && style.outlineStyle === "none" &&
+        style.caretColor !== "rgba(0, 0, 0, 0)";
+    })) || await fieldFrame(presetLabel) !== resting
+  ) throw new Error("Tab should focus the editable preset Label with a caret and no focus border");
   await page.keyboard.press("Escape");
   await preset.waitFor({ state: "hidden" });
   const edits = await page.locator("[data-entry]").filter({ hasText: ".rs" }).evaluateAll(
@@ -561,6 +562,10 @@ async (page) => {
         await document.fonts.ready;
         const [paragraph, reference] = prose.querySelectorAll("p");
         const block = prose.querySelector("pre");
+        // Inline copy leaves Details beside the prose on wide screens.
+        const entry = prose.closest("[data-entry]");
+        const column = entry.getBoundingClientRect();
+        const details = entry.querySelector('button[aria-label="Details"]').getBoundingClientRect();
         const bounds = prose.getBoundingClientRect();
         const table = prose.querySelector("table").getBoundingClientRect();
         const composer = document.getElementById("composer-text")
@@ -580,7 +585,9 @@ async (page) => {
           railClear: innerWidth < 640 ? !rail?.offsetWidth :
             !!rail?.offsetWidth && rail.getBoundingClientRect().right < bounds.left,
           aligned: Math.abs(bounds.left - composer.left) <= 1 &&
-            Math.abs(bounds.right - composer.right) <= 1,
+            Math.abs(column.right - composer.right) <= 1 &&
+            (innerWidth < 640 ? Math.abs(bounds.right - column.right) <= 1 :
+              bounds.right <= details.left && Math.abs(details.right - column.right) <= 1),
           contained: bounds.left >= 0 && bounds.right <= innerWidth &&
             document.documentElement.scrollWidth === innerWidth &&
             reference.scrollWidth <= reference.clientWidth &&
@@ -768,12 +775,13 @@ async (page) => {
     const fit = await reply.evaluate((prose, expected) => {
       const font = parseFloat(getComputedStyle(prose).fontSize);
       const text = prose.getBoundingClientRect();
+      const column = prose.closest("[data-entry]").getBoundingClientRect();
       const composer = document.getElementById("composer-text")
         .closest('[data-slot="prompt-input"]').getBoundingClientRect();
       return font === expected &&
         text.width / font >= 40 && text.width / font <= 47 &&
         Math.abs(text.left - composer.left) < 2 &&
-        Math.abs(text.width - composer.width) < 2 &&
+        Math.abs(column.width - composer.width) < 2 &&
         document.documentElement.scrollWidth <= innerWidth;
     }, expectedFont);
     if (!fit) throw new Error("Unbalanced reading and draft sizing at " + width + "×" + height);
@@ -835,7 +843,7 @@ async (page) => {
   await usage.waitFor({ state: "hidden" });
   await page.keyboard.press("Escape");
   await tabs.waitFor({ state: "hidden" });
-  await page.setViewportSize({ width: 1920, height: 720 });
+  await page.setViewportSize({ width: 1920, height: 540 });
   const opener = page.locator("[data-entry]").filter({ has: reply })
     .getByRole("button", { name: "Details", exact: true });
   await opener.press("Enter");
@@ -843,8 +851,9 @@ async (page) => {
   await tabs.getByRole("tab", { name: "Details" }).click();
   // Read an earlier row while Details is docked. Returning keyboard focus
   // to the original action must not scroll the reader back to that reply.
-  await progress.evaluate((row) => row.scrollIntoView({ block: "start" }));
-  if (await opener.evaluate((button) => button.getBoundingClientRect().top < innerHeight))
+  await progress.evaluate((row) => { row.closest(".transcript-scroller").scrollTop = 0; });
+  if (await opener.evaluate((button) => button.getBoundingClientRect().top <
+    button.closest(".transcript-scroller").getBoundingClientRect().bottom))
     throw new Error("Details opener should be off screen before dismissal");
   const before = await progress.evaluate((row) => row.getBoundingClientRect().top);
   const closeDetails = page.locator("#activity-details").getByRole("button", { name: "Close details" });

@@ -7,6 +7,8 @@ Before edits
   - text: ", other/live.go and src/before.go."
   - link "Guide":
     - /url: "#activity-details"
+  - button "Copy response"
+  - status
 
 After edits
 - paragraph:
@@ -24,3 +26,5 @@ After edits
   - text: ", other/live.go and src/before.go."
   - link "Guide":
     - /url: "#activity-details"
+  - button "Copy response"
+  - status
