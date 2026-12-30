@@ -80,7 +80,12 @@ type ThreadStatePatch = Partial<
 type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
 type ListingChange =
   | Listed
-  | Partial<Pick<Listed, "title" | "description" | "workspace" | "status" | "waiting" | "updated">>
+  | Partial<
+      Pick<
+        Listed,
+        "title" | "description" | "workspace" | "status" | "waiting" | "updated" | "nativeReceipt"
+      >
+    >
   | null;
 const lastMachineKey = "mekugi.last-machine.v1";
 const machinesEndpoint = "/api/machines";
@@ -212,8 +217,9 @@ export function provisionalTitle(preview: string | null | undefined): string | u
     : undefined;
 }
 
-function threadToListed(thread: Thread): Listed {
+function threadToListed(thread: Thread, page?: ThreadListResponse): Listed {
   return {
+    nativeReceipt: page?.readStates?.[thread.id],
     id: thread.id,
     modelProvider: thread.modelProvider,
     capabilities: thread.capabilities,
@@ -323,7 +329,9 @@ export class Machine {
   #rateLimitsUnsupported = false;
   #rateLimitsPushed = false;
   #unarchiveReads = new Map<string, AbortController>();
-  #liveUnpersisted = new Set<string>();
+  // Keep fresh starts private until the first turn. A null entry protects
+  // a visible live session until thread/list catches up.
+  #liveStarts = new Map<string, Listed | null>();
   #hasFullList = false;
   #lastUpdatedAt?: number;
   #lastSyncedAt = 0;
@@ -474,7 +482,8 @@ export class Machine {
                 : Math.max(maxUpdatedAt, thread.updatedAt);
           }
           if (standaloneThread(thread) && !all.has(thread.id)) {
-            all.set(thread.id, threadToListed(thread));
+            this.#liveStarts.delete(thread.id);
+            all.set(thread.id, threadToListed(thread, response));
           }
         }
         if (cursor && all.size === previousSize) continue;
@@ -485,15 +494,11 @@ export class Machine {
         for (const listed of this.sessions ?? []) {
           const incoming = all.get(listed.id);
           if (incoming) {
-            if (listed.updated && listed.updated > (incoming.updated ?? 0))
-              incoming.updated = listed.updated;
+            this.#reconcileSnapshot(listed, incoming, changes.get(listed.id));
             continue;
           }
           const change = changes.get(listed.id);
-          if (
-            change !== null &&
-            ((change && "id" in change) || this.#liveUnpersisted.has(listed.id))
-          )
+          if (change !== null && ((change && "id" in change) || this.#liveStarts.has(listed.id)))
             next.push(listed);
           else if (cursor) stale.push(listed);
         }
@@ -505,7 +510,6 @@ export class Machine {
           this.sessions = stale.length ? next.concat(stale) : next;
         }
       } while (cursor);
-      for (const id of all.keys()) this.#liveUnpersisted.delete(id);
       this.#hasFullList = true;
       this.#lastSyncedAt = Date.now();
       this.listError = false;
@@ -574,8 +578,7 @@ export class Machine {
     const watermark = this.#lastUpdatedAt!;
     const checkIds = (this.sessions ?? [])
       .filter(
-        (session) =>
-          session.status.running || session.waiting || this.#liveUnpersisted.has(session.id),
+        (session) => session.status.running || session.waiting || this.#liveStarts.has(session.id),
       )
       .map((session) => session.id);
     try {
@@ -609,7 +612,7 @@ export class Machine {
           trackUpdatedAt(thread);
           if (standaloneThread(thread)) {
             seen.add(thread.id);
-            if (!upserts.has(thread.id)) upserts.set(thread.id, threadToListed(thread));
+            if (!upserts.has(thread.id)) upserts.set(thread.id, threadToListed(thread, response));
           }
           if (typeof thread.updatedAt === "number" && thread.updatedAt < watermark) {
             reachedWatermark = true;
@@ -663,11 +666,11 @@ export class Machine {
           trackUpdatedAt(thread);
           if (standaloneThread(thread)) {
             found.add(thread.id);
-            upserts.set(thread.id, threadToListed(thread));
+            upserts.set(thread.id, threadToListed(thread, response));
           }
         }
         for (const id of batch) {
-          if (!found.has(id) && !this.#liveUnpersisted.has(id)) removed.add(id);
+          if (!found.has(id) && !this.#liveStarts.has(id)) removed.add(id);
         }
       }
 
@@ -678,18 +681,17 @@ export class Machine {
         const change = changes.get(session.id);
         if (change === null) continue;
         if (removed.has(session.id) && change === undefined) {
-          this.#liveUnpersisted.delete(session.id);
+          this.#liveStarts.delete(session.id);
           continue;
         }
         existingIds.add(session.id);
         const incoming = upserts.get(session.id);
-        if (incoming && session.updated && session.updated > (incoming.updated ?? 0))
-          incoming.updated = session.updated;
+        if (incoming) this.#reconcileSnapshot(session, incoming, change);
         const updated = incoming ?? session;
         next.push(change ? mergeListing(updated, change) : updated);
       }
       for (const [id, listed] of upserts) {
-        this.#liveUnpersisted.delete(id);
+        this.#liveStarts.delete(id);
         if (existingIds.has(id)) continue;
         const change = changes.get(id);
         if (change === null) continue;
@@ -728,8 +730,9 @@ export class Machine {
         (entry) => entry.id === threadId && standaloneThread(entry),
       );
       if (!thread) return;
+      this.#liveStarts.delete(thread.id);
       this.#recordUpdatedAt(thread);
-      this.#changeListing(thread.id, threadToListed(thread), true);
+      this.#changeListing(thread.id, threadToListed(thread, response), "unarchive");
     } catch {
       if (!controller.signal.aborted) this.listError = true;
     } finally {
@@ -785,8 +788,38 @@ export class Machine {
     this.start();
   }
 
-  // Publish every listing change, returning a row only for new activity.
-  #changeListing(threadId: string, change: ListingChange, ordered = false): Listed | undefined {
+  #reconcileSnapshot(previous: Listed, incoming: Listed, change: ListingChange | undefined): void {
+    if (previous.updated && previous.updated > (incoming.updated ?? 0))
+      incoming.updated = previous.updated;
+    // The first snapshot is a baseline, not a backlog of unread messages.
+    // Compare revisions, not turn IDs: the earliest unread turn can stay
+    // fixed across multiple completions. A live receipt beats a stale page.
+    if (change === null || change?.nativeReceipt) return;
+    const receipt = incoming.nativeReceipt;
+    if (
+      previous.nativeReceipt &&
+      receipt?.firstUnread?.type === "turn" &&
+      receipt.revision !== previous.nativeReceipt.revision
+    ) {
+      this.#syncListingReadState(incoming.id, incoming);
+    }
+  }
+
+  #changeListing(
+    threadId: string,
+    change: ListingChange,
+    source?: "turn" | "unarchive",
+  ): Listed | undefined {
+    const pending = this.#liveStarts.get(threadId);
+    if (pending && change && !("id" in change)) {
+      const next = mergeListing(pending, change);
+      if (next.status.running || source === "turn") {
+        this.#liveStarts.set(threadId, null);
+        change = next;
+      } else {
+        this.#liveStarts.set(threadId, next);
+      }
+    }
     const changes = this.#threadRefresh?.changes;
     if (changes) {
       const previous = changes.get(threadId);
@@ -798,7 +831,8 @@ export class Machine {
     const index = current.findIndex((s) => s.id === threadId);
     if (index < 0) {
       if (change && "id" in change) {
-        this.sessions = ordered ? insertListingInOrder(current, change) : [change, ...current];
+        this.sessions =
+          source === "unarchive" ? insertListingInOrder(current, change) : [change, ...current];
         return change;
       }
       return undefined;
@@ -813,14 +847,10 @@ export class Machine {
     const merged = mergeListing(previous, change);
     next[index] = merged;
     this.sessions = next;
-    return merged.updated !== previous.updated ||
-      threadStateKey(merged) !== threadStateKey(previous)
-      ? merged
-      : undefined;
+    return merged;
   }
 
   #syncListingReadState(threadId: string, updated: Listed | undefined): void {
-    if (!updated) return;
     if (hub.isActivelyFocused(this.id, threadId))
       void hub.markRead(this.id, threadId, updated, true);
     else void hub.markUnread(this.id, threadId);
@@ -828,7 +858,7 @@ export class Machine {
 
   removeListing(threadId: string): void {
     this.#unarchiveReads.get(threadId)?.abort();
-    this.#liveUnpersisted.delete(threadId);
+    this.#liveStarts.delete(threadId);
     this.#changeListing(threadId, null);
     void hub.forgetThreadState(this.id, threadId);
   }
@@ -836,38 +866,70 @@ export class Machine {
   #handleNotification(notification: ServerNotification): void {
     switch (notification.method) {
       case "thread/started": {
-        if (!standaloneThread(notification.params.thread)) break;
-        const listed = threadToListed(notification.params.thread);
-        if (!this.sessions?.some((s) => s.id === listed.id)) this.#liveUnpersisted.add(listed.id);
+        const { thread } = notification.params;
+        if (!standaloneThread(thread)) break;
+        const listed = threadToListed(thread);
         this.#unarchiveReads.get(listed.id)?.abort();
+        if (!this.sessions?.some((s) => s.id === listed.id)) {
+          if (!thread.preview?.trim() && !thread.forkedFromId && !listed.status.running) {
+            this.#liveStarts.set(listed.id, listed);
+            break;
+          }
+          this.#liveStarts.set(listed.id, null);
+        }
         this.#changeListing(listed.id, listed);
+        break;
+      }
+      case "thread/readState/changed": {
+        // Unlike transcript events, terminal receipts reach detached clients.
+        // Only WebUI interaction acknowledges the WebUI's unread marker.
+        const { threadId, readState } = notification.params;
+        if (readState.firstUnread?.type !== "turn") {
+          this.#changeListing(threadId, { nativeReceipt: readState });
+          break;
+        }
+        const updated = this.#changeListing(
+          threadId,
+          {
+            nativeReceipt: readState,
+            updated: Date.now(),
+          },
+          "turn",
+        );
+        // A durable receipt can beat the first page containing its row.
+        this.#syncListingReadState(threadId, updated);
         break;
       }
       case "item/completed": {
         const { threadId, item } = notification.params;
         if (item.type !== "agentMessage") break;
-        const updated =
-          this.#changeListing(threadId, { updated: Date.now() }) ??
-          this.sessions?.find((s) => s.id === threadId);
-        this.#syncListingReadState(threadId, updated);
+        const updated = this.#changeListing(threadId, { updated: Date.now() }, "turn");
+        if (updated) this.#syncListingReadState(threadId, updated);
         break;
       }
       case "turn/started":
       case "turn/completed": {
         const { threadId, turn } = notification.params;
         const at = notification.method === "turn/started" ? turn.startedAt : turn.completedAt;
-        const updated =
-          at && Number.isFinite(at)
-            ? this.#changeListing(threadId, { updated: at * 1000 })
-            : this.sessions?.find((s) => s.id === threadId);
+        const updated = this.#changeListing(
+          threadId,
+          at && Number.isFinite(at) ? { updated: at * 1000 } : {},
+          "turn",
+        );
         if (notification.method === "turn/completed" && updated?.modelProvider === GEMINI_WEB)
           void this.refreshGemini();
         if (
           notification.method === "turn/completed" &&
+          updated &&
           turn.items?.some((item) => item.type === "agentMessage")
         ) {
           this.#syncListingReadState(threadId, updated);
         }
+        break;
+      }
+      case "thread/closed": {
+        const { threadId } = notification.params;
+        if (this.#liveStarts.get(threadId)) this.#liveStarts.delete(threadId);
         break;
       }
       case "thread/pendingQuestions/changed":
@@ -878,6 +940,8 @@ export class Machine {
         break;
       case "thread/status/changed": {
         const { threadId, status } = notification.params;
+        if (status.type === "notLoaded" && this.#liveStarts.get(threadId))
+          this.#liveStarts.delete(threadId);
         this.#changeListing(threadId, listedActivity(status));
         break;
       }
@@ -1008,7 +1072,7 @@ export class Machine {
     this.#stopRateLimitsPolling();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
-    this.#liveUnpersisted.clear();
+    this.#liveStarts.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
     this.#lastSyncedAt = 0;
@@ -1029,7 +1093,7 @@ export class Machine {
     this.#stopRateLimitsPolling();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
-    this.#liveUnpersisted.clear();
+    this.#liveStarts.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
     this.#lastSyncedAt = 0;

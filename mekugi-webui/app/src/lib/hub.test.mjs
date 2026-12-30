@@ -405,10 +405,71 @@ test("only agent messages mark an unfocused thread unread, and focusing clears i
   });
   assert.equal(hub.isUnread("m1", machine.sessions[0]), true);
 
+  // A summary alone is sufficient, even when the list clock is ahead.
+  hub.focusThread("m1", "t1");
+  hub.clearThreadFocus();
+  notify("turn/completed", {
+    threadId: "t1",
+    turn: { completedAt: 111, items: [{ type: "agentMessage", text: "Final" }] },
+  });
+  assert.equal(hub.isUnread("m1", machine.sessions[0]), true);
+
   // Cleanup singleton state.
   hub.focusThread("m1", "t1");
   hub.threadStates.clear();
   hub.clearThreadFocus();
+});
+
+test("detached results survive list races and missed events without replaying old unread", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "detached");
+  machine.connection = "open";
+  t.mock.method(Connector.prototype, "connect", () => () => {});
+  let notify;
+  t.mock.method(machine, "onNotification", (listener) => {
+    notify = (readState) =>
+      listener({
+        method: "thread/readState/changed",
+        params: { threadId: "task", readState },
+      });
+    return () => {};
+  });
+  const firstUnread = { type: "turn", turnId: "old" };
+  let snapshot = { firstUnread, revision: "initial" };
+  const unread = () => hub.isUnread(machine.id, machine.sessions[0]);
+  machine.request = async (_method, params) =>
+    params.archived
+      ? { data: [] }
+      : {
+          data: [{ ...thread("task"), updatedAt: 200 }],
+          readStates: { task: snapshot },
+        };
+  try {
+    startMachine.call(machine);
+    await machine.refreshThreads();
+    assert.equal(unread(), false);
+    const stale = machine.refreshThreads();
+    notify({ firstUnread, revision: "live" });
+    assert.equal(unread(), true);
+    await hub.markRead(machine.id, "task", machine.sessions[0]);
+    await stale;
+    snapshot = { firstUnread, revision: "live" };
+    await machine.syncThreads();
+    assert.equal(unread(), false);
+
+    // A new completion during disconnection does not move the first unread turn.
+    snapshot = { firstUnread, revision: "missed" };
+    await machine.syncThreads();
+    assert.equal(unread(), true);
+    notify({ firstUnread: null, revision: "external-read" });
+    assert.equal(unread(), true);
+    await hub.markRead(machine.id, "task", machine.sessions[0]);
+    snapshot = { firstUnread, revision: "later" };
+    await machine.refreshThreads();
+    assert.equal(unread(), true);
+  } finally {
+    machine.close();
+    await hub.forgetThreadState(machine.id, "task");
+  }
 });
 
 test("All machines interleaves threads by last update and keeps duplicate IDs distinct", async () => {
@@ -470,7 +531,7 @@ test("Guardian reviewers are internal regardless of threadSource or title", asyn
 });
 
 function thread(id, name = id) {
-  return { id, name, status: { type: "idle" } };
+  return { id, name, preview: "First message", status: { type: "idle" } };
 }
 
 test("the sidebar keeps the last update distinct from creation across partial refreshes", async () => {
@@ -1218,6 +1279,10 @@ test("background sync retains live unmaterialized pinned threads until persisted
         status: { type: "idle" },
       },
     });
+    assert.deepEqual(
+      machine.sessions.map(({ id }) => id),
+      ["t-1"],
+    );
     notify("thread/status/changed", {
       threadId: "t-new",
       status: { type: "active", activeFlags: [] },
@@ -1279,7 +1344,7 @@ test("background sync retains live unmaterialized pinned threads until persisted
   }
 });
 
-test("full refresh retains live unmaterialized threads started on an empty machine", async (t) => {
+test("an empty machine lists a fresh thread only from its first turn", async (t) => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
   t.mock.method(Connector.prototype, "connect", () => () => {});
   let notify;
@@ -1305,6 +1370,22 @@ test("full refresh retains live unmaterialized threads started on an empty machi
         status: { type: "idle" },
       },
     });
+    notify("thread/started", {
+      thread: { ...thread("abandoned"), name: null, preview: "", cwd: "/projects/unused" },
+    });
+    notify("thread/closed", { threadId: "abandoned" });
+    notify("thread/status/changed", {
+      threadId: "abandoned",
+      status: { type: "active", activeFlags: [] },
+    });
+    notify("thread/settings/updated", {
+      threadId: "t-first",
+      threadSettings: { cwd: "/projects/changed" },
+    });
+    await machine.syncThreads(0);
+    assert.deepEqual(machine.sessions, []);
+    notify("turn/started", { threadId: "t-first", turn: { startedAt: 310 } });
+    assert.equal(machine.sessions[0].workspace, "/projects/changed");
     // #lastUpdatedAt is still undefined, so syncThreads falls back to refreshThreads(true).
     await machine.syncThreads(0);
     assert.deepEqual(
