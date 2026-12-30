@@ -1,18 +1,34 @@
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::TestAppServer;
+use codex_app_server_protocol::InitializeCapabilities;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ServerRequest;
 use codex_code_mode::devbox::Call;
+use codex_code_mode::devbox::Reply;
+use codex_code_mode::devbox::Request;
+use codex_utils_cargo_bin::cargo_bin;
 use codex_utils_cargo_bin::write_executable;
+use futures::StreamExt;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 use tempfile::TempDir;
+use tokio::io::AsyncBufReadExt;
+use tokio::io::BufReader;
+use tokio::process::Command;
 use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
+
+use super::daemon_update_recovery::connect_daemon_client;
+use super::daemon_update_recovery::request;
+use super::daemon_update_recovery::spawn_server;
+use super::mcp_tool::start_mcp_server_with_tools;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -50,8 +66,9 @@ else:
         assert sys.stdin.readline() == ""
         sys.exit()
     if (home / "suspend").exists():
+        calls = int((home / "suspend").read_text() or "2")
         (home / "suspend").unlink()
-        for _ in range(2):
+        for _ in range(calls):
             assert json.loads(sys.stdin.readline()) == {"tool":True}
             assert json.loads(sys.stdin.readline()) == {"tool":False}
             assert not (home / "deleted").exists()
@@ -102,6 +119,279 @@ async fn send(app: &mut TestAppServer, thread: &str, text: &str) -> Result<()> {
     .await?;
     let completed = notification(app, "turn/completed").await?;
     assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    Ok(())
+}
+
+// Exercise both shipped listeners. A managed (not stdio) daemon owns the
+// actual wake-up queue and publishes its contents over the control API.
+#[tokio::test]
+async fn turn_bridge_resumes_nested_wait_and_schedules_once_on_the_owning_thread() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    let runner = home.join("provider");
+    write_executable(&runner, PROVIDER)?;
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("suspend"), "4")?;
+    std::fs::write(home.join("config.toml"), "approval_policy = 'never'\n")?;
+    let socket = home.join("control/server.sock");
+    std::fs::write(
+        home.join(".env"),
+        format!("MEKUGI_GEMINI_WEB_RUNNER='{}'\n", runner.display()),
+    )?;
+    let mut daemon = spawn_server(home, &socket)?;
+    let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
+
+    let token = Uuid::new_v4().simple().to_string();
+    let mut bridge = Command::new(cargo_bin("mekugi-app-server")?)
+        .args(["--turn-bridge-listen", "127.0.0.1:0"])
+        .env("MEKUGI_TURN_BRIDGE_TOKEN", &token)
+        .env("CODEX_HOME", home)
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines = BufReader::new(bridge.stderr.take().unwrap()).lines();
+    let addr = timeout(LIMIT, async {
+        while let Some(line) = lines.next_line().await? {
+            if let Some(addr) = line.strip_prefix("Turn bridge listening on ") {
+                return Ok::<_, anyhow::Error>(addr.to_owned());
+            }
+        }
+        anyhow::bail!("bridge exited before listening")
+    })
+    .await??;
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(LIMIT)
+        .build()?;
+    let post = |route: &str, args: Value| {
+        http.post(format!("http://{addr}/{route}"))
+            .bearer_auth(&token)
+            .header("idempotency-key", Uuid::new_v4().simple().to_string())
+            .json(&args)
+    };
+    let start = request(
+        &mut client,
+        /*id*/ 2,
+        "thread/start",
+        json!({"cwd":home, "modelProvider":"gemini-web"}),
+    )
+    .await?;
+    let thread = start["thread"]["id"].as_str().unwrap();
+    request(
+        &mut client,
+        /*id*/ 3,
+        "turn/start",
+        json!({"threadId":thread, "input":[{"type":"text","text":"Test turn bridge"}]}),
+    )
+    .await?;
+    let mut event = async |method: &str| {
+        timeout(LIMIT, async {
+            while let Some(frame) = client.next().await {
+                if let Message::Text(text) = frame? {
+                    let message: Value = serde_json::from_str(&text)?;
+                    if message["method"] == method {
+                        return Ok::<_, anyhow::Error>(message["params"].clone());
+                    }
+                }
+            }
+            anyhow::bail!("control socket closed before {method}")
+        })
+        .await?
+    };
+    event("item/reasoning/summaryTextDelta").await?;
+    let ticket = ticket(&captured(home)?)?.simple().to_string();
+    let exec = |body: &str| {
+        post(
+            "exec",
+            json!({
+                "code":format!("// @exec: {{\"receipt\":\"{ticket}\"}}\n{body}"),
+                "yield_time_ms":0,
+            }),
+        )
+    };
+    let run = exec(
+        r#"const cmd = "until test -f release; do sleep 0.02; done; echo wait-released"
+const shell = await tools.exec_command({cmd,background:true})
+text(await tools.wait_command({session_ids:[shell.session_id]}))"#,
+    );
+    let yielded: Reply = run
+        .try_clone()
+        .unwrap()
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(
+        run.send()
+            .await?
+            .error_for_status()?
+            .json::<Reply>()
+            .await?,
+        yielded
+    );
+    let handle = yielded.yielded.context("expected an owned cell")?;
+    let alarm = post(
+        "schedule_wakeup",
+        json!({"ticket":ticket, "after":"1d","reason":"resume test"}),
+    );
+    let receipt: Reply = alarm
+        .try_clone()
+        .unwrap()
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        receipt.success && receipt.text.contains("\"id\""),
+        "{receipt:?}"
+    );
+    assert_eq!(
+        alarm
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Reply>()
+            .await?,
+        receipt
+    );
+    let alarms = event("thread/wakeups/changed").await?;
+    assert!(alarms["nextAt"][thread].is_number(), "{alarms}");
+    let wait = |ms| {
+        post(
+            "wait",
+            json!({"ticket":ticket,"cell_id":handle,"yield_time_ms":ms}),
+        )
+    };
+    let pending: Reply = wait(0).send().await?.error_for_status()?.json().await?;
+    assert_eq!(pending.yielded.as_deref(), Some(handle.as_str()));
+    std::fs::write(home.join("release"), "")?;
+    let complete: Reply = wait(10000).send().await?.error_for_status()?.json().await?;
+    assert!(
+        complete.success && complete.yielded.is_none() && complete.text.contains("wait-released"),
+        "{complete:?}"
+    );
+    let completed = event("turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed");
+    let expired = exec("text(1)").send().await?;
+    assert_eq!(expired.status(), reqwest::StatusCode::GONE);
+    bridge.kill().await?;
+    daemon.kill().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_mcp_is_deferred_filtered_and_approved_by_the_native_turn() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    let (url, server) = start_mcp_server_with_tools(
+        &["echo_tool", "hidden_tool"],
+        /*sensitive_action*/ None,
+    )
+    .await?;
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("suspend"), "5")?;
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            r#"
+approval_policy = "on-request"
+[features]
+tool_call_mcp_elicitation = false
+[mcp_servers.project]
+url = "{url}/mcp"
+required = true
+enabled_tools = ["echo_tool"]
+default_tools_approval_mode = "prompt"
+"#,
+        ),
+    )?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({"cwd":home, "modelProvider":"gemini-web"}),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    rpc(
+        &mut app,
+        "turn/start",
+        json!({"threadId":thread, "input":[{"type":"text","text":"Inspect the project."}]}),
+    )
+    .await?;
+    notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let req = captured(home)?;
+    let ticket = ticket(&req)?;
+    let input = req["input"].to_string();
+    assert!(
+        input.contains("<tools>") && input.contains("mcp__project"),
+        "{input}"
+    );
+    assert!(!input.contains("echo_tool") && !input.contains(&url));
+    let lookup = timeout(
+        LIMIT,
+        Call::Exec {
+            request: fresh_request(),
+            input: r#"const matches = ALL_TOOLS.filter(t => t.name.startsWith("mcp__project__"))
+text(matches.map(t => t.name))
+store("echo", matches[0].name)"#
+                .into(),
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    assert!(
+        lookup.success && lookup.text.contains(r#"["mcp__project__echo_tool"]"#),
+        "{lookup:?}"
+    );
+    let call = Call::Exec {
+        request: fresh_request(),
+        input: r#"// @exec: {"yield_time_ms":0}
+text(await tools[load("echo")]({message: "via native"}))"#
+            .into(),
+    };
+    let yielded = timeout(LIMIT, call.invoke(ticket)).await??;
+    let cell_id = yielded.yielded.context("MCP call must yield")?;
+    let request = timeout(LIMIT, app.read_stream_until_request_message()).await??;
+    let ServerRequest::ToolRequestUserInput { request_id, params } = request else {
+        anyhow::bail!("expected a native approval, got {request:?}");
+    };
+    assert_eq!(json!(params.thread_id), *thread);
+    let wait = |yield_time_ms| Call::Wait {
+        request: fresh_request(),
+        cell_id: cell_id.clone(),
+        yield_time_ms,
+        max_tokens: None,
+        terminate: false,
+    };
+    // A pending approval must not consume the transport's deadline.
+    let pending = timeout(Duration::from_secs(5), wait(0).invoke(ticket)).await??;
+    assert_eq!(pending.yielded.as_deref(), Some(cell_id.as_str()));
+    assert!(!pending.text.contains("echo: via native"));
+    // A completed independent cell must not wait for the first cell's
+    // decision. In particular its result must reach the same live socket.
+    let independent = Call::Exec {
+        request: fresh_request(),
+        input: r#"text("independent result")"#.into(),
+    };
+    let result = timeout(Duration::from_secs(5), independent.invoke(ticket)).await??;
+    assert!(result.success && result.text.contains("independent result"));
+    app.send_response(
+        request_id,
+        json!({"answers":[{"id":params.questions[0].id,"choice":1}]}),
+    )
+    .await?;
+    let reply = timeout(LIMIT, wait(5000).invoke(ticket)).await??;
+    assert!(
+        reply.success && reply.text.contains("echo: via native"),
+        "{reply:?}"
+    );
+    let turn = notification(&mut app, "turn/completed").await?;
+    assert_eq!(turn["turn"]["status"], "completed");
+    server.abort();
+    let _ = server.await;
     Ok(())
 }
 
@@ -468,6 +758,7 @@ async fn steer_during_exchange(rollover: bool) -> Result<()> {
         let result = timeout(
             LIMIT,
             Call::Exec {
+                request: fresh_request(),
                 input: r#"text("unchanged-".repeat(2000))"#.into(),
             }
             .invoke(ticket),
@@ -488,6 +779,14 @@ async fn steer_during_exchange(rollover: bool) -> Result<()> {
     assert_eq!(next["cursor"].is_null(), rollover, "{next}");
     assert_eq!(home.join("deleted").exists(), rollover);
     Ok(())
+}
+
+fn fresh_request() -> Request {
+    Request::new(
+        Uuid::new_v4(),
+        b"fixture",
+        std::time::SystemTime::now() + LIMIT,
+    )
 }
 
 fn ticket(req: &Value) -> Result<Uuid> {
@@ -532,6 +831,7 @@ async fn exercise_devbox(
     let reply = timeout(
         LIMIT,
         Call::Exec {
+            request: fresh_request(),
             input: r#"await tools.title({title:"Inspect project"})
 text(await tools.exec_command({cmd:"pwd"}))"#
                 .into(),
@@ -550,6 +850,7 @@ text(await tools.exec_command({cmd:"pwd"}))"#
     let reply = timeout(
         LIMIT,
         Call::Exec {
+            request: fresh_request(),
             input: r#"text(await tools.exec_command({cmd:"ls -a"}))"#.into(),
         }
         .invoke(ticket),
@@ -563,6 +864,7 @@ text(await tools.exec_command({cmd:"pwd"}))"#
     let reply = timeout(
         LIMIT,
         Call::Exec {
+            request: fresh_request(),
             input: r#"// @exec: {"yield_time_ms":0}
 await tools.exec_command({cmd: "until test -f release; do sleep 0.02; done"})
 text("released")"#
@@ -576,6 +878,7 @@ text("released")"#
     let reply = timeout(
         LIMIT,
         Call::Wait {
+            request: fresh_request(),
             cell_id,
             yield_time_ms: 5000,
             max_tokens: None,
@@ -784,6 +1087,7 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
     let stale = timeout(
         LIMIT,
         Call::Exec {
+            request: fresh_request(),
             input: r#"text("stale")"#.into(),
         }
         .invoke(ticket1),
@@ -795,6 +1099,7 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
         let result = timeout(
             LIMIT,
             Call::Exec {
+                request: fresh_request(),
                 input: r#"text("steered-ok")"#.into(),
             }
             .invoke(ticket2),
@@ -808,8 +1113,10 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
     Ok(())
 }
 
+#[test_case::test_case(false; "lost reply")]
+#[test_case::test_case(true; "turn interrupted")]
 #[tokio::test]
-async fn devbox_caller_disconnect_does_not_abort_turn() -> Result<()> {
+async fn turn_bridge_does_not_repeat_interrupted_effects(interrupt: bool) -> Result<()> {
     let home = TempDir::new()?;
     let home = home.path();
     std::fs::write(home.join("mode"), "72")?;
@@ -825,7 +1132,7 @@ async fn devbox_caller_disconnect_does_not_abort_turn() -> Result<()> {
     )
     .await?;
     let thread = &started["thread"]["id"];
-    rpc(
+    let turn = rpc(
         &mut app,
         "turn/start",
         json!({
@@ -837,26 +1144,62 @@ async fn devbox_caller_disconnect_does_not_abort_turn() -> Result<()> {
     let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
     let ticket = ticket(&captured(home)?)?;
 
-    // Drop the Devbox caller connection while the native tool is still running.
-    let timed_out = timeout(
-        Duration::from_millis(50),
+    let request = fresh_request();
+    let run = || {
         Call::Exec {
-            input: r#"await tools.exec_command({ cmd: "sleep 0.25 && echo slow" }); text("slow")"#
+            request,
+            input: r#"const result = await tools.exec_command({
+            cmd: "echo started >> calls; until test -f release; do sleep 0.02; done; echo finished",
+            timeout_ms: 15000
+        })
+        text(result.output)"#
                 .into(),
         }
-        .invoke(ticket),
-    )
-    .await;
+        .invoke(ticket)
+    };
+    let mut running = Box::pin(run());
+    tokio::select! {
+        result = &mut running => anyhow::bail!("command did not block: {result:?}"),
+        started = timeout(LIMIT, async {
+            while notification(&mut app, "item/started").await?["item"]["type"] != "commandExecution" {}
+            Ok::<_,anyhow::Error>(())
+        }) => started??,
+    }
+    if interrupt {
+        rpc(
+            &mut app,
+            "turn/interrupt",
+            json!({"threadId":thread,"turnId":turn["turn"]["id"]}),
+        )
+        .await?;
+        let interrupted = notification(&mut app, "turn/completed").await?;
+        assert_eq!(interrupted["turn"]["status"], "interrupted");
+        assert!(
+            !timeout(LIMIT, running)
+                .await?
+                .is_ok_and(|reply| reply.success)
+        );
+        assert!(timeout(LIMIT, run()).await?.is_err());
+        return Ok(());
+    }
+
+    // Disconnect while the operation is in flight. Even when writing the
+    // first reply fails, resubmitting its ID must not run the command twice.
+    drop(running);
+    std::fs::write(home.join("release"), "")?;
+    let retried = timeout(LIMIT, run()).await??;
     assert!(
-        timed_out.is_err(),
-        "expected caller timeout before tool finished"
+        retried.success && retried.text.contains("finished"),
+        "{retried:?}"
     );
+    assert_eq!(std::fs::read_to_string(home.join("calls"))?, "started\n");
 
     // Once the native tool completes, BrokenPipe on the disconnected responder
     // must not abort the turn or close the TurnSocket.
     let recovered = timeout(
         LIMIT,
         Call::Exec {
+            request: fresh_request(),
             input: r#"text("recovered-after-disconnect")"#.into(),
         }
         .invoke(ticket),

@@ -8,10 +8,12 @@ remaining quota. New threads prefer available accounts with the most
 five-hour quota left, then weekly quota.
 
 **Prerequisite:** Before syncing, connect
-[Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
-on each paid Gemini account. In Gemini Web, open Settings → Connected
-Apps → Custom apps, add your MCP endpoint as **Mekugi Devbox**, and
-authorize it. The extension cannot set up that connection for you.
+[Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#3-connect-gemini-web)
+on each paid Gemini account. Keep the existing app if connected.
+Otherwise, in Gemini Web, open Settings → Connected Apps → Custom apps,
+add your public MCP endpoint as **Mekugi Devbox**, and authorize it.
+The extension cannot do this for you. One connection covers the tools
+configured for an active Mekugi turn with workspace context enabled.
 
 ## Build & Install
 

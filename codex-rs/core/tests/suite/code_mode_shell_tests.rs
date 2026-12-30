@@ -1,13 +1,50 @@
 //! Shell sessions through the public JavaScript cell and a scripted provider.
 use super::*;
+use codex_core::code_mode_mcp_contract::native_shell_tool_specs;
 use codex_history::InitialHistory;
 use codex_history::ResumedHistory;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::LoadThreadHistoryParams;
+use core_test_support::validate_tool_schema;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_shell_catalog_validates_real_cell_results() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(
+        &server,
+        "check shell contracts",
+        r#"
+const foreground = {cmd: "printf 'first'; exit 7", max_output_tokens: 1};
+const background = {cmd: "printf 'second'", background: true};
+const first = await tools.exec_command(foreground);
+const job = await tools.exec_command(background);
+const wait = {session_ids:[job.session_id],wait_mode:"all"};
+const done = await tools.wait_command(wait);
+text([[foreground,first],[background,job],[wait,done]]);
+"#,
+    )
+    .await?;
+    let text = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
+        .context("shell results")?;
+    let calls: [(Value, Value); 3] = serde_json::from_str(&text)?;
+    let [exec, wait] = native_shell_tool_specs();
+    for ((args, result), spec) in calls.iter().zip([&exec, &exec, &wait]) {
+        let codex_tools::ToolSpec::Function(tool) = spec else {
+            panic!("expected a function")
+        };
+        validate_tool_schema(&json!(tool.parameters), args)?;
+        validate_tool_schema(&tool.output_schema.as_ref().unwrap().to_value(), result)?;
+    }
+    assert_eq!(calls[0].1["exit_code"], 7);
+    assert_eq!(calls[0].1["truncated"], true);
+    assert_eq!(calls[1].1["handoff_reason"], "requested");
+    assert_eq!(calls[2].1["results"][0]["output"], "second");
+    Ok(())
+}
 
 #[test_case(&[]; "server")]
 #[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]

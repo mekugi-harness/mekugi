@@ -380,15 +380,26 @@ profile or ACP agent. Review
 [what goes to Google](providers.md#gemini-web-session-context)
 before starting.
 
-1. Connect [Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
-   to each paid Google account. In Gemini Web, open **Settings →
-   Connected Apps → Custom apps**, add the MCP endpoint as
-   **Mekugi Devbox** and authorize it.
-2. Use matching versions of Mekugi, Mekugi MCP and the default Devbox.
-   Run the native server, connector and default Devbox as the same user
-   on the same machine. Keep Bun on the server and connector's `PATH`.
-   Both processes use the same Google cookie file. Treat it as a
-   password.
+1. Run the private turn bridge as the native server's OS user on the
+   same machine. Use the matching `mekugi-app-server` binary. Set
+   `MEKUGI_TURN_BRIDGE_TOKEN` to a dedicated random secret of at least
+   32 printable, non-space ASCII characters. Bind to the host's Tailscale
+   IP, not a wildcard:
+
+   ```sh
+   mekugi-app-server --turn-bridge-listen "$TAILSCALE_IP:8765"
+   ```
+
+   Allow only the gateway to reach that port. Keep the same private
+   temporary directory as the native server for its Unix sockets.
+   Never expose the bridge to the internet.
+2. [Configure the MCP gateway](https://github.com/mekugi-harness/mekugi-mcp#setup)
+   with the private bridge URL and token. In each paid Google account,
+   authorize the **public** gateway endpoint once as **Mekugi Devbox**
+   under **Settings → Connected Apps → Custom apps**. Keep existing
+   connections. Do not enter the bridge URL or its token in Google.
+   Keep Bun on the server and connector's `PATH`. Run both as the
+   same user with the same Google cookie file. Treat it as a password.
 3. Remove any Gemini entry from the ACP config. Start the connector
    with `--gemini-web` and your Web UI origin:
 
@@ -401,11 +412,13 @@ before starting.
    from the selected account. The default account has the most remaining
    five-hour quota, then weekly quota. Threads stay on their account.
 
-The selected project is the working directory for Devbox. With context
-enabled, a one-turn ticket routes calls to the native thread. Commands,
-changes, interactive answers and questions use the same transcript as
-other native threads. A wake-up requires an accepted scheduling call
-and a running managed daemon. A time in an answer doesn't set a timer.
+Local tools require an active Mekugi turn with **Mekugi context** on.
+A chat opened directly in Gemini cannot run them. The selected project,
+MCP servers, execution rules and approvals come from that turn. Configure
+servers in Mekugi, not as additional Connected Apps. Commands, changes,
+interactive answers and questions use the ordinary thread transcript.
+A wake-up requires an accepted scheduling call and a running managed
+daemon. A time in an answer doesn't set a timer.
 
 Use `/autocompact TOKENS` (for example `500k`, `1m`, or `default`) in native Codex or Gemini Web threads to live-update the session context limit up to the active model's limit (1M for Gemini Web; unavailable on ACP/AGY threads). Use `/compact` to start a new remote conversation without losing
 the local history. Mekugi reloads the selected sources and requests
@@ -434,7 +447,8 @@ icon and sharing pin and unread state.
   window overrides).
 - **External MCP and figures overrides**: pass `--acp-mcp-url URL` (with
   optional `--acp-mcp-token-file PATH`) to connect `agy` to an external
-  `mekugi-mcp` server instead of the built-in helper, and `--acp-figure-dir PATH`
+  ACP-compatible Code Mode helper instead of the built-in one. The
+  turn-only Gemini gateway cannot serve ACP. Use `--acp-figure-dir PATH`
   to override the directory for receipts and historical figure files.
 
 ### Feature scope compared to native Codex

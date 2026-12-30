@@ -38,8 +38,6 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -51,8 +49,7 @@ pub(crate) struct Uploads(pub Mutex<Vec<(String, Arc<str>)>>);
 pub(crate) struct Yielded(pub String, pub String);
 
 pub(crate) struct Transport {
-    socket: Arc<TurnSocket>,
-    socket_used: AtomicBool,
+    socket: Option<Arc<TurnSocket>>,
     session: Arc<Session>,
     turn: Arc<TurnContext>,
     db: Arc<StateRuntime>,
@@ -100,8 +97,7 @@ impl Transport {
             .await
             .map_err(state_error)?;
         Ok(Self {
-            socket: Arc::new(TurnSocket::bind()?),
-            socket_used: AtomicBool::new(false),
+            socket: None,
             session: Arc::clone(session),
             turn: Arc::clone(turn),
             db,
@@ -134,25 +130,24 @@ impl Transport {
         if suspended {
             return Ok(());
         }
-        if self.socket_used.swap(false, Ordering::AcqRel) {
-            // Rotate the turn socket before starting a fresh provider request
-            // (e.g. after a preempted steer or retry) so stale Devbox calls from
-            // the previous exchange cannot queue on the new stream.
-            self.socket = Arc::new(TurnSocket::bind()?);
-        }
+        // Bind only for context-enabled provider requests. A steer or retry
+        // replaces the socket, invalidating all previous calls and handles.
+        self.socket = None;
         if !self.binding.workspace_context {
             return Ok(());
         }
+        let socket = TurnSocket::bind()?;
+        let ticket = socket.ticket().simple();
+        self.socket = Some(Arc::new(socket));
         let position = items
             .iter()
             .position(is_instruction_turn_boundary)
             .or_else(|| items.iter().rposition(|entry| entry.item.is_user_message()))
             .unwrap_or(items.len());
-        let ticket = self.socket.ticket().simple();
         let fragment = InternalModelContextFragment::new(
             InternalContextSource::from_static("devbox"),
             format!(
-                "For this turn, start every Mekugi Devbox exec on the default box with this first line:\n// @exec: {{\"receipt\":\"{ticket}\"}}\nFor schedule_wakeup use ticket \"{ticket}\".\nReceipt-routed tools.exec_command uses cmd (not argv, stdin, env, or yield_time_ms)."
+                "Start every Mekugi Devbox exec this turn with:\n// @exec: {{\"receipt\":\"{ticket}\"}}\nFor wait and schedule_wakeup pass ticket \"{ticket}\"."
             ),
         );
         let item: ResponseItem = ContextualUserFragment::into(fragment);
@@ -176,7 +171,7 @@ impl Transport {
             if let Err(err) = previous.responder.respond(reply).await {
                 if matches!(
                     err.kind(),
-                    ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                    ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::TimedOut
                 ) {
                     // The Devbox caller timed out or disconnected while the native
                     // tool ran. Keep the live Gemini stream and turn socket open so
@@ -192,7 +187,6 @@ impl Transport {
             previous.worker.write(json!({"tool": false})).await?;
             previous.worker
         } else {
-            self.socket_used.store(true, Ordering::Release);
             let files = self
                 .turn
                 .extension_data
@@ -243,7 +237,7 @@ impl Transport {
             tx: tx.clone(),
             active: None,
         };
-        let socket = Arc::clone(&self.socket);
+        let socket = self.socket.clone();
         tokio::spawn(async move {
             tokio::select! {
                 biased;
@@ -326,7 +320,7 @@ impl Step {
     async fn run(
         &mut self,
         mut worker: Worker,
-        socket: Arc<TurnSocket>,
+        socket: Option<Arc<TurnSocket>>,
         mut ready: bool,
     ) -> Result<()> {
         let response_id = format!("resp_{}", Uuid::new_v4().simple());
@@ -334,7 +328,12 @@ impl Step {
             response_id: Some(response_id.clone()),
         })
         .await?;
-        let accept = socket.accept();
+        let accept = async {
+            match socket {
+                Some(socket) => socket.accept().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::pin!(accept);
         let end_turn = loop {
             let frame = tokio::select! {
@@ -554,7 +553,7 @@ fn hook_additional_context_text(item: &ResponseItem) -> Option<&str> {
 
 fn tool_item(call: Call, call_id: String) -> ResponseItem {
     let (name, arguments) = match call {
-        Call::Exec { input } => {
+        Call::Exec { input, .. } => {
             return ResponseItem::CustomToolCall {
                 id: None,
                 call_id,
@@ -571,11 +570,12 @@ fn tool_item(call: Call, call_id: String) -> ResponseItem {
             yield_time_ms,
             max_tokens,
             terminate,
+            ..
         } => (
             codex_code_mode::WAIT_TOOL_NAME,
             json!({"cell_id": cell_id, "yield_time_ms": yield_time_ms, "max_tokens": max_tokens, "terminate": terminate}),
         ),
-        Call::ScheduleWakeup { at, reason } => {
+        Call::ScheduleWakeup { at, reason, .. } => {
             ("schedule_wakeup", json!({"at": at, "reason": reason}))
         }
     };

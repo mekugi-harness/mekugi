@@ -106,7 +106,7 @@ pub struct FileSystemPermissions {
     pub glob_scan_max_depth: Option<NonZeroUsize>,
 }
 
-#[derive(Debug, Clone, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LegacyReadWriteRoots {
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,12 +21,16 @@ use crate::tools::registry::ToolExecutor;
 use crate::unified_exec::ClaimedOutput;
 use crate::unified_exec::WaitMode;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct WaitArgs {
+pub(in crate::tools::handlers) struct WaitArgs {
+    /// Distinct shell session IDs.
+    #[schemars(length(min = 1))]
     session_ids: Vec<i32>,
+    /// Default any.
     #[serde(default)]
     wait_mode: WaitMode,
+    /// Combined completed output budget.
     max_output_tokens: Option<usize>,
 }
 

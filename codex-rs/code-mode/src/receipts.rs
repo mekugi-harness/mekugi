@@ -3,8 +3,7 @@
 //! Records actual nested `fs.*`, `exec_command`, `view_image`, and `figure`
 //! operations executed inside a Code Mode cell and projects them into native
 //! Codex `ThreadItemPayload` values using `codex-shell-command` and
-//! `codex-app-server-protocol`. Shared by `mekugi-app-server --code-mode-mcp`
-//! and `mekugi-devbox` so all Code Mode hosts emit identical native items.
+//! `codex-app-server-protocol` for `mekugi-app-server --code-mode-mcp`.
 
 use std::collections::HashSet;
 use std::fs;

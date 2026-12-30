@@ -7,6 +7,10 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use codex_tools::ToolSpec;
+use codex_tools::code_mode_mcp_contract::mcp_shell_guidance;
+use codex_tools::code_mode_mcp_contract::typed_tool;
+use codex_tools::code_mode_mcp_contract::windows_shell_guidance;
 use codex_utils_pty::ChildFds;
 use codex_utils_pty::ProcessHandle;
 use codex_utils_pty::TerminalSize;
@@ -14,6 +18,8 @@ use codex_utils_pty::combine_output_receivers;
 use codex_utils_pty::spawn_pipe_process;
 use codex_utils_pty::spawn_pipe_process_no_stdin;
 use codex_utils_pty::spawn_pty_process;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
@@ -27,6 +33,124 @@ const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_CONCURRENT_SESSIONS: usize = 32;
 const DEFAULT_YIELD_TIME_MS: u64 = 10_000;
 const MAX_YIELD_TIME_MS: u64 = 300_000;
+
+// ACP owns a PTY session, not a native turn. Its argv, stdin and polling
+// contracts must describe these handlers rather than unified exec.
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum ExecArgs {
+    Shell {
+        cmd: String,
+        shell: Option<String>,
+        /// Defaults to true.
+        login: Option<bool>,
+        #[serde(flatten)]
+        options: ExecOptions,
+    },
+    Program {
+        /// Executable followed by arguments, without a shell.
+        #[schemars(length(min = 1))]
+        argv: Vec<String>,
+        #[serde(flatten)]
+        options: ExecOptions,
+    },
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExecOptions {
+    workdir: Option<String>,
+    env: Option<HashMap<String, String>>,
+    /// Initial pipe input. Incompatible with tty.
+    stdin: Option<String>,
+    #[serde(default)]
+    tty: bool,
+    /// Return a session immediately.
+    #[serde(default)]
+    background: bool,
+    /// Foreground limit (max 300000 ms). Terminate instead of yielding.
+    timeout_ms: Option<u64>,
+    /// Foreground wait (default 10000, max 300000 ms). With both limits
+    /// set, terminate at yield_time_ms instead of timeout_ms.
+    yield_time_ms: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WaitArgs {
+    #[schemars(length(min = 1))]
+    session_ids: Vec<u64>,
+    #[serde(default)]
+    wait_mode: WaitMode,
+    yield_time_ms: Option<u64>,
+}
+
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum WaitMode {
+    #[default]
+    Any,
+    All,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StdinArgs {
+    session_id: u64,
+    #[serde(default)]
+    chars: String,
+    #[serde(default)]
+    close_stdin: bool,
+    yield_time_ms: Option<u64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum CommandOutput {
+    Completed { output: String, exit_code: i32 },
+    Running { output: String, session_id: u64 },
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum WaitResult {
+    Completed {
+        session_id: u64,
+        output: String,
+        exit_code: i32,
+    },
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WaitOutput {
+    results: Vec<WaitResult>,
+}
+
+pub(super) fn tool_specs() -> [ToolSpec; 3] {
+    let mut exec = typed_tool::<ExecArgs, CommandOutput>(
+        "exec_command",
+        "Run a shell command or argv. Wait for a returned session_id with wait_command.",
+    );
+    if cfg!(windows) {
+        exec.description.push_str("\n\n");
+        exec.description.push_str(windows_shell_guidance());
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        exec.description.push_str(&mcp_shell_guidance(&path));
+    }
+    [
+        ToolSpec::Function(exec),
+        ToolSpec::Function(typed_tool::<WaitArgs, WaitOutput>(
+            "wait_command",
+            "Collect finished sessions once. Rewait on IDs missing from results.",
+        )),
+        ToolSpec::Function(typed_tool::<StdinArgs, CommandOutput>(
+            "write_stdin",
+            "Send input to a PTY and collect recent output.",
+        )),
+    ]
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,83 +258,52 @@ impl PtyManager {
         default_workdir: &Path,
         cancellation: CancellationToken,
     ) -> Result<Value, String> {
-        let cmd = args.get("cmd").and_then(Value::as_str);
-        let argv = args
-            .get("argv")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .map(|item| {
-                        item.as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| "argv entries must be strings".to_string())
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-
-        if cmd.is_some() && argv.is_some() {
-            return Err("provide either cmd or argv, not both".to_string());
-        }
-        let display_command = match (cmd, argv.as_deref()) {
-            (Some(shell_cmd), _) => shell_cmd.trim().to_string(),
-            (_, Some(list)) => list.join(" "),
-            _ => String::new(),
-        };
-        let shell_override = args.get("shell").and_then(Value::as_str);
-        let login = args.get("login").and_then(Value::as_bool).unwrap_or(true);
-        let (program, program_args) = match (cmd, argv) {
-            (Some(shell_cmd), None) => {
-                let shell = shell_override
+        let args = ExecArgs::deserialize(args)
+            .map_err(|err| format!("exec_command requires cmd or argv and valid options: {err}"))?;
+        let (display_command, program, program_args, options) = match args {
+            ExecArgs::Shell {
+                cmd,
+                shell,
+                login,
+                options,
+            } => {
+                let shell = shell
                     .filter(|s| !s.trim().is_empty())
-                    .map(str::to_owned)
                     .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
                     .unwrap_or_else(|| "/bin/bash".to_string());
-                let flag = if login { "-lc" } else { "-c" };
-                (shell, vec![flag.to_string(), shell_cmd.to_string()])
+                let flag = if login.unwrap_or(true) { "-lc" } else { "-c" };
+                (
+                    cmd.trim().to_owned(),
+                    shell,
+                    vec![flag.to_string(), cmd],
+                    options,
+                )
             }
-            (None, Some(mut list)) => {
-                if list.is_empty() {
+            ExecArgs::Program { mut argv, options } => {
+                if argv.is_empty() {
                     return Err("argv must not be empty".to_string());
                 }
-                let prog = list.remove(0);
-                (prog, list)
+                (argv.join(" "), argv.remove(0), argv, options)
             }
-            _ => return Err("exec_command requires cmd or argv".to_string()),
         };
 
-        let workdir = match args.get("workdir").and_then(Value::as_str) {
-            Some(raw) if !raw.is_empty() => {
-                let path = Path::new(raw);
-                if path.is_absolute() {
-                    path.to_path_buf()
-                } else {
-                    default_workdir.join(path)
-                }
-            }
-            _ => default_workdir.to_path_buf(),
+        let workdir = match options.workdir.filter(|dir| !dir.is_empty()) {
+            Some(path) => default_workdir.join(path),
+            None => default_workdir.to_path_buf(),
         };
-
-        let tty = args.get("tty").and_then(Value::as_bool).unwrap_or(false);
-        let stdin_text = args.get("stdin").and_then(Value::as_str);
+        let tty = options.tty;
+        let stdin_text = options.stdin;
         if tty && stdin_text.is_some() {
             return Err("stdin cannot be combined with tty=true".to_string());
         }
 
-        let background = args
-            .get("background")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let timeout_ms = args
-            .get("timeout_ms")
-            .and_then(Value::as_u64)
-            .map(|v| v.min(MAX_YIELD_TIME_MS));
+        let background = options.background;
+        let timeout_ms = options.timeout_ms;
         let yield_time_ms = if background {
             0
         } else {
-            args.get("yield_time_ms")
-                .and_then(Value::as_u64)
+            options
+                .yield_time_ms
                 .or(timeout_ms)
                 .unwrap_or(DEFAULT_YIELD_TIME_MS)
                 .min(MAX_YIELD_TIME_MS)
@@ -218,12 +311,8 @@ impl PtyManager {
 
         let mut env: HashMap<String, String> = std::env::vars().collect();
         env.remove("MEKUGI_CODE_MODE_MCP_TOKEN");
-        if let Some(extra) = args.get("env").and_then(Value::as_object) {
-            for (k, v) in extra {
-                if let Some(val) = v.as_str() {
-                    env.insert(k.clone(), val.to_string());
-                }
-            }
+        if let Some(extra) = options.env {
+            env.extend(extra);
         }
 
         {
@@ -271,7 +360,7 @@ impl PtyManager {
 
         if let Some(text) = stdin_text {
             let writer = spawned.session.writer_sender();
-            let bytes = text.as_bytes().to_vec();
+            let bytes = text.into_bytes();
             let send_cancelled = tokio::select! {
                 _ = cancellation.cancelled() => true,
                 _ = writer.send(bytes) => false,
@@ -322,31 +411,24 @@ impl PtyManager {
         args: &Value,
         cancellation: CancellationToken,
     ) -> Result<Value, String> {
-        let raw_ids = args
-            .get("session_ids")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "wait_command requires array 'session_ids'".to_string())?;
-        if raw_ids.is_empty() {
+        let args = WaitArgs::deserialize(args).map_err(|err| err.to_string())?;
+        if args.session_ids.is_empty() {
             return Err("wait_command requires at least one session_id".to_string());
         }
-        let mut ids = Vec::with_capacity(raw_ids.len());
-        for item in raw_ids {
-            let sid = item
-                .as_u64()
-                .ok_or_else(|| "session_ids entries must be positive integers".to_string())?;
+        let mut ids = Vec::with_capacity(args.session_ids.len());
+        for sid in args.session_ids {
             if !ids.contains(&sid) {
                 ids.push(sid);
             }
         }
-        let wait_all = args.get("wait_mode").and_then(Value::as_str) == Some("all");
+        let wait_all = matches!(args.wait_mode, WaitMode::All);
         let yield_time_ms = args
-            .get("yield_time_ms")
-            .and_then(Value::as_u64)
+            .yield_time_ms
             .unwrap_or(DEFAULT_YIELD_TIME_MS)
             .min(MAX_YIELD_TIME_MS);
         let deadline = Instant::now() + Duration::from_millis(yield_time_ms);
 
-        let mut results: Vec<Value> = Vec::new();
+        let mut results = Vec::new();
         let mut remaining = ids;
 
         loop {
@@ -384,12 +466,11 @@ impl PtyManager {
                 if let Some(code) = outcome.exit_code {
                     self.clear_process_meta(sid).await;
                     self.release_in_flight().await;
-                    results.push(json!({
-                        "status": "completed",
-                        "session_id": sid,
-                        "output": outcome.output,
-                        "exit_code": code,
-                    }));
+                    results.push(WaitResult::Completed {
+                        session_id: sid,
+                        output: outcome.output,
+                        exit_code: code,
+                    });
                 } else {
                     let rejected = {
                         let mut guard = self.state.lock().await;
@@ -425,7 +506,7 @@ impl PtyManager {
             }
         }
 
-        Ok(json!({ "results": results }))
+        Ok(json!(WaitOutput { results }))
     }
 
     pub(crate) async fn write_stdin(
@@ -433,20 +514,13 @@ impl PtyManager {
         args: &Value,
         cancellation: CancellationToken,
     ) -> Result<Value, String> {
-        let session_id = args
-            .get("session_id")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| "write_stdin requires integer session_id".to_string())?;
-        let chars = args.get("chars").and_then(Value::as_str).unwrap_or("");
-        let close_stdin = args
-            .get("close_stdin")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let yield_time_ms = args
-            .get("yield_time_ms")
-            .and_then(Value::as_u64)
-            .unwrap_or(250)
-            .min(MAX_YIELD_TIME_MS);
+        let StdinArgs {
+            session_id,
+            chars,
+            close_stdin,
+            yield_time_ms,
+        } = StdinArgs::deserialize(args).map_err(|err| err.to_string())?;
+        let yield_time_ms = yield_time_ms.unwrap_or(250).min(MAX_YIELD_TIME_MS);
 
         let mut proc = {
             let mut guard = self.state.lock().await;
@@ -465,7 +539,7 @@ impl PtyManager {
             let tx = proc.handle.writer_sender();
             let send_cancelled = tokio::select! {
                 _ = cancellation.cancelled() => true,
-                _ = tx.send(chars.as_bytes().to_vec()) => false,
+                _ = tx.send(chars.into_bytes()) => false,
             };
             if send_cancelled {
                 proc.handle.terminate();
@@ -515,9 +589,9 @@ impl PtyManager {
         if let Some(code) = outcome.exit_code {
             self.clear_process_meta(session_id).await;
             self.release_in_flight().await;
-            return Ok(json!({
-                "output": outcome.output,
-                "exit_code": code,
+            return Ok(json!(CommandOutput::Completed {
+                output: outcome.output,
+                exit_code: code,
             }));
         }
 
@@ -538,9 +612,9 @@ impl PtyManager {
             return Err("session is shutting down".to_string());
         }
 
-        Ok(json!({
-            "output": outcome.output,
-            "session_id": session_id,
+        Ok(json!(CommandOutput::Running {
+            output: outcome.output,
+            session_id,
         }))
     }
 

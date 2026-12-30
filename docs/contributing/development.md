@@ -526,19 +526,29 @@ just test-gemini-transport
 just test-native --integration-test codex-app-server:all=gemini_web
 ```
 
-For a live check, use a private preview daemon and
-[matching Devbox and connector](../guide/remote.md#gemini-web). Set
-`socket` to its private control socket, `project` to a disposable
-directory, and `model` to a current ID from `model/list` on
-`gemini-web`. Use a project and configuration safe to send to Google.
-This test sends a real prompt and
+For a live check, use a private preview daemon and the
+[matching turn bridge and gateway](../guide/remote.md#gemini-web).
+Set `socket` to its private control socket, `project` to a disposable
+directory and `model` to a current ID from `model/list` on `gemini-web`.
+Use a project and configuration safe to send to Google. The default
+check sends a real prompt and the
 [session context](../guide/providers.md#gemini-web-session-context),
-consumes quota and asks Devbox to run a read-only command.
+consumes quota and asks for a read-only command.
 
 ```sh
 just preview-gemini-smoke --provider gemini-web --model "$model" \
   --socket "$socket" --cwd "$project" --keep-thread
 ```
+
+To prove MCP discovery, configure a new read-only server in the preview
+daemon only. For example, for server `probe` with a no-argument tool
+`ping`, add `--prompt "Find probe in ALL_TOOLS, call ping and report its
+reply" --expect-mcp probe/ping`. A shell command or a claimed invocation
+doesn't count. The named call must succeed live and on reload.
+
+On Linux, add `--app-server-bin bin/native/mekugi-app-server` to check
+both processes against the staged binary. If multiple bridges run,
+specify `--bridge-pid "$bridge_pid"`.
 
 To check the connector, replace `--socket "$socket"` with
 `--url "wss://HOST/api/control" --token-file "$token_file"`. Add

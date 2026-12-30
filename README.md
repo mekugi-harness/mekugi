@@ -308,12 +308,12 @@ blade.
 - **Gemini Web in the browser.** Use Task mode for text, images,
   audio, video, and other files. Reopen conversations or dictate drafts
   with Gemini Web speech.
-  **First, set up [Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
-  on each paid Gemini account you plan to use.** In Gemini Web, add the
-  MCP endpoint under Settings → Connected Apps → Custom apps and
-  authorize it. Account sync alone does not set up Devbox.
-  Then [configure the connector](docs/guide/remote.md#gemini-web) and
+  [Set up the gateway and connector](docs/guide/remote.md#gemini-web).
+  Authorize **Mekugi Devbox** once per paid Google account, then
   [sync the account](extensions/mekugi-gemini-sync/README.md) in Mekugi.
+  One connection covers your configured MCP servers. Local tools require
+  an active turn in Mekugi with **Mekugi context** on. Direct Gemini
+  chats cannot run them.
   Before your first prompt, review the
   [workspace context sent to Google](docs/guide/providers.md#gemini-web-session-context),
   including private instructions and hook output.

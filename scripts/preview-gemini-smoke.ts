@@ -34,8 +34,8 @@ export interface SmokeOptions {
   codexHome?: string;
   appServerBin?: string;
   appServerPid?: number;
-  devboxBin?: string;
-  devboxPid?: number;
+  bridgePid?: number;
+  expectMcp?: string;
   timeoutSec: number;
   keepThread: boolean;
   json: boolean;
@@ -61,6 +61,7 @@ export interface TranscriptSummary {
   toolItems: number;
   failedToolItems: number;
   toolTypes: string[];
+  mcpCalls: string[];
   agentMessages: number;
   agentText: string;
 }
@@ -151,15 +152,18 @@ export function parseArgs(argv: string[]): SmokeOptions {
         opts.appServerPid = pid;
         break;
       }
-      case "--devbox-bin":
-        opts.devboxBin = resolve(next());
-        break;
-      case "--devbox-pid": {
+      case "--bridge-pid": {
         const pid = Number(next());
-        if (!Number.isInteger(pid) || pid <= 0) throw new Error("--devbox-pid must be a positive integer");
-        opts.devboxPid = pid;
+        if (!Number.isInteger(pid) || pid <= 0) throw new Error("--bridge-pid must be a positive integer");
+        opts.bridgePid = pid;
         break;
       }
+      case "--expect-mcp":
+        opts.expectMcp = next();
+        if (!/^[^/\s]+\/[^/\s]+$/.test(opts.expectMcp)) {
+          throw new Error("--expect-mcp requires SERVER/TOOL");
+        }
+        break;
       case "--timeout-sec": {
         const parsed = Number(next());
         if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -184,6 +188,12 @@ export function parseArgs(argv: string[]): SmokeOptions {
         throw new Error(`unknown argument: ${arg}`);
     }
   }
+  if (opts.bridgePid && !opts.appServerBin) {
+    throw new Error("--bridge-pid requires --app-server-bin");
+  }
+  if (opts.expectMcp && !opts.prompt) {
+    throw new Error("--expect-mcp requires a --prompt asking for that tool");
+  }
   if (!opts.codexHome && opts.socket) {
     const parent = dirname(resolve(opts.socket));
     opts.codexHome = basename(parent) === "app-server-control" ? dirname(parent) : parent;
@@ -206,10 +216,10 @@ function printHelp(): void {
       "  --cwd <dir>             Thread working directory (default: cwd)",
       "  --prompt <text>         Custom fixed prompt (default: randomly generated nonce + read-only command)",
       "  --codex-home <dir>      CODEX_HOME for rollout checks (inferred from --socket; skipped in --url mode unless set)",
-      "  --app-server-bin <path> Verify target app-server binary SHA-256 matches <path>",
+      "  --app-server-bin <path> Check server hash (and turn bridge for Gemini tool checks)",
       "  --app-server-pid <pid>  Explicit target app-server PID (required with --app-server-bin in --url mode)",
-      "  --devbox-bin <path>     Verify running mekugi-devbox binary SHA-256 matches <path>",
-      "  --devbox-pid <pid>      Explicit mekugi-devbox PID (required if multiple devbox processes run)",
+      "  --bridge-pid <pid>      Select the turn bridge if multiple are running",
+      "  --expect-mcp SERVER/TOOL  Require --prompt to exercise this configured MCP live and on reload",
       "  --timeout-sec <sec>     Turn completion timeout in seconds (default: 120)",
       "  --keep-thread           Do not delete the smoke thread after verification",
       "  --no-require-reasoning  Allow turns without reasoning summaries",
@@ -254,7 +264,7 @@ export function matchesProcessArgv(
 
 export function findUniqueProcessExe(
   label: string,
-  match: (argv: string[]) => boolean,
+  match: (argv: string[], pid: number) => boolean,
 ): ProcessLookup {
   if (!existsSync("/proc")) {
     return { kind: "missing", reason: `/proc unavailable to inspect ${label}` };
@@ -267,7 +277,7 @@ export function findUniqueProcessExe(
     try {
       const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
       const argv = raw.split("\0").filter((part) => part.length > 0);
-      if (argv.length === 0 || !match(argv)) continue;
+      if (argv.length === 0 || !match(argv, pid)) continue;
       const exePath = `/proc/${pid}/exe`;
       statSync(exePath);
       matches.push({ pid, exePath });
@@ -336,6 +346,11 @@ export function resolveAppServerProcess(opts: {
     kind: "missing",
     reason: `no mekugi-app-server process matched socket ${absSocket} (pass --app-server-pid <pid>)`,
   };
+}
+
+export function isTurnBridge(argv: string[]): boolean {
+  return matchesProcessArgv(argv, "mekugi-app-server") &&
+    argv.slice(1).some((arg) => arg === "--turn-bridge-listen" || arg.startsWith("--turn-bridge-listen="));
 }
 
 export function verifyBinaryHash(
@@ -446,6 +461,7 @@ export function summarizeItems(items: Array<Record<string, unknown>>): Transcrip
   let toolItems = 0;
   let failedToolItems = 0;
   const toolTypes: string[] = [];
+  const mcpCalls: string[] = [];
   let agentMessages = 0;
   const agentTexts: string[] = [];
 
@@ -465,6 +481,10 @@ export function summarizeItems(items: Array<Record<string, unknown>>): Transcrip
       if (isSucceededToolItem(type, item)) {
         toolItems++;
         if (!toolTypes.includes(type)) toolTypes.push(type);
+        if (type === "mcpToolCall" && item.status === "completed" &&
+            typeof item.server === "string" && typeof item.tool === "string") {
+          mcpCalls.push(`${item.server}/${item.tool}`);
+        }
       } else {
         failedToolItems++;
       }
@@ -483,6 +503,7 @@ export function summarizeItems(items: Array<Record<string, unknown>>): Transcrip
     toolItems,
     failedToolItems,
     toolTypes,
+    mcpCalls,
     agentMessages,
     agentText: agentTexts.join("\n"),
   };
@@ -490,7 +511,7 @@ export function summarizeItems(items: Array<Record<string, unknown>>): Transcrip
 
 export function evaluateSmokeReport(
   report: Omit<SmokeReport, "ok" | "failures">,
-  requirements: { requireReasoning: boolean; requireTool: boolean; checkRollout: boolean },
+  requirements: { requireReasoning: boolean; requireTool: boolean; checkRollout: boolean; expectMcp?: string },
 ): SmokeReport {
   const failures: string[] = [];
 
@@ -558,6 +579,14 @@ export function evaluateSmokeReport(
           ? `no succeeded tool items after reload (${report.reloaded.source}; ${report.reloaded.failedToolItems} declined/failed)`
           : `missing tool/command execution items after reload (${report.reloaded.source})`,
       );
+    }
+  }
+
+  if (requirements.expectMcp) {
+    for (const source of ["live", "reloaded"] as const) {
+      if (!report[source].mcpCalls.includes(requirements.expectMcp)) {
+        failures.push(`missing successful ${requirements.expectMcp} MCP call in ${source} transcript`);
+      }
     }
   }
 
@@ -967,13 +996,12 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
   if (opts.appServerBin) {
     const running = resolveAppServerProcess(opts);
     binaries.push(verifyBinaryHash("mekugi-app-server", opts.appServerBin, running));
-  }
-  if (opts.devboxBin) {
-    const running =
-      opts.devboxPid !== undefined
-        ? lookupProcessByPid(opts.devboxPid)
-        : findUniqueProcessExe("mekugi-devbox", (argv) => matchesProcessArgv(argv, "mekugi-devbox"));
-    binaries.push(verifyBinaryHash("mekugi-devbox", opts.devboxBin, running));
+    if (opts.bridgePid || (opts.provider === "gemini-web" && (opts.requireTool || opts.expectMcp))) {
+      const bridge = findUniqueProcessExe("turn bridge", (argv, pid) =>
+        (opts.bridgePid === undefined || opts.bridgePid === pid) && isTurnBridge(argv),
+      );
+      binaries.push(verifyBinaryHash("turn bridge", opts.appServerBin, bridge));
+    }
   }
 
   const transport = await openTransport(opts);
@@ -1055,7 +1083,7 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
 
     const promptText =
       opts.prompt ??
-      `Use Mekugi Devbox to run the shell command echo "${nonce}" in the selected project, then reply with ONLY that exact token.`;
+      `Use the Mekugi Connected App to run the shell command echo "${nonce}" in the selected project, then reply with ONLY that exact token.`;
 
     const turnResp = await rpc.request("turn/start", {
       threadId,
@@ -1143,6 +1171,7 @@ async function runSmoke(opts: SmokeOptions): Promise<SmokeReport> {
       {
         requireReasoning: opts.requireReasoning,
         requireTool: opts.requireTool,
+        expectMcp: opts.expectMcp,
         checkRollout: Boolean(opts.codexHome),
       },
     );
@@ -1173,6 +1202,9 @@ function printHumanReport(report: SmokeReport): void {
   console.log(
     `  rollout:   ${report.rollout.exists ? report.rollout.path + " (" + report.rollout.lineCount + " lines)" : "not found"}`,
   );
+  if (report.live.mcpCalls.length || report.reloaded.mcpCalls.length) {
+    console.log(`  MCP:       live=${report.live.mcpCalls.join(",")} reloaded=${report.reloaded.mcpCalls.join(",")}`);
+  }
   if (report.failures.length > 0) {
     console.error("Failures:");
     for (const f of report.failures) {

@@ -157,6 +157,7 @@ async fn exec_command_with_tty(
     }
 
     Ok(ExecCommandToolOutput {
+        handoff_reason: None,
         details: Default::default(),
         event_call_id: context.call_id,
         chunk_id: generate_chunk_id(),

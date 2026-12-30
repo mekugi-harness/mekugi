@@ -231,13 +231,14 @@ impl UnifiedExecProcess {
         })
     }
 
-    pub(super) fn termination_reason(&self) -> Option<&'static str> {
+    pub(super) fn termination_reason(&self) -> Option<super::command_log::TerminationReason> {
+        use super::command_log::TerminationReason;
         if self.timed_out() {
-            Some("timeout")
+            Some(TerminationReason::Timeout)
         } else if self.failure_message().is_some() {
-            Some("failed")
+            Some(TerminationReason::Failed)
         } else if self.termination_requested.load(Ordering::Acquire) {
-            Some("cancelled")
+            Some(TerminationReason::Cancelled)
         } else {
             None
         }

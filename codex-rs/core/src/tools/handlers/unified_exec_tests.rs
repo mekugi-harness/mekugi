@@ -586,6 +586,7 @@ async fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_s
         arguments: serde_json::json!({ "cmd": "echo three", "tty": false }).to_string(),
     };
     let output = ExecCommandToolOutput {
+        handoff_reason: None,
         details: Default::default(),
         event_call_id: "call-43".to_string(),
         chunk_id: "chunk-1".to_string(),
@@ -619,6 +620,7 @@ async fn exec_command_post_tool_use_payload_uses_output_for_interactive_completi
         arguments: serde_json::json!({ "cmd": "echo three", "tty": true }).to_string(),
     };
     let output = ExecCommandToolOutput {
+        handoff_reason: None,
         details: Default::default(),
         event_call_id: "call-44".to_string(),
         chunk_id: "chunk-1".to_string(),
@@ -653,6 +655,7 @@ async fn exec_command_post_tool_use_payload_skips_running_sessions() {
         arguments: serde_json::json!({ "cmd": "echo three", "tty": false }).to_string(),
     };
     let output = ExecCommandToolOutput {
+        handoff_reason: None,
         details: Default::default(),
         event_call_id: "event-45".to_string(),
         chunk_id: "chunk-1".to_string(),

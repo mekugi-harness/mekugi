@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use super::ExecContext;
 use super::PUBLIC_TOOL_NAME;
+use super::allows_cell_deadline_pause;
 use super::clamp_code_mode_max_output_tokens;
 use super::handle_runtime_response_with_usage;
 use super::is_exec_tool_name;
@@ -182,7 +183,7 @@ impl CodeModeExecuteHandler {
                 .mark_terminal_capture_output(&cell_id, &call_id);
             service.finish_cell_dispatch(&cell_id);
         }
-        exec.session.services.elicitations.wait_until_clear().await;
+        exec.wait_for_elicitations().await;
         let wall_time = response
             .code_mode_host_duration()
             .unwrap_or_else(|| started_at.elapsed());
@@ -326,13 +327,6 @@ impl CoreToolRuntime for CodeModeExecuteHandler {
     fn create_diff_consumer(&self) -> Option<Box<dyn ToolArgumentDiffConsumer>> {
         Some(Box::<CodeModeInputPreview>::default())
     }
-}
-
-// Gemini Web invokes exec through Devbox MCP, which has a hard tool
-// deadline. Keep the cell yield timer running so long shell commands
-// yield a cell_id instead of hitting MCP DEADLINE_EXCEEDED.
-fn allows_cell_deadline_pause(model_provider_id: &str) -> bool {
-    model_provider_id != codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
 }
 
 pub(super) const MAX_PREVIEW_SOURCE_BYTES: usize = 256 << 10;

@@ -54,6 +54,28 @@ pub use test_environment::test_docker_container_name;
 pub(crate) use test_environment::test_environment;
 pub use test_environment::test_target_os;
 
+/// Validate the schema delivered by a tool catalog, not a freshly derived copy.
+/// A broken schema is a test failure even when the instance should be rejected.
+#[track_caller]
+pub fn validate_tool_schema(
+    schema: &serde_json::Value,
+    value: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let mut schemas = boon::Schemas::new();
+    let mut compiler = boon::Compiler::new();
+    compiler.set_default_draft(boon::Draft::V7);
+    let url = "https://example.invalid/tool.json";
+    compiler
+        .add_resource(url, schema.clone())
+        .expect("tool schema");
+    let index = compiler
+        .compile(url, &mut schemas)
+        .expect("valid JSON Schema");
+    schemas
+        .validate(value, index)
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+}
+
 static TEST_ARG0_PATH_ENTRY: OnceLock<Option<Arg0PathEntryGuard>> = OnceLock::new();
 
 #[ctor]

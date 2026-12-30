@@ -17,7 +17,6 @@ use uuid::Uuid;
 use super::oneshot::Completion;
 use super::process::OutputDrainPolicy;
 
-use super::command_log::CommandStatus;
 use super::command_log::HandoffReason;
 use super::command_log::OutputScope;
 use crate::codex_thread::BackgroundTerminalInfo;
@@ -330,6 +329,7 @@ impl TerminalSession {
         let budget = budget / 4;
         let result = ExecCommandToolOutput {
             details,
+            handoff_reason: None,
             event_call_id: self.call_id.clone(),
             chunk_id: generate_chunk_id(),
             wall_time: process
@@ -374,6 +374,7 @@ impl TerminalSession {
         };
         Some(ExecCommandToolOutput {
             details,
+            handoff_reason: None,
             raw_output,
             max_output_tokens: Some(budget),
             event_call_id: result.event_call_id.clone(),
@@ -745,7 +746,7 @@ impl UnifiedExecProcessManager {
         if response_process_id.is_none() {
             process.wait_for_evidence().await;
         }
-        let mut details = if prepared.background {
+        let details = if prepared.background {
             Default::default()
         } else {
             process
@@ -756,20 +757,20 @@ impl UnifiedExecProcessManager {
                 )
                 .await
         };
-        if response_process_id.is_some() {
-            details.status = if prepared.background {
-                CommandStatus::Backgrounded(HandoffReason::Requested)
-            } else if prepared.tty {
-                CommandStatus::Interactive
-            } else {
-                process.activity.foreground_handoff(start);
-                CommandStatus::Backgrounded(HandoffReason::ForegroundWaitElapsed)
-            };
-        } else {
+        let handoff_reason = if response_process_id.is_none() {
             initial_exec_command_guard.foreground = None;
-        }
+            None
+        } else if prepared.background {
+            Some(HandoffReason::Requested)
+        } else if prepared.tty {
+            None
+        } else {
+            process.activity.foreground_handoff(start);
+            Some(HandoffReason::ForegroundWaitElapsed)
+        };
         let response = ExecCommandToolOutput {
             details,
+            handoff_reason,
             event_call_id: context.call_id.clone(),
             chunk_id,
             wall_time,

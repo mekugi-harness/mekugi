@@ -5,38 +5,55 @@ use std::io::SeekFrom;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use schemars::JsonSchema;
 use serde::Serialize;
 use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncSeekExt;
 use tokio::io::AsyncWriteExt;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-#[serde(tag = "status", content = "handoff_reason", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum CommandStatus {
-    #[default]
     Completed,
-    Backgrounded(HandoffReason),
+    Backgrounded,
     Interactive,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HandoffReason {
     Requested,
     ForegroundWaitElapsed,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TerminationReason {
+    Timeout,
+    Cancelled,
+    Failed,
+}
+
+impl std::fmt::Display for TerminationReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+            Self::Failed => "failed",
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
 pub(crate) struct CommandDetails {
-    #[serde(flatten)]
-    pub status: CommandStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_lines: Option<u64>,
+    /// Full log for rg/mcat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub termination_reason: Option<&'static str>,
+    pub termination_reason: Option<TerminationReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_error: Option<String>,
 }
@@ -183,7 +200,7 @@ impl CommandLog {
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
-    pub(super) async fn finish(&mut self, reason: Option<&'static str>) {
+    pub(super) async fn finish(&mut self, reason: Option<TerminationReason>) {
         if self.error.is_none()
             && (self.file.is_some()
                 || reason.is_some()
@@ -203,7 +220,7 @@ impl CommandLog {
         &mut self,
         scope: OutputScope,
         tail_budget: Option<usize>,
-        reason: Option<&'static str>,
+        reason: Option<TerminationReason>,
     ) -> (CommandDetails, Option<String>) {
         let mut details = CommandDetails {
             termination_reason: reason,

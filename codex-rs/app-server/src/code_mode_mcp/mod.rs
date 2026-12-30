@@ -268,7 +268,15 @@ fn tool_spec_to_mcp_json(spec: &ToolSpec) -> Value {
 }
 
 fn nested_tool_definitions() -> Vec<ToolDefinition> {
-    let specs = code_mode_mcp_contract::nested_code_mode_tool_specs();
+    let [exec, wait, stdin] = pty::tool_specs();
+    let specs = [
+        codex_tools::code_mode_mcp_contract::default_request_user_input_async_tool_spec(),
+        codex_tools::code_mode_mcp_contract::send_message_to_user_async_tool_spec(),
+        exec,
+        wait,
+        stdin,
+        code_mode_mcp_contract::view_image_tool_spec(),
+    ];
     codex_tools::collect_code_mode_tool_definitions(
         specs.iter(),
         /*code_mode_input_schema_max_bytes*/ None,
@@ -447,7 +455,7 @@ async fn shutdown_all_sessions(state: &ServerState) {
     }
 }
 
-fn check_auth(headers: &HeaderMap, expected: Option<&str>) -> bool {
+pub(crate) fn check_auth(headers: &HeaderMap, expected: Option<&str>) -> bool {
     let Some(expected) = expected else {
         return true;
     };

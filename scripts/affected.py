@@ -81,6 +81,7 @@ CONTRACTS = (
     Contract(
         tests=("codex-app-server:all=suite::v2::gemini_web::",),
         owners=(
+            "app-server/src/turn_bridge",
             "code-mode/src/devbox",
             "core/src/gemini",
             "protocol/src/gemini",

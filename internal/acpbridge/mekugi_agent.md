@@ -49,9 +49,8 @@ Use `fs` / `utils` (relative to `workdir` / turn cwd) for authored edits and rem
 
 ### Nested `tools`
 
-- `await tools.exec_command({ cmd | argv, workdir?, background?, tty?, stdin?, timeout_ms?, yield_time_ms?, login?, shell? })` -> `{ output, exit_code }` (completed) or `{ output, session_id }` (running/backgrounded). `stdin` cannot be combined with `tty: true`.
-- `await tools.wait_command({ session_ids: number[], wait_mode?: "any" | "all", yield_time_ms? })` -> `{ results: [{ status: "completed", session_id, output, exit_code }] }`.
-- `await tools.write_stdin({ session_id: number, chars?: string, close_stdin?: boolean, yield_time_ms? })` -> `{ output, exit_code }` or `{ output, session_id }`.
+- For shell inputs and results, inspect the live signatures:
+  `text(ALL_TOOLS.filter(t => /command|stdin/.test(t.name)))`.
 - `await tools.view_image({ path: string })` -> `{ image_url }` (pass to `image(res.image_url)`).
 - `await tools.request_user_input_async({ questions })`: ask mid-turn.
   Questions: `{ question, header?, body_ui?, options? }`. Options:

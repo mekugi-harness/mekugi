@@ -4,6 +4,9 @@ use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::executed_tool_calls::PendingResultBody;
+use crate::unified_exec::command_log::CommandDetails;
+use crate::unified_exec::command_log::CommandStatus;
+use crate::unified_exec::command_log::HandoffReason;
 use crate::unified_exec::output::CapturedStream;
 use crate::unified_exec::output::output_budget;
 use crate::unified_exec::resolve_max_tokens;
@@ -28,6 +31,7 @@ use codex_utils_output_truncation::approx_token_count;
 use codex_utils_output_truncation::truncate_function_output_payload_with_spill;
 use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use std::path::PathBuf;
@@ -444,9 +448,57 @@ impl ToolOutput for AbortedToolOutput {
     }
 }
 
+// Only these projected fields reach JavaScript. Hook input, cwd, capture
+// buffers and execution policy stay on ExecCommandToolOutput.
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct CommandBody<'a> {
+    #[serde(flatten)]
+    details: &'a CommandDetails,
+    /// Run ID for mekugi:run/<id>.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_call_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_id: Option<&'a str>,
+    wall_time_seconds: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i32>,
+    truncated: bool,
+    original_token_count: usize,
+    returned_token_count: usize,
+    output: &'a str,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CommandOutput<'a> {
+    #[serde(flatten)]
+    body: CommandBody<'a>,
+    status: CommandStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handoff_reason: Option<HandoffReason>,
+    /// Session ID for wait_command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<i32>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CompletionStatus {
+    Completed,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CompletedCommand<'a> {
+    #[serde(flatten)]
+    body: CommandBody<'a>,
+    status: CompletionStatus,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecCommandToolOutput {
-    pub(crate) details: crate::unified_exec::command_log::CommandDetails,
+    pub(crate) details: CommandDetails,
+    pub(crate) handoff_reason: Option<HandoffReason>,
     pub event_call_id: String,
     pub chunk_id: String,
     pub wall_time: Duration,
@@ -523,46 +575,44 @@ impl ExecCommandToolOutput {
         ))
     }
 
-    pub(crate) fn command_value(&self) -> JsonValue {
-        #[derive(Serialize)]
-        struct UnifiedExecCodeModeResult<'a> {
-            #[serde(flatten)]
-            details: &'a crate::unified_exec::command_log::CommandDetails,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            event_call_id: Option<String>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            chunk_id: Option<String>,
-            wall_time_seconds: f64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            exit_code: Option<i32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            session_id: Option<i32>,
-            truncated: bool,
-            original_token_count: usize,
-            returned_token_count: usize,
-            output: &'a str,
-        }
-
+    fn command_body(&self) -> CommandBody<'_> {
         // Executor denials retain their original capture for hooks. Apply the
         // same bounded suffix here without formatting a textual tool response.
         let budget = output_budget(self.max_output_tokens);
         let output = self.raw_output.tail(budget);
-        let result = UnifiedExecCodeModeResult {
+        CommandBody {
             details: &self.details,
-            event_call_id: (!self.event_call_id.is_empty()).then(|| self.event_call_id.clone()),
-            chunk_id: (!self.chunk_id.is_empty()).then(|| self.chunk_id.clone()),
+            event_call_id: (!self.event_call_id.is_empty()).then_some(&self.event_call_id),
+            chunk_id: (!self.chunk_id.is_empty()).then_some(&self.chunk_id),
             wall_time_seconds: self.wall_time.as_secs_f64(),
             exit_code: self.exit_code,
-            session_id: self.process_id,
             truncated: self.raw_output.truncated(budget),
             original_token_count: self.raw_output.original_token_count,
             returned_token_count: approx_token_count(output),
             output,
-        };
+        }
+    }
 
-        serde_json::to_value(result).unwrap_or_else(|err| {
-            JsonValue::String(format!("failed to serialize exec result: {err}"))
+    pub(crate) fn completed_command(&self) -> CompletedCommand<'_> {
+        CompletedCommand {
+            body: self.command_body(),
+            status: CompletionStatus::Completed,
+        }
+    }
+
+    pub(crate) fn command_value(&self) -> JsonValue {
+        let status = match (self.process_id, self.handoff_reason) {
+            (None, _) => CommandStatus::Completed,
+            (Some(_), Some(_)) => CommandStatus::Backgrounded,
+            (Some(_), None) => CommandStatus::Interactive,
+        };
+        serde_json::to_value(CommandOutput {
+            body: self.command_body(),
+            status,
+            handoff_reason: self.handoff_reason,
+            session_id: self.process_id,
         })
+        .unwrap_or_else(|err| JsonValue::String(format!("failed to serialize exec result: {err}")))
     }
 
     fn model_output_policy(&self) -> TruncationPolicy {

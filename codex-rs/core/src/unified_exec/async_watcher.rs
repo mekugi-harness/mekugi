@@ -163,12 +163,12 @@ async fn deliver_terminal_batches(
         }
         process.activity.terminal_batch();
         let mut captured = super::output::CapturedStream::from(&batch);
-        let mut details = process
+        let details = process
             .result_details(&mut captured, OutputScope::Batch, Some(1000))
             .await;
-        details.status = CommandStatus::Interactive;
         drop(guard);
         let mut body = serde_json::json!(details);
+        body["status"] = serde_json::json!(CommandStatus::Interactive);
         body["session_id"] = process_id.into();
         body["output"] = captured.text.into();
         let fragment = command_fragment(body);
@@ -223,7 +223,7 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
 )]
 async fn finish_output_log(
     output_buffer: &Mutex<OutputBuffers>,
-    termination_reason: Option<&'static str>,
+    termination_reason: Option<super::command_log::TerminationReason>,
 ) {
     let mut buffers = output_buffer.lock().await;
     buffers.log.finish(termination_reason).await;
