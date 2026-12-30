@@ -25,6 +25,9 @@ git diff rust-v0.173.0 HEAD
   Gemini Web uses the native context window and reset settings, with a
   maximum of 1,000,000 tokens. It omits permission instructions without
   changing enforcement and skips unchanged hook guidance on resume.
+  Gemini hook context names the command or MCP tool and event. Gemini
+  requests use the same interactive follow-up and child reply rules as
+  Responses without including the Codex base prompt.
   Idle resets mark the initial context in local history so the first turn
   can refresh stale catalogs without replacing retained inputs.
 - Samples without provider counts refresh the context estimate without

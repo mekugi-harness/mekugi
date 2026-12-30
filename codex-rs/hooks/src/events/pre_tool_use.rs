@@ -552,7 +552,11 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("remember this".to_string()),
+                    context: crate::HookContext::harness(
+                        "remember this".to_string(),
+                        "echo",
+                        HookEventName::PreToolUse
+                    ),
                     limit: Default::default(),
                 }],
                 updated_input: None,
@@ -652,7 +656,11 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
-                    context: crate::HookContext::harness("nope".to_string()),
+                    context: crate::HookContext::harness(
+                        "nope".to_string(),
+                        "echo",
+                        HookEventName::PreToolUse
+                    ),
                     limit: AdditionalContextLimit::from_config(Some(13)),
                 }],
                 updated_input: None,

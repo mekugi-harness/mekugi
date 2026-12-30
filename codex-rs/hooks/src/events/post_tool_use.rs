@@ -414,7 +414,9 @@ mod tests {
                 should_block: false,
                 additional_contexts_for_model: vec![AdditionalContext {
                     context: crate::HookContext::harness(
-                        "Remember the bash cleanup note.".to_string()
+                        "Remember the bash cleanup note.".to_string(),
+                        "post_tool_use_hook.py",
+                        HookEventName::PostToolUse
                     ),
                     limit: AdditionalContextLimit::from_config(Some(17)),
                 }],

@@ -59,6 +59,15 @@ pub(crate) fn append_additional_context(
     });
     additional_contexts_for_model.push(AdditionalContext {
         context: crate::HookContext {
+            event: handler.event_name,
+            name: match &handler.kind {
+                crate::engine::ConfiguredHandlerKind::Command { command, .. } => {
+                    crate::HookContext::command_name(command)
+                }
+                crate::engine::ConfiguredHandlerKind::McpTool { server, tool, .. } => {
+                    format!("{server}.{tool}")
+                }
+            },
             text: additional_context,
             metadata: metadata.clone(),
         },

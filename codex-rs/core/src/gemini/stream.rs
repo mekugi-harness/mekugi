@@ -4,7 +4,6 @@
 use super::adapter::Worker;
 use super::state_error;
 use crate::TurnContext;
-use crate::client_common::Prompt;
 use crate::context::ContextualUserFragment;
 use crate::context::InternalContextSource;
 use crate::context::InternalModelContextFragment;
@@ -156,7 +155,11 @@ impl Transport {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn open(&self, prompt: &Prompt, model: &str) -> Result<ResponseStream> {
+    pub(crate) async fn open(
+        &self,
+        mut input: Vec<&ResponseItem>,
+        model: &str,
+    ) -> Result<ResponseStream> {
         let pending = self
             .pending
             .lock()
@@ -167,7 +170,7 @@ impl Transport {
             let mut reply = previous
                 .reply
                 .ok_or_else(|| CodexErr::Fatal("Missing native Devbox result.".into()))?;
-            append_midturn_notices(&mut reply.text, &prompt.input);
+            append_midturn_notices(&mut reply.text, input);
             if let Err(err) = previous.responder.respond(reply).await {
                 if matches!(
                     err.kind(),
@@ -201,18 +204,14 @@ impl Transport {
                 })
                 .unwrap_or_default();
             // Pass the real request items, not the top-level model instructions,
-            // tool definitions, copied guidance or a transcript reconstructed from disk.
-            let input = prompt
-                .input
-                .iter()
-                .filter(|item| {
-                    matches!(
-                        item,
-                        ResponseItem::Message { .. }
-                            | ResponseItem::FunctionCallOutput { call_id: None, .. }
-                    )
-                })
-                .collect::<Vec<_>>();
+            // tool definitions, copied prompts or a transcript reconstructed from disk.
+            input.retain(|item| {
+                matches!(
+                    item,
+                    ResponseItem::Message { .. }
+                        | ResponseItem::FunctionCallOutput { call_id: None, .. }
+                )
+            });
             Worker::start(json!({
                 "op": "stream",
                 "accountId": self.binding.account_id,
@@ -671,7 +670,10 @@ fn retain_unsampled_items(
     }
 }
 
-fn append_midturn_notices(reply_text: &mut String, input: &[ResponseItem]) {
+fn append_midturn_notices<'a>(
+    reply_text: &mut String,
+    input: impl IntoIterator<Item = &'a ResponseItem>,
+) {
     let mut parts: Vec<std::borrow::Cow<'_, str>> = Vec::new();
     for item in input {
         match item {

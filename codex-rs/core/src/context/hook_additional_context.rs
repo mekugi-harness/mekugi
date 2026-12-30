@@ -11,7 +11,19 @@ pub(crate) struct HookAdditionalContext {
 }
 
 impl HookAdditionalContext {
-    pub(crate) fn new(context: HookContext) -> Self {
+    pub(crate) fn new(
+        mut context: HookContext,
+        wire_api: codex_model_provider_info::WireApi,
+    ) -> Self {
+        if wire_api == codex_model_provider_info::WireApi::GeminiWeb {
+            let mut name = String::new();
+            super::environment_context::push_xml_escaped_text(&mut name, &context.name);
+            context.text = format!(
+                "<hook name=\"{name}\" event=\"{}\">\n{}\n</hook>",
+                context.event_name(),
+                context.text
+            );
+        }
         Self { context }
     }
 }

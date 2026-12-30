@@ -1256,6 +1256,43 @@ impl ModelClient {
         }
     }
 
+    // Responses owns formatted items; Gemini borrows the native prompt.
+    // Apply the same eligibility and saved child-rule handling to both.
+    fn reply_guidance<T: std::borrow::Borrow<ResponseItem>>(
+        &self,
+        responses_metadata: &CodexResponsesMetadata,
+        structured: bool,
+        input: &mut Vec<T>,
+    ) -> Option<&'static str> {
+        let turn_request = matches!(
+            responses_metadata.request_kind,
+            Some(CodexResponsesRequestKind::Turn | CodexResponsesRequestKind::Prewarm)
+        );
+        if turn_request
+            && self.child_reply_summary
+            && matches!(
+                self.state.session_source,
+                SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+            )
+        {
+            (!input
+                .iter()
+                .any(|item| is_child_reply_summary_message(item.borrow())))
+            .then_some(crate::mekugi_guidance::CHILD_REPLY_SUMMARY)
+        } else {
+            input.retain(|item| !is_child_reply_summary_message(item.borrow()));
+            (turn_request
+                && responses_metadata.follow_up_actions
+                && matches!(
+                    self.state.session_source,
+                    SessionSource::Cli | SessionSource::VSCode
+                )
+                && !self.answer_only()
+                && !structured)
+                .then_some(crate::mekugi_guidance::FOLLOW_UP_ACTIONS)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_responses_request(
         &self,
@@ -1332,33 +1369,12 @@ impl ModelClient {
             ));
             prefix.push(instructions);
         }
-        let turn_request = matches!(
-            responses_metadata.request_kind,
-            Some(CodexResponsesRequestKind::Turn | CodexResponsesRequestKind::Prewarm)
-        );
-        let guidance = if turn_request
-            && self.child_reply_summary
-            && matches!(
-                self.state.session_source,
-                SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
-            ) {
-            (!input.iter().any(is_child_reply_summary_message))
-                .then_some(crate::mekugi_guidance::CHILD_REPLY_SUMMARY)
-        } else {
-            input.retain(|item| !is_child_reply_summary_message(item));
-            (turn_request
-                && responses_metadata.follow_up_actions
-                && matches!(
-                    self.state.session_source,
-                    SessionSource::Cli | SessionSource::VSCode
-                )
-                && !self.answer_only()
-                && prompt.output_schema.is_none())
-            .then_some(crate::mekugi_guidance::FOLLOW_UP_ACTIONS)
-        };
-        if let Some(guidance) = guidance {
-            let mut instructions =
-                ContextualUserFragment::into(crate::context::DeveloperInstructions::new(guidance));
+        if let Some(guidance) = self.reply_guidance(
+            responses_metadata,
+            prompt.output_schema.is_some(),
+            &mut input,
+        ) {
+            let mut instructions = reply_instruction(guidance);
             instructions.set_id(Some(request_ids.id_by_content("msg", guidance.as_bytes())));
             prefix.push(instructions);
         }
@@ -2759,7 +2775,20 @@ impl ModelClientSession {
                     CodexErr::InvalidRequest("Gemini Web requires a native turn.".into())
                 })?;
                 let request_started = Instant::now();
-                let stream = transport.open(prompt, &model_info.slug).await?;
+                let mut input = prompt.input.iter().collect::<Vec<_>>();
+                let guidance = self
+                    .client
+                    .reply_guidance(
+                        responses_metadata,
+                        prompt.output_schema.is_some(),
+                        &mut input,
+                    )
+                    .filter(|_| !transport.is_suspended())
+                    .map(reply_instruction);
+                if let Some(item) = &guidance {
+                    input.insert(0, item);
+                }
+                let stream = transport.open(input, &model_info.slug).await?;
                 Ok(OpenedModelResponse {
                     stream,
                     request_started,
@@ -3383,6 +3412,10 @@ impl WebsocketTelemetry for LaunchRequestCounter {
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;
+
+fn reply_instruction(guidance: &str) -> ResponseItem {
+    ContextualUserFragment::into(crate::context::DeveloperInstructions::new(guidance))
+}
 
 fn is_child_reply_summary_message(item: &ResponseItem) -> bool {
     matches!(
