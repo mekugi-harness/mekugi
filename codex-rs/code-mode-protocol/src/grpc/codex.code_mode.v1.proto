@@ -287,6 +287,8 @@ message ExecuteRequest {
   optional uint64 max_output_tokens = 7;
   // Nonempty enabled_tools installs a session-local revision. Empty references it.
   optional uint64 catalog_revision = 8;
+  // Whether built-in fs callbacks pause the cell yield timer (defaults to true).
+  optional bool fs_pauses_cell_deadline = 9;
 }
 
 message ExecuteEvent {

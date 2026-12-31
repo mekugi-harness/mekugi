@@ -88,6 +88,7 @@ async fn assert_partial_results(provider: &dyn CodeModeSessionProvider) {
                 ),
                 yield_time_ms: Some(/*value*/ 10),
                 max_output_tokens: None,
+                fs_pauses_cell_deadline: true,
             }, delegate.clone(), /*preempt*/ None)
             .await
             .expect("start cell");

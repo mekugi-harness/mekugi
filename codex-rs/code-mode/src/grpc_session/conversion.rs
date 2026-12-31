@@ -49,6 +49,7 @@ pub(super) fn execute_request(
             .map(u64::try_from)
             .transpose()
             .map_err(|error| format!("invalid code-mode output token limit: {error}"))?,
+        fs_pauses_cell_deadline: Some(request.fs_pauses_cell_deadline),
     })
 }
 

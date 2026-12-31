@@ -36,6 +36,7 @@ fn execute_request_preserves_tool_schemas_namespaces_and_limits() {
         source: "text('hello')".to_string(),
         yield_time_ms: Some(25),
         max_output_tokens: Some(128),
+        fs_pauses_cell_deadline: true,
     };
 
     assert_eq!(
@@ -61,6 +62,7 @@ fn execute_request_preserves_tool_schemas_namespaces_and_limits() {
             }],
             yield_time_ms: Some(25),
             max_output_tokens: Some(128),
+            fs_pauses_cell_deadline: Some(true),
         })
     );
 }

@@ -33,6 +33,7 @@ fn discarded_tool_response_is_collectible_before_cell_ends() {
         exit_requested: false,
         deferred_errors: Vec::new(),
         omitted_deferred_errors: 0,
+        fs_pauses_cell_deadline: true,
     });
 
     let promise = {

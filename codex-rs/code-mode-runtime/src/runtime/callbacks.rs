@@ -71,7 +71,7 @@ pub(super) fn tool_callback(
             (
                 codex_protocol::ToolName::namespaced("__mekugi_fs", "call"),
                 codex_code_mode_protocol::CodeModeToolKind::Function,
-                true,
+                state.fs_pauses_cell_deadline,
             )
         }
     };

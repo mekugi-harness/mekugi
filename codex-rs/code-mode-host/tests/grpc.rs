@@ -129,6 +129,7 @@ fn request(source: &str) -> ExecuteRequest {
         source: source.to_string(),
         yield_time_ms: Some(/*value*/ 5_000),
         max_output_tokens: Some(/*value*/ 1_000),
+        fs_pauses_cell_deadline: true,
     }
 }
 

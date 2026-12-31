@@ -104,6 +104,7 @@ pub(crate) struct CreateCellRequest {
     pub(crate) enabled_tools: ToolCatalog,
     pub(crate) tool_preloads: &'static [crate::ToolPreload],
     pub(crate) source: String,
+    pub(crate) fs_pauses_cell_deadline: bool,
 }
 
 /// A tool name with an optional namespace.

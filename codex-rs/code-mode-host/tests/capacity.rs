@@ -103,6 +103,7 @@ async fn assert_shared_capacity(
             ),
             yield_time_ms: Some(1),
             max_output_tokens: None,
+            fs_pauses_cell_deadline: true,
         };
         let started = session
             .execute(request, delegate.clone(), /*preempt*/ None)
@@ -132,6 +133,7 @@ async fn assert_shared_capacity(
                 source: "text('ready');".to_string(),
                 yield_time_ms: Some(60_000),
                 max_output_tokens: None,
+                fs_pauses_cell_deadline: true,
             },
             delegate.clone(),
             /*preempt*/ None,

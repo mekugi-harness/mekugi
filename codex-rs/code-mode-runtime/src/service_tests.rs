@@ -560,6 +560,7 @@ fn execute_request(source: &str) -> ExecuteRequest {
         source: source.to_string(),
         yield_time_ms: Some(1),
         max_output_tokens: None,
+        fs_pauses_cell_deadline: true,
     }
 }
 
@@ -3519,5 +3520,104 @@ async fn execute_freezes_interpolated_ui_data_and_tracks_usage() {
             rejected: 1,
             ..Default::default()
         }
+    );
+}
+
+#[tokio::test]
+async fn fs_call_yields_when_fs_pauses_cell_deadline_is_false() {
+    struct BlockingFsDelegate {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    impl CodeModeSessionDelegate for BlockingFsDelegate {
+        fn invoke_tool<'a>(
+            &'a self,
+            invocation: CodeModeNestedToolCall,
+            _cancellation_token: CancellationToken,
+        ) -> ToolInvocationFuture<'a> {
+            let started = Arc::clone(&self.started);
+            let release = Arc::clone(&self.release);
+            Box::pin(async move {
+                assert_eq!(
+                    invocation.tool_name,
+                    ToolName::namespaced("__mekugi_fs", "call")
+                );
+                started.notify_one();
+                release.notified().await;
+                Ok(CodeModeToolResult::from(serde_json::json!({})))
+            })
+        }
+
+        fn notify<'a>(
+            &'a self,
+            _call_id: String,
+            _cell_id: CellId,
+            _text: String,
+            _cancellation_token: CancellationToken,
+        ) -> NotificationFuture<'a> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn cell_closed(&self, _cell_id: &CellId) {}
+    }
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let session = InProcessCodeModeSession::new();
+    let delegate = Arc::new(BlockingFsDelegate {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+    });
+
+    let started_cell = session
+        .execute(
+            ExecuteRequest {
+                tool_call_id: "fs-no-pause".to_string(),
+                enabled_tools: Vec::new(),
+                source: r#"await fs.rm("/external/tmp", { recursive: true, force: true }); text("done");"#
+                    .to_string(),
+                yield_time_ms: Some(25),
+                max_output_tokens: None,
+                fs_pauses_cell_deadline: false,
+            },
+            delegate,
+            None,
+        )
+        .await
+        .expect("start cell");
+    started.notified().await;
+    let initial = started_cell.initial_response().await;
+    let Ok(RuntimeResponse::Yielded { cell_id, .. }) = initial else {
+        panic!(
+            "expected RuntimeResponse::Yielded when fs_pauses_cell_deadline is false, got {initial:?}"
+        );
+    };
+
+    release.notify_one();
+    let final_response = session
+        .wait(
+            WaitRequest {
+                cell_id,
+                yield_time_ms: 5_000,
+                max_output_tokens: None,
+            },
+            None,
+        )
+        .await;
+    let Ok(WaitOutcome::LiveCell(RuntimeResponse::Result {
+        error_text,
+        content_items,
+        ..
+    })) = final_response
+    else {
+        panic!("expected RuntimeResponse::Result after release, got {final_response:?}");
+    };
+    assert_eq!(error_text, None);
+    assert_eq!(
+        content_items,
+        vec![FunctionCallOutputContentItem::InputText {
+            text: "done".to_string(),
+        }]
     );
 }

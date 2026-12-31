@@ -112,6 +112,7 @@ tools.echo("late"); fs.rm("late");
             exit_requested: false,
             deferred_errors: Vec::new(),
             omitted_deferred_errors: 0,
+            fs_pauses_cell_deadline: true,
         });
 
         let marker = v8::Function::new(scope, mark_exit_requested).expect("exit marker");

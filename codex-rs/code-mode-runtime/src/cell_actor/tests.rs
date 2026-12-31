@@ -90,6 +90,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
             report_helpers: false,
             source: "await new Promise(() => {});".to_string(),
             output_truncation: CodeModeOutputTruncation::Client,
+            fs_pauses_cell_deadline: true,
         },
         runtime_event_tx,
         PendingRuntimeMode::PauseUntilResumed,

@@ -25,6 +25,7 @@ async fn assert_output(source: &str, expected: Value) {
                 source: source.to_string(),
                 yield_time_ms: Some(/*value*/ 5_000),
                 max_output_tokens: None,
+                fs_pauses_cell_deadline: true,
             },
             Arc::new(NoopCodeModeSessionDelegate),
             /*preempt*/ None,
@@ -236,6 +237,7 @@ async fn terminates_helpers_waiting_for_unsettled_inputs() {
                     source: source.to_string(),
                     yield_time_ms: None,
                     max_output_tokens: None,
+                    fs_pauses_cell_deadline: true,
                 },
                 Arc::new(NoopCodeModeSessionDelegate),
             )
