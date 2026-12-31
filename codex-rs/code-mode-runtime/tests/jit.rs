@@ -20,6 +20,7 @@ async fn code_mode_runs_with_jit_disabled() {
                 source: "21 * 2;".to_string(),
                 yield_time_ms: None,
                 max_output_tokens: None,
+                fs_pauses_cell_deadline: true,
             },
             Arc::new(NoopCodeModeSessionDelegate),
             /*preempt*/ None,

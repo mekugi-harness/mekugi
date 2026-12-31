@@ -151,6 +151,7 @@ impl InProcessCodeModeSession {
             enabled_tools: tools,
             tool_preloads: self.tool_preloads,
             source: request.source,
+            fs_pauses_cell_deadline: request.fs_pauses_cell_deadline,
         })
     }
 

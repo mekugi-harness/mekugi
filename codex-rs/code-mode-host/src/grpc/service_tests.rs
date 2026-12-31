@@ -112,6 +112,7 @@ pub(super) fn execute_request(
         enabled_tools: Vec::new(),
         yield_time_ms: Some(1),
         max_output_tokens: None,
+        fs_pauses_cell_deadline: Some(true),
     }
 }
 

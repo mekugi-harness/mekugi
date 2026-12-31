@@ -351,6 +351,7 @@ await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma"#;
                 source: r#"store("target", "b.ini");"#.into(),
                 yield_time_ms: None,
                 max_output_tokens: None,
+                fs_pauses_cell_deadline: true,
             },
             Arc::new(NoopCodeModeSessionDelegate),
             /*preempt*/ None,

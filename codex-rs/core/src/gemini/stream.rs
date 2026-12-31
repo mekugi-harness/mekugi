@@ -187,7 +187,7 @@ impl Transport {
                     return Err(CodexErr::Fatal(format!("Devbox reply failed: {err}")));
                 }
             }
-            previous.worker.write(json!({"tool": false})).await?;
+            previous.worker.notify(json!({"tool": false})).await?;
             previous.worker
         } else {
             let files = self
@@ -338,7 +338,7 @@ impl Step {
             let frame = tokio::select! {
                 request = &mut accept, if ready => {
                     let (call, responder) = request?;
-                    worker.write(json!({"tool": true})).await?;
+                    worker.notify(json!({"tool": true})).await?;
                     self.finish_item(MessagePhase::Commentary).await?;
                     let call_id = format!("call_{}", Uuid::new_v4().simple());
                     let mut item = tool_item(call, call_id.clone());
@@ -386,7 +386,7 @@ impl Step {
                 }
                 Frame::Confirm { title, options } => {
                     let choice = self.confirm(title, options).await;
-                    worker.write(json!({"choice": choice})).await?;
+                    worker.notify(json!({"choice": choice})).await?;
                 }
                 Frame::Done => {
                     self.finish_item(MessagePhase::FinalAnswer).await?;

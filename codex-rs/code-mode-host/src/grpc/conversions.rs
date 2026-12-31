@@ -63,6 +63,7 @@ pub(super) fn execute_request(request: proto::ExecuteRequest) -> Result<ExecuteR
             .map(usize::try_from)
             .transpose()
             .map_err(|_| Status::invalid_argument("maximum output tokens exceeds this platform"))?,
+        fs_pauses_cell_deadline: request.fs_pauses_cell_deadline.unwrap_or(true),
     })
 }
 

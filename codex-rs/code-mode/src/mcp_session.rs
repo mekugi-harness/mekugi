@@ -73,6 +73,7 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
                 &mut attempt,
                 /*trace_source*/ false,
                 enabled_tools,
+                /*fs_pauses_cell_deadline*/ true,
                 delegate.clone(),
                 None,
             )

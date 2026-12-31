@@ -197,12 +197,14 @@ impl<W: Default + PartialEq> ExecRecovery<W> {
     }
 
     #[tracing::instrument(skip_all)]
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         &self,
         session: &dyn CodeModeSession,
         attempt: &mut ExecAttempt,
         trace_source: bool,
         enabled_tools: Vec<ToolDefinition>,
+        fs_pauses_cell_deadline: bool,
         delegate: Arc<dyn CodeModeSessionDelegate>,
         preempt: Option<CancellationToken>,
     ) -> Result<StartedCell, String> {
@@ -217,6 +219,7 @@ impl<W: Default + PartialEq> ExecRecovery<W> {
             },
             yield_time_ms: attempt.args.yield_time_ms,
             max_output_tokens: attempt.args.max_output_tokens,
+            fs_pauses_cell_deadline,
         };
         if attempt.original.is_some() && self.state().epoch != attempt.epoch {
             return Err("expired recovery target".into());

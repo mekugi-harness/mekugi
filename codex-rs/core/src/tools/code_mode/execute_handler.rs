@@ -125,7 +125,12 @@ impl CodeModeExecuteHandler {
         );
         attempt.args.max_output_tokens = max_output_tokens;
         let started_cell = service
-            .execute(&mut attempt, enabled_tools, Arc::clone(&step_context))
+            .execute(
+                &mut attempt,
+                enabled_tools,
+                allow_deadline_pause,
+                Arc::clone(&step_context),
+            )
             .await
             .map_err(FunctionCallError::RespondToModel)?;
         exec.session

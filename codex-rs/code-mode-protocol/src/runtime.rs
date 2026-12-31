@@ -26,6 +26,10 @@ pub fn is_recovery_candidate(source: &str) -> bool {
         && source.chars().nth(MIN_CHARS - 1).is_some()
 }
 
+fn default_fs_pauses_cell_deadline() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ExecuteRequest {
     pub tool_call_id: String,
@@ -33,6 +37,8 @@ pub struct ExecuteRequest {
     pub source: String,
     pub yield_time_ms: Option<u64>,
     pub max_output_tokens: Option<usize>,
+    #[serde(default = "default_fs_pauses_cell_deadline")]
+    pub fs_pauses_cell_deadline: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

@@ -53,6 +53,7 @@ fn rejects_missing_names_unknown_tool_kinds_and_invalid_json_schemas() {
         enabled_tools: vec![definition],
         yield_time_ms: None,
         max_output_tokens: None,
+        fs_pauses_cell_deadline: Some(true),
     };
 
     assert_eq!(

@@ -74,6 +74,7 @@ async fn execution_timing_includes_javascript_but_excludes_delayed_reads() -> Re
                 enabled_tools: Vec::new(),
                 yield_time_ms: Some(/*value*/ 5_000),
                 max_output_tokens: Some(/*value*/ 1_000),
+                fs_pauses_cell_deadline: Some(true),
             })
             .await?
             .into_inner();
@@ -155,6 +156,7 @@ async fn stdio_execution_timing_includes_javascript_but_excludes_delayed_reads()
                     }],
                     yield_time_ms: Some(/*value*/ 5_000),
                     max_output_tokens: Some(/*value*/ 1_000),
+                    fs_pauses_cell_deadline: true,
                 },
                 delegate.clone(),
                 /*preempt*/ None,
@@ -215,6 +217,7 @@ async fn observation_timing_excludes_previous_requests_and_background_time() -> 
                     enabled_tools: Vec::new(),
                     yield_time_ms: Some(/*value*/ 200),
                     max_output_tokens: Some(/*value*/ 1_000),
+                    fs_pauses_cell_deadline: true,
                 },
                 Arc::new(NoopCodeModeSessionDelegate),
                 /*preempt*/ None,

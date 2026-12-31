@@ -37,6 +37,7 @@ async fn start(session: &InProcessCodeModeSession, source: &str) -> RuntimeRespo
                 // These tests isolate collector overflow from the per-observation
                 // formatter: request enough room to display every retained item.
                 max_output_tokens: Some(MAX_OUTPUT_BYTES),
+                fs_pauses_cell_deadline: true,
             },
             Arc::new(NoopCodeModeSessionDelegate),
             /*preempt*/ None,

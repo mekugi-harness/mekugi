@@ -130,6 +130,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
                 tool_preloads: &[],
                 report_helpers: false,
                 source: r#"text(String(load("candidate")));"#.to_string(),
+                fs_pauses_cell_deadline: true,
             },
             ObserveMode::YieldAfter(Duration::from_secs(1)),
             Arc::new(RecordingDelegate),
@@ -158,6 +159,7 @@ fn execute_request(source: &str) -> CreateCellRequest {
         tool_preloads: &[],
         report_helpers: false,
         source: source.to_string(),
+        fs_pauses_cell_deadline: true,
     }
 }
 

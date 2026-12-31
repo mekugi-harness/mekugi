@@ -31,6 +31,7 @@ fn request(execution_id: &str) -> grpc::ExecuteRequest {
         }],
         yield_time_ms: None,
         max_output_tokens: None,
+        fs_pauses_cell_deadline: Some(true),
     }
 }
 

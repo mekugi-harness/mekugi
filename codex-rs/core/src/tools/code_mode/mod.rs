@@ -233,6 +233,7 @@ impl CodeModeService {
         &self,
         attempt: &mut codex_code_mode::ExecAttempt,
         enabled_tools: Vec<codex_code_mode::ToolDefinition>,
+        fs_pauses_cell_deadline: bool,
         step_context: Arc<StepContext>,
     ) -> Result<codex_code_mode::StartedCell, String> {
         attempt
@@ -252,6 +253,7 @@ impl CodeModeService {
                 attempt,
                 /*trace_source*/ true,
                 enabled_tools,
+                fs_pauses_cell_deadline,
                 delegate,
                 preempt,
             )

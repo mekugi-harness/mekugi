@@ -109,6 +109,7 @@ pub(crate) fn spawn_runtime(
         tool_preloads: request.tool_preloads,
         source: request.source,
         stored_values,
+        fs_pauses_cell_deadline: request.fs_pauses_cell_deadline,
     };
 
     let runtime_handle = tokio::runtime::Handle::current();
@@ -153,6 +154,7 @@ struct RuntimeConfig {
     tool_preloads: &'static [ToolPreload],
     source: String,
     stored_values: HashMap<String, Arc<JsonValue>>,
+    fs_pauses_cell_deadline: bool,
 }
 
 pub(super) struct RuntimeState {
@@ -161,6 +163,7 @@ pub(super) struct RuntimeState {
     stored_values: HashMap<String, Arc<JsonValue>>,
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     enabled_tools: ToolCatalog,
+    fs_pauses_cell_deadline: bool,
     next_tool_call_id: u64,
     next_command_id: u64,
     requested_cwd: Option<String>,
@@ -221,6 +224,7 @@ fn run_runtime(
         stored_values: config.stored_values,
         stored_value_writes: HashMap::new(),
         enabled_tools: config.enabled_tools,
+        fs_pauses_cell_deadline: config.fs_pauses_cell_deadline,
         next_tool_call_id: 1,
         next_command_id: 1,
         requested_cwd: None,
@@ -428,6 +432,7 @@ mod tests {
             report_helpers: false,
             source: source.to_string(),
             output_truncation: codex_code_mode_protocol::CodeModeOutputTruncation::Client,
+            fs_pauses_cell_deadline: true,
         }
     }
 
