@@ -404,7 +404,6 @@ impl AsyncManagedClient {
                                     startup.server_key.clone(),
                                     startup.server_key.name().to_owned(),
                                     startup.tx_event.clone(),
-                                    &startup.client_mcp_extensions,
                                 )));
                         }
                         client
@@ -815,12 +814,8 @@ async fn start_server_task(
         catalog_item_limit,
         server_capabilities,
     } = params;
-    let send_elicitation = elicitation_requests.make_sender(
-        server_key,
-        server_name.clone(),
-        tx_event,
-        &client_mcp_extensions,
-    );
+    let send_elicitation =
+        elicitation_requests.make_sender(server_key, server_name.clone(), tx_event);
     let (sharing_negotiation, send_elicitation) = if let Some(sharing_declined) = sharing_declined {
         let (negotiation, sender) = SharingNegotiation::new(send_elicitation, sharing_declined);
         (Some(negotiation), sender)

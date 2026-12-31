@@ -847,7 +847,6 @@ async fn disabled_permissions_auto_accept_elicitation_with_empty_form_schema() {
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
 
     let response = sender(
@@ -886,7 +885,6 @@ async fn disabled_permissions_do_not_auto_accept_elicitation_with_requested_fiel
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
 
     let response = sender(
@@ -982,7 +980,6 @@ async fn assert_elicitation_declined_with_reviewer_calls(
         McpServerKey::unscoped(server_name),
         server_name.to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
 
     let response = tokio::select! {
@@ -1026,7 +1023,6 @@ async fn assert_requested_user_input_is_declined(
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
 
     let response = tokio::select! {
@@ -1106,7 +1102,6 @@ async fn assert_disabled_permissions_surface_requested_user_input(
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
     let requested_schema = requested_user_input_schema();
     let mut pending = tokio::spawn(sender(
@@ -1251,7 +1246,6 @@ async fn disabled_permissions_decline_user_input_without_an_event_channel() {
         McpServerKey::unscoped("server"),
         "server".to_string(),
         /*tx_event*/ None,
-        &ClientMcpExtensions::default(),
     );
 
     let response = sender(
@@ -1314,7 +1308,6 @@ async fn concurrent_authority_updates_never_auto_approve_mixed_policy() {
         McpServerKey::unscoped("server"),
         "server".to_string(),
         /*tx_event*/ None,
-        &ClientMcpExtensions::default(),
     );
     let elicitation =
         codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
@@ -1386,13 +1379,11 @@ async fn shared_elicitation_router_targets_the_exact_pending_request() {
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event.clone()),
-        &ClientMcpExtensions::default(),
     );
     let sender_b = manager_b.make_sender(
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
     let elicitation =
         codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
@@ -1492,7 +1483,6 @@ async fn cancelled_elicitation_is_removed_without_affecting_other_pending_reques
         McpServerKey::unscoped("server"),
         "server".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
     let elicitation =
         codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
@@ -4855,7 +4845,6 @@ async fn reconciliation_updates_elicitation_policy_without_restarting_ready_serv
         McpServerKey::unscoped("docs"),
         "docs".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
     let elicitation =
         codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
