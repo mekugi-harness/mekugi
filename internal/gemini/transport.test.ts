@@ -774,6 +774,74 @@ try {
     }
   }
 
+  // Watchdog: once answer text has streamed without frame.done, probe completedAnswer
+  // on read-idle instead of waiting for the full noProgressMs budget, even if duplicate
+  // keepalive proto frames keep arriving.
+  {
+    const historyBefore = ps.historyReads;
+    const savedReply = () => {
+      const rcid = "rc_ps00000000000001";
+      const candidate: unknown[] = [rcid, ["Hello again"]];
+      candidate[8] = [2];
+      const reply: unknown[] = [[candidate]];
+      reply[3] = rcid;
+      reply[9] = true;
+      reply[14] = "hash_85";
+      reply[17] = "hash_85";
+      reply[24] = 85;
+      const saved: unknown[] = [["c_ps00000000000001", "r_ps00000000000001"]];
+      saved[3] = reply;
+      saved[15] = stringField(child(ps.setups.at(-1)!, 1), 4);
+      return [saved];
+    };
+    const timers: ReturnType<typeof setInterval>[] = [];
+    ps.pollHook = (aid, _req, chunk, modelFrame) => new Response(new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        if (aid === 0) {
+          controller.enqueue(enc.encode([modelFrame, psFrameText1].map((f, i) => chunk(aid + i + 1, f)).join("")));
+        }
+        // Emit duplicate frames faster than readIdleMs to verify they do not reset progress.
+        let seq = aid + 10;
+        const timer = setInterval(() => {
+          try {
+            controller.enqueue(enc.encode(chunk(seq++, psFrameText1)));
+          } catch {
+            clearInterval(timer);
+          }
+        }, 15);
+        timers.push(timer);
+      },
+      cancel() {
+        for (const t of timers.splice(0)) clearInterval(t);
+      },
+    }));
+    ps.history = savedReply;
+    try {
+      frames.length = 0;
+      const started = Date.now();
+      await stream(
+        client,
+        request,
+        AbortSignal.timeout(5000),
+        send,
+        async () => null,
+        () => true,
+        undefined,
+        { readIdleMs: 50, noProgressMs: 4000 },
+      );
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed < 1500, `expected early recovery on readIdleMs, took ${elapsed}ms`);
+      assert.equal(ps.historyReads, historyBefore + 1);
+      assert.equal(visible(), "Hello again");
+      assert.equal(frames.at(-1)?.type, "done");
+    } finally {
+      for (const t of timers.splice(0)) clearInterval(t);
+      ps.history = undefined;
+      ps.pollHook = undefined;
+    }
+  }
+
   // Watchdog: true no-progress stall reconnects on read-idle first, then reports actual elapsed time.
   {
     let polls = 0;

@@ -1616,6 +1616,7 @@ export class GeminiWebClient {
     let lastText = "";
     let lastThought = "";
     let lastContinuationKey = "";
+    let lastModelKey = "";
     let receivedRid = false;
     let pendingRejectionText = "";
     let sawDone = false;
@@ -1625,6 +1626,8 @@ export class GeminiWebClient {
     let timedOutMs = 0;
     let recovered: string | undefined;
     let doneAt = 0;
+    let probedCompletedAfterText = false;
+    let probedCompletedAt = 0;
     const readIdleMs = watchdog?.readIdleMs ?? 45_000;
     // Neon can take over 90s to return a candidate while heartbeats continue.
     const noProgressMs = watchdog?.noProgressMs ?? 240_000;
@@ -1695,12 +1698,24 @@ export class GeminiWebClient {
             if (toolActive) {
               lastProgressAt = Date.now();
             }
-            const remainingNoProgressMs = noProgressMs - (Date.now() - lastProgressAt);
+            const now = Date.now();
+            const remainingNoProgressMs = noProgressMs - (now - lastProgressAt);
+            const canProbeCompleted =
+              !sawDone &&
+              !toolActive &&
+              !!lastText &&
+              receivedRid &&
+              !seenCards.size &&
+              !signal?.aborted &&
+              !probedCompletedAfterText;
+            const remainingProbeMs = canProbeCompleted
+              ? Math.max(1, readIdleMs - (now - lastProgressAt))
+              : readIdleMs;
             const timeoutMs = sawDone
-              ? Math.max(100, POST_DONE_TOKEN_WAIT_MS - (Date.now() - doneAt))
+              ? Math.max(100, POST_DONE_TOKEN_WAIT_MS - (now - doneAt))
               : toolActive
                 ? readIdleMs
-                : Math.min(readIdleMs, Math.max(1, remainingNoProgressMs));
+                : Math.min(readIdleMs, remainingProbeMs, Math.max(1, remainingNoProgressMs));
             const readResult = await readChunkWithTimeout(reader, timeoutMs);
             if (readResult === "timeout") {
               if (sawDone) {
@@ -1713,6 +1728,20 @@ export class GeminiWebClient {
                   timedOut = true;
                   timedOutMs = elapsed;
                   finished = true;
+                } else if (canProbeCompleted && elapsed >= readIdleMs) {
+                  probedCompletedAfterText = true;
+                  probedCompletedAt = Date.now();
+                  const early = await this.completedAnswer(
+                    bootstrap,
+                    requestID,
+                    nextState,
+                    selectedModel,
+                    signal,
+                  ).catch(() => undefined);
+                  if (early) {
+                    recovered = early;
+                    finished = true;
+                  }
                 }
               }
               break;
@@ -1747,8 +1776,13 @@ export class GeminiWebClient {
                 const frame = decodeProcessSessionFrame(payloadArr[0]);
                 if (!frame) continue;
 
-                lastProgressAt = Date.now();
+                let madeProgress = false;
                 if (frame.modelHash || frame.modelName) {
+                  const modelKey = `${frame.modelHash ?? ""}|${frame.modelName ?? ""}|${frame.limitNotice ?? ""}|${frame.hasTool ? 1 : 0}`;
+                  if (modelKey !== lastModelKey) {
+                    lastModelKey = modelKey;
+                    madeProgress = true;
+                  }
                   yield {
                     type: "model", hash: frame.modelHash ?? "", name: frame.modelName ?? "",
                     notice: frame.limitNotice, hasTool: !!frame.hasTool,
@@ -1765,15 +1799,18 @@ export class GeminiWebClient {
                 const contKey = `${nextState.cid}|${nextState.rid}|${nextState.rcid}|${nextState.token}`;
                 if (nextState.cid && (receivedRid || !prev) && contKey !== lastContinuationKey) {
                   lastContinuationKey = contKey;
+                  madeProgress = true;
                   yield { type: "cursor", cursor: JSON.stringify(nextState) };
                 }
                 if (frame.hasTool && !toolStarted) {
                   toolStarted = true;
+                  madeProgress = true;
                   yield { type: "tool" };
                 }
 
                 if (frame.confirmation && !seenCards.has(frame.confirmation.cardUrl)) {
                   seenCards.add(frame.confirmation.cardUrl);
+                  madeProgress = true;
                   yield { type: "confirmation", confirmation: frame.confirmation };
                 }
 
@@ -1782,10 +1819,16 @@ export class GeminiWebClient {
                     ? frame.thought.slice(lastThought.length)
                     : frame.thought;
                   lastThought = frame.thought;
-                  if (delta) yield { type: "thought", text: delta };
+                  if (delta) {
+                    madeProgress = true;
+                    yield { type: "thought", text: delta };
+                  }
                 }
 
-                for (const [id, url] of frame.videos ?? []) videos.set(id, url);
+                for (const [id, url] of frame.videos ?? []) {
+                  if (!videos.has(id)) madeProgress = true;
+                  videos.set(id, url);
+                }
                 if (frame.text !== undefined) {
                   videoAnswer = frame.text;
                   const cleaned = cleanGeminiMarkdown(frame.text);
@@ -1795,10 +1838,13 @@ export class GeminiWebClient {
                     !lastText && !lastThought && !toolStarted &&
                     GENERIC_BACKEND_REJECTION_RE.test(cleaned.trim())
                   ) {
+                    if (pendingRejectionText !== cleaned.trim()) madeProgress = true;
                     pendingRejectionText = cleaned.trim();
                   } else if (cleaned !== lastText) {
                     pendingRejectionText = "";
                     lastText = cleaned;
+                    probedCompletedAfterText = false;
+                    madeProgress = true;
                     yield { type: "answer", text: cleaned };
                   }
                 }
@@ -1806,11 +1852,45 @@ export class GeminiWebClient {
                 if (frame.done && !sawDone) {
                   sawDone = true;
                   doneAt = Date.now();
+                  madeProgress = true;
                 }
+                if (madeProgress) lastProgressAt = Date.now();
                 if (sawDone && frame.token) {
                   sawTokenAfterDone = true;
                   finished = true;
                   break;
+                }
+                if (!madeProgress && !sawDone && !toolActive) {
+                  const elapsed = Date.now() - lastProgressAt;
+                  if (elapsed >= noProgressMs) {
+                    timedOut = true;
+                    timedOutMs = elapsed;
+                    finished = true;
+                    break;
+                  }
+                  if (
+                    lastText &&
+                    receivedRid &&
+                    !seenCards.size &&
+                    !signal?.aborted &&
+                    !probedCompletedAfterText &&
+                    elapsed >= readIdleMs
+                  ) {
+                    probedCompletedAfterText = true;
+                    probedCompletedAt = Date.now();
+                    const early = await this.completedAnswer(
+                      bootstrap,
+                      requestID,
+                      nextState,
+                      selectedModel,
+                      signal,
+                    ).catch(() => undefined);
+                    if (early) {
+                      recovered = early;
+                      finished = true;
+                      break;
+                    }
+                  }
                 }
               }
             }
@@ -1824,7 +1904,14 @@ export class GeminiWebClient {
       }
       await sendPromise;
       if (sendError) throw sendError;
-      if (timedOut && receivedRid && !seenCards.size && !signal?.aborted) {
+      if (
+        !recovered &&
+        timedOut &&
+        receivedRid &&
+        !seenCards.size &&
+        !signal?.aborted &&
+        (!probedCompletedAfterText || Date.now() - probedCompletedAt >= 10_000)
+      ) {
         recovered = await this.completedAnswer(bootstrap, requestID, nextState, selectedModel, signal)
           .catch(() => undefined);
       }
