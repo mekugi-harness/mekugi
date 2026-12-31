@@ -1,4 +1,5 @@
 mod apply;
+mod attributes;
 mod branch;
 mod environment_facts;
 mod errors;
@@ -19,6 +20,7 @@ pub use apply::apply_git_patch;
 pub use apply::extract_paths_from_patch;
 pub use apply::parse_git_apply_output;
 pub use apply::stage_paths;
+pub use attributes::DiffAttributeMatcher;
 pub use branch::merge_base_with_head;
 pub use codex_protocol::SanitizedGitUrl;
 pub use codex_protocol::protocol::GitSha;

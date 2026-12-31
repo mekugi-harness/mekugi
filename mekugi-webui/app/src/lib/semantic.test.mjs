@@ -5564,3 +5564,76 @@ test("turn review scopes net reads and joins original patch fragments by ID", as
     ],
   );
 });
+
+test("changes review preserves generated flag from thread/changes/read", async () => {
+  const machine = fakeMachine({
+    "thread/resume": () => ({
+      thread: { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] },
+    }),
+    "thread/changes/read": () => ({
+      workspace: "/repo",
+      changes: [
+        {
+          changeId: "c1",
+          sequence: 1,
+          threadId: "t1",
+          authorThreadId: "t1",
+          sourceKind: "agent_fs",
+          sourceLabel: "fs",
+          turnId: "turn1",
+          itemId: "item1",
+          workspace: "/repo",
+          createdAt: 1,
+          paths: ["src/app.ts", "schema/out.json"],
+          incomplete: false,
+        },
+      ],
+      files: [
+        {
+          path: "src/app.ts",
+          absolutePath: "/repo/src/app.ts",
+          changeIds: ["c1"],
+          movedFrom: null,
+          status: "M",
+          unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n",
+          additions: 1,
+          deletions: 1,
+          isBinary: false,
+          coverageNotes: [],
+          scope: "workspace",
+        },
+        {
+          path: "schema/out.json",
+          absolutePath: "/repo/schema/out.json",
+          changeIds: ["c1"],
+          movedFrom: null,
+          status: "M",
+          unifiedDiff: "@@ -1 +1 @@\n-1\n+2\n",
+          additions: 1,
+          deletions: 1,
+          isBinary: false,
+          coverageNotes: [],
+          scope: "workspace",
+          generated: true,
+        },
+      ],
+      filePaths: ["/repo/src/app.ts", "/repo/schema/out.json"],
+      fileCount: 2,
+      totalAdditions: 2,
+      totalDeletions: 2,
+      callers: [],
+      turns: [],
+      incomplete: false,
+    }),
+  });
+  const stream = new Stream();
+  stream.connect("t1", machine);
+  await stream.refresh();
+  assert.deepEqual(
+    stream.review.files.map((file) => [file.path, Boolean(file.generated)]),
+    [
+      ["/repo/src/app.ts", false],
+      ["/repo/schema/out.json", true],
+    ],
+  );
+});

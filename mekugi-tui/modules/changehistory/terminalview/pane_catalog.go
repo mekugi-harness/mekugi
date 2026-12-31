@@ -31,7 +31,7 @@ func (c *Pane) renderWindow(ctx context.Context, files []presentation.File, widt
 	var r Render
 	for {
 		var err error
-		r, err = c.renderer.renderFiles(ctx, c.theme, files[start:end], c.workspace, width, c.visibleBefore[start], c.visibleFiles)
+		r, err = c.renderer.renderFiles(ctx, c.theme, files[start:end], c.workspace, width, c.visibleBefore[start], c.visibleFiles, c.isCollapsed)
 		if err == nil {
 			break
 		}
@@ -85,6 +85,9 @@ func (c *Pane) PatchDemand(thread string) *presentation.FileRequest {
 			break
 		}
 		file := c.files[i]
+		if c.isCollapsed(file) {
+			continue
+		}
 		if c.isolatedKey != "" && file.Key() != c.isolatedKey {
 			continue
 		}

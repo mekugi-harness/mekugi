@@ -118,6 +118,8 @@ func (c *Pane) Key(input string) bool {
 		return false
 	}
 	switch key {
+	case '':
+		c.toggleSelectedGenerated()
 	case '<':
 		c.selectTurn(c.turnIndex() + 1)
 	case '>':

@@ -586,6 +586,7 @@ export type ReviewedFile = {
   key: string;
   path: string;
   status?: string;
+  generated?: boolean;
   diff: ReviewFile;
   origins: Array<Origin>;
   counts: Counts;

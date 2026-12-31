@@ -26,10 +26,11 @@ type NavEntry struct {
 }
 
 type liveDiffNavNode struct {
-	path    string
-	folders map[string]*liveDiffNavNode
-	files   []int
-	count   int
+	path            string
+	folders         map[string]*liveDiffNavNode
+	files           []int
+	count           int
+	hasNonGenerated bool
 }
 
 func (n *FileTree) Rebuild(files []File, workspace string) {
@@ -52,6 +53,12 @@ func (n *FileTree) Rebuild(files []File, workspace string) {
 		n.Matches = append(n.Matches, i)
 	}
 	slices.SortStableFunc(n.Matches, func(a, b int) int {
+		if files[a].Generated != files[b].Generated {
+			if files[a].Generated {
+				return 1
+			}
+			return -1
+		}
 		if !n.Flat && n.Query == "" {
 			left, right := strings.Split(paths[a], "/"), strings.Split(paths[b], "/")
 			for i := 0; i < min(len(left), len(right)); i++ {
@@ -88,6 +95,9 @@ func (n *FileTree) Rebuild(files []File, workspace string) {
 				node.folders[part] = child
 			}
 			child.count++
+			if !files[i].Generated {
+				child.hasNonGenerated = true
+			}
 			node = child
 		}
 		node.files = append(node.files, i)
@@ -95,7 +105,7 @@ func (n *FileTree) Rebuild(files []File, workspace string) {
 	var walk func(*liveDiffNavNode, int)
 	walk = func(node *liveDiffNavNode, depth int) {
 		names := slices.Sorted(maps.Keys(node.folders))
-		for _, name := range names {
+		emitFolder := func(name string) {
 			child, label := node.folders[name], name
 			if label == "" {
 				label = "/"
@@ -112,12 +122,33 @@ func (n *FileTree) Rebuild(files []File, workspace string) {
 				walk(child, depth+1)
 			}
 		}
-		for _, i := range node.files {
+		emitFile := func(i int) {
 			_, name, found := strings.CutLast(paths[i], "/")
 			if !found {
 				name = paths[i]
 			}
 			n.Entries = append(n.Entries, NavEntry{ID: "f:" + files[i].Key(), Label: name, File: i, Depth: depth})
+		}
+		// Render non-generated folders and files before generated-only folders and files.
+		for _, name := range names {
+			if node.folders[name].hasNonGenerated {
+				emitFolder(name)
+			}
+		}
+		for _, i := range node.files {
+			if !files[i].Generated {
+				emitFile(i)
+			}
+		}
+		for _, name := range names {
+			if !node.folders[name].hasNonGenerated {
+				emitFolder(name)
+			}
+		}
+		for _, i := range node.files {
+			if files[i].Generated {
+				emitFile(i)
+			}
 		}
 	}
 	if !n.Flat && n.Query == "" {

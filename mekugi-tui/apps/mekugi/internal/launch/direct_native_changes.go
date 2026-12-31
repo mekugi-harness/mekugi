@@ -102,6 +102,7 @@ type directChangeFile struct {
 	Deletions     int                   `json:"deletions"`
 	IsBinary      bool                  `json:"isBinary"`
 	CoverageNotes []string              `json:"coverageNotes"`
+	Generated     bool                  `json:"generated"`
 }
 
 func (c *directNativeConnection) requestChanges(threadID string) {
@@ -295,6 +296,7 @@ func capturedFileFor(f directChangeFile, origin directChangeOrigin, workspace, c
 	}
 	chunk := changes.Chunk{
 		Key: origin.ChangeID + ":" + path, Workspace: workspace, CaptureOrder: origin.Sequence,
+		Generated: f.Generated,
 		Review: diffmodel.ReviewFile{BeforePath: beforePath, AfterPath: afterPath, Diff: f.UnifiedDiff,
 			Binary: f.IsBinary, Incomplete: strings.Join(f.CoverageNotes, "; ")},
 		Origin: changes.Origin{Change: origin.ChangeID, Caller: caller, Source: origin.SourceLabel},

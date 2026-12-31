@@ -12,4 +12,9 @@ catalogState?: ThreadChangeCatalogState, path: string, absolutePath: string, cha
 /**
  * Filesystem scope of the change: "workspace", "external", or "ephemeral".
  */
-scope: string, };
+scope: string,
+/**
+ * True when Git attributes (`linguist-generated` or `mekugi-ignore`) mark
+ * this workspace file as generated or ignored for diff review presentation.
+ */
+generated?: boolean, };

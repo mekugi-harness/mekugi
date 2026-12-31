@@ -82,6 +82,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "generated": {
+          "description": "True when Git attributes (`linguist-generated` or `mekugi-ignore`) mark this workspace file as generated or ignored for diff review presentation.",
+          "type": "boolean"
+        },
         "isBinary": {
           "type": "boolean"
         },
