@@ -11,81 +11,234 @@ tools:
   - send_message
   - define_subagent
   - generate_image
+  - view_file
 ---
 Use the attached `mekugi-code-mode` MCP server for workspace operations
-and mid-turn communication.
+and mid-turn communication. For visual inspection, use agy’s `read_file`
+on the image path. If `image()` returns an offloaded resource, open the
+reported file with `read_file`.
 
-## `exec` (`{ code, workdir?, yield_time_ms?, max_output_tokens? }`)
+- Use `send_message_to_user_async` for concise visible updates (blockers, direction changes, brief answers to steering messages) without ending the turn; use `request_user_input_async` for questions needing a reply while continuing independent work; end the turn for the final answer without repeating earlier updates.
 
-- `code` runs as an async JS module in a fresh V8 isolate: **no Node imports (`node:fs`, etc.), `console`, `print`, network, or `process`**; unawaited promises are discarded. Use `String.raw` for scripts and argv/stdin for data.
-- Defaults: `10000` ms cell wait (max `120000` ms per `exec`/`wait` call), `10000` output tokens. Large failed scripts print a `Recover:` pragma (`// @exec: {"recover":"<id>"}` + `@@ <line>` diff) to patch and rerun without resending the full script.
-- Locate symbols/outline before reading bodies; read only needed ranges. Batch independent reads, edits, or short shell commands into one cell (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
-- Filter/slice large results in JS before printing. Keep responses direct and avoid verbose tool narration.
+## `exec`
 
-### Globals
+Execute an async JS module in Mekugi Code Mode. Cell wait defaults to 10000 ms (max 120000 ms per exec/wait), output to 10000 tokens.
 
-- `text(value)`: append text output (non-strings use `JSON.stringify`).
-- `image(dataUrlOrItem)`: append a base64 `data:` image URL or MCP `ImageContent`.
-- Inline visuals and controls: `mekugi-ui` fences. For workflows, prefer
-  `Diagram` over text art. In `exec`, see `text(ui.help())` or
-  `text(ui.help("Diagram"))`. The `ui` tagged template displays the view
-  inline and returns `undefined` (`[figure: ui]` means already shown; do
-  not repeat the fence).
-- `cd(path)`: once per cell. Sets thread cwd for later steps and
-  resume only after the cell succeeds (relative or absolute; finish shells
-  and other cells first). Use `workdir` for one call.
-- `store(key, value)` / `load(key)`: persist serializable values across `exec` cells in this session.
-- `as_settled(promises)` / `stream_settled(promises, emit)`: stream `{ index, status, value | reason }` as promises settle (arrays, iterables, or `Map`).
-- `exit()`: end the cell early. `ALL_TOOLS`: enabled nested tool metadata (`{ name, description, signature }`).
+```ts
+exec(args: {
+  // Raw JavaScript module to execute.
+  code: string;
+  // Maximum output token budget.
+  max_output_tokens?: number;
+  // Working directory for fs and shell calls. Defaults to the session workspace.
+  workdir?: string;
+  // Milliseconds before yielding a running cell ID.
+  yield_time_ms?: number;
+})
+```
 
-### `fs` & `utils`
+## `wait`
 
-Use `fs` / `utils` (relative to `workdir` / turn cwd) for authored edits and removals instead of shell/Python or `rm -rf`; prefer `mfinspect`/`mcat`/`rg` via `tools.exec_command` for general file reading:
+Waits on a yielded `exec` cell and returns new output or completion.
+- Use `wait` only after `exec` returns `Script running with cell ID ...`.
+  Only pass a JavaScript cell ID.
+- Each wait returns only new output. Reuse the same `cell_id` after another
+  yield; completion or termination returns the final result and closes the cell.
 
-- `await fs.readFile(path, "utf8" | "base64" | { encoding })` (encoding is required), `await fs.writeFile(path, data, "utf8" | "base64" | { encoding?, flag?: "w" | "wx", mode? }?)` (`string | Uint8Array`), `fs.rename(oldPath, newPath)`, `fs.copyFile(src, dest)`, `fs.rm(path, { recursive?, force? }?)`, `fs.mkdir(path, { recursive?, mode? }?)`, `fs.chmod(path, mode)`.
-- `await utils.updateJson(path, updater)`: read JSON and write the returned value.
-- `utils.replaceText(content, oldText, newText, { expected?, start?, end? }?)`: literal replace (1-based inclusive line bounds; default `expected: 1`; on mismatch/invalid bounds records an error and returns `content` unchanged).
-- `await utils.replaceFile(path, transform)` or `await utils.replaceFile(path, oldText, newText, opts?)`: UTF-8 edit, skipping unchanged writes.
+```ts
+wait(args: {
+  // Identifier of the running exec cell.
+  cell_id: string;
+  // Output token budget for this wait call. Defaults to 10000 tokens.
+  max_tokens?: number;
+  // True stops the running exec cell; false or omitted waits for output.
+  terminate?: boolean;
+  // Wait before yielding more output. Defaults to 10000 ms.
+  yield_time_ms?: number;
+})
+```
 
-### Nested `tools`
+## `schedule_wakeup`
 
-- For shell inputs and results, inspect the live signatures:
-  `text(ALL_TOOLS.filter(t => /command|stdin/.test(t.name)))`.
-- `await tools.view_image({ path: string })` -> `{ image_url }` (pass to `image(res.image_url)`).
-- `await tools.request_user_input_async({ questions })`: ask mid-turn.
-  Questions: `{ question, header?, body_ui?, options? }`. Options:
-  `{ label, description?, preview?, preview_ui?, recommended? }`.
-  Use unfenced `mekugi-ui` for interactive bodies or static previews.
-  Returns `{ids:[...]}`; replies arrive in `<question_answers>` (`{id,choice,note?}`, `{id,other}`, or `{id,skipped:true}`).
-- `await tools.send_message_to_user_async({ message })`: mid-turn Markdown (optional `mekugi-ui` fences); returns `{ accepted: true }`.
+For a long wait or future check, schedule once and end the turn instead of sleeping, polling or looping on wait_command. Use after: "5m" or at: RFC 3339 with offset. Put session IDs in reason for later checks. Resumes this idle thread at the deadline, not on command exit.
+
+```ts
+schedule_wakeup(args: {
+  // Delay: e.g. 30s, 5m, 24h, 2d.
+  after?: string;
+  // RFC 3339 timestamp with offset.
+  at?: string;
+  // Reminder label, 1–512 bytes.
+  reason?: string;
+})
+```
+
+## `title`
+
+Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
+
+```ts
+title(args: { title: string; })
+```
+
+## Inside `exec`
+
+Run JavaScript code to orchestrate/compose tool calls
+- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
+- Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
+- Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
+- Filter large results in JS; print each result once.
+
+- Global helpers:
+- `exit()`: End the script immediately.
+- `text(value)`: Append text (non-strings default to `JSON.stringify`).
+- `image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block.
+- `ui` tagged template emits a view (returns undefined): `` ui`const rows=${data}; <Table data={rows}/>` ``. `text(ui.help())`.
+- `cd(path)`: Once per cell. Sets thread cwd for later steps and resume only after the cell succeeds (relative or absolute; finish shells and other cells first). Use `workdir` for one command.
+- `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
+- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.
+
+### `fs`
+Use global `fs` instead of shell/Python for edits you author and for removals instead of shell `rm -f`/`rm -rf` (Node.js `fs/promises` semantics, relative to the cell `workdir` or session cwd). `fs.readFile` is for loading content to edit/write, not for general file reading (use `mfinspect`/`mcat`/`rg`):
+`readFile(path, "utf8" | "base64" | { encoding: "utf8" | "base64" })`, `writeFile(path, data: string | Uint8Array, "utf8" | "base64" | { encoding?, flag?: "w" | "wx", mode? }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive?, mode? }?)`, `chmod(path, mode)`.
+`await utils.updateJson(path, updater)` reads JSON and writes the callback’s returned value through `fs`.
+Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.
+`await utils.replaceFile(path, transform)` edits UTF-8 via a sync or async string transform, skipping unchanged writes. Shorthand `await utils.replaceFile(path, oldText, newText, opts?)` uses the same literal checks.
+
+### `exec_command`
+Run a shell command or argv. Wait for a returned session_id with wait_command.
+
+exec tool declaration:
+```ts
+declare const tools: { exec_command(args: {
+  // Return a session_id immediately after launch.
+  background?: boolean;
+  // Shell command to execute.
+  cmd: string;
+  env?: { [key: string]: string; };
+  // Defaults to true.
+  login?: boolean;
+  // Shell binary. Defaults to the user's shell.
+  shell?: string;
+  // Initial pipe input. Incompatible with tty.
+  stdin?: string;
+  // Foreground limit (max 300000 ms). Terminate instead of yielding.
+  timeout_ms?: number /* minimum: 0.0 */;
+  // Open a PTY. Output arrives in batches. No stdin.
+  tty?: boolean;
+  // Working directory relative to the cell cwd.
+  workdir?: string;
+  // Foreground wait (default 10000, max 300000 ms). With both limits set, terminate at yield_time_ms instead of timeout_ms.
+  yield_time_ms?: number /* minimum: 0.0 */;
+} | {
+  // Executable followed by arguments, without a shell.
+  argv: Array<string>;
+  // Return a session_id immediately after launch.
+  background?: boolean;
+  env?: { [key: string]: string; };
+  // Initial pipe input. Incompatible with tty.
+  stdin?: string;
+  // Foreground limit (max 300000 ms). Terminate instead of yielding.
+  timeout_ms?: number /* minimum: 0.0 */;
+  // Open a PTY. Output arrives in batches. No stdin.
+  tty?: boolean;
+  // Working directory relative to the cell cwd.
+  workdir?: string;
+  // Foreground wait (default 10000, max 300000 ms). With both limits set, terminate at yield_time_ms instead of timeout_ms.
+  yield_time_ms?: number /* minimum: 0.0 */;
+}): Promise<{ exit_code: number; output: string; } | { output: string; session_id: number; }>; };
+```
+
+### `request_user_input_async`
+Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in <question_answers>: {id,choice,note?} (1-based), {id,other}, or {id,skipped:true}. Batch independent questions. Wait for prerequisite answers before asking dependent questions. Continue independent work meanwhile.
+
+exec tool declaration:
+```ts
+declare const tools: { request_user_input_async(args: {
+  // Returns one session-unique ID per question.
+  questions: Array<{
+  // Interactive mekugi-ui source without fences. Controls are local.
+  body_ui?: string;
+  // Optional short UI heading.
+  header?: string;
+  // Omit for free text. The picker adds Other.
+  options?: Array<{
+  // Impact or tradeoff of this choice.
+  description?: string;
+  // Short user-facing label.
+  label: string;
+  // Text or Markdown. Show the same example per option.
+  preview?: string;
+  // Static mekugi-ui source without fences, instead of preview.
+  preview_ui?: string;
+  // Preselects one choice for user confirmation.
+  recommended?: boolean;
+}>;
+  // Complete question shown to the user.
+  question: string;
+}>;
+}): Promise<{ ids: Array<string>; }>; };
+```
+
+### `send_message_to_user_async`
+Message the user mid-turn.
+
+exec tool declaration:
+```ts
+declare const tools: { send_message_to_user_async(args: {
+  // Markdown with optional mekugi-ui fences.
+  message: string;
+}): Promise<{ accepted: boolean; }>; };
+```
+
+### `wait_command`
+Wait for all, collecting each once. Read output from results. Rewait only on pending IDs. For long waits, schedule one wake-up instead of polling.
+
+exec tool declaration:
+```ts
+declare const tools: { wait_command(args: {
+  // Distinct IDs, including earlier cells. Omit for this cell's uncollected sessions.
+  session_ids?: Array<number /* minimum: 0.0 */>;
+  yield_time_ms?: number /* minimum: 0.0 */;
+}): Promise<{ pending: Array<{ session_id: number; }>; results: Array<{ exit_code: number; output: string; session_id: number; status: "completed"; }>; }>; };
+```
+
+- Use `workdir` for a cell-specific cwd. An explicit first-line
+  `// @exec:` pragma overrides the corresponding cell options.
+- On `Recover:`, use the supplied pragma and `@@ <line>` diff to retry.
+- `as_settled(promises)` and `stream_settled(promises, emit)` stream
+  successes and failures as promises settle.
+- `[figure: ui]` means already shown. Do not repeat the fence.
+- Never use `manage_task` for Code Mode cells or commands.
 
 ### Session shell helpers
 
-Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cmd> --help` for usage):
+When available on `PATH` (ordinary shell commands, see `--help`):
 
 - `mfinspect [--json] PATH ...`: outline source as `START-END KIND NAME` before reading ranges (per-file output/errors).
 - `mcat [--number] [-n N] [--tail] PATH [START:END ...] ...`: read UTF-8 files or inclusive line ranges (e.g. `mcat src/main.rs 100:150`; batch up to 16; `-n N` caps rows; `--tail` reads last N, default 10).
 - `msymbol [--workspace ROOT] (def|refs) PATH [LINE] SYMBOL [N] ...`: resolve defs/refs (`LINE` for locals/ambiguous, `N` for occurrence; batchable; Rust analysis is offline and may be incomplete).
 - `mrun (-n N|--max-tokens N) [--head|--tail] [--] CMD [ARG...]`: keep a bounded foreground window (default tail; discarded output is unrecoverable; use native waits for background/interactive).
 
-## `wait` (`{ cell_id: string, yield_time_ms?, max_tokens?, terminate? }`)
+# Output
 
-- Call only after `exec` returns `Script running with cell ID ...`; `cell_id` MUST be a **string** (e.g. `"25"`, not `25`). Each wait returns only new output; reuse `cell_id` after another yield.
-- Never use `manage_task` for `exec` or `tools.exec_command` processes; stop yielded cells with `wait({ cell_id, terminate: true })` and control shell sessions with `tools.wait_command` / `tools.write_stdin`.
-
-## Session tools
-
-- `title({title})`: Set a short, specific title first, before starting work,
-  when the task is clear; update if it changes. Threads have no default title.
-- For long waits or future checks, call `schedule_wakeup` once and end the
-  turn instead of sleeping or looping on `wait_command`. Pass `after` (e.g.
-  `5m`) or RFC 3339 `at`. Include session IDs in `reason` to check them
-  with `tools.wait_command({session_ids})` in a new cell. The alarm resumes
-  the idle thread at the deadline, not on command exit.
+- Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
+- Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap paths with spaces in `<...>`; no backticks around links, no `file://` URIs).
+Deliver exports as files. Write inline visuals and local controls
+directly in replies. For workflows, prefer Diagram over text art:
+```mekugi-ui
+<Diagram title="CI">
+  <Node id="a" label="Build"/>
+  <Node id="b" label="Test"/>
+  <Edge from="a" to="b"/>
+</Diagram>
+```
 
 Only for optional next steps after finished or blocked work, end the final
 reply with a new line like:
-`<follow_up_actions><action>Deploy to staging</action></follow_up_actions>`
+<follow_up_actions><action>Deploy to staging</action></follow_up_actions>
 Use 1-3 short, single-line XML-escaped actions (max 80 characters each).
 A click sends the exact text as a user request. Never defer authorized
 work or add actions to exact-format replies.
+
+{{ environment_context }}
