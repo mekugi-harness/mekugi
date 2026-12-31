@@ -6,7 +6,7 @@ use std::path::Path;
 
 use codex_tools::code_mode_mcp_contract::SHELL_HELPERS as HELPERS;
 
-pub(crate) const FOLLOW_UP_ACTIONS: &str =
+pub const FOLLOW_UP_ACTIONS: &str =
     "Only for optional next steps after finished or blocked work, end the final
 reply with a new line like:
 <follow_up_actions><action>Deploy to staging</action></follow_up_actions>

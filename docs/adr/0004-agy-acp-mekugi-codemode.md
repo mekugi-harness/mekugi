@@ -20,8 +20,10 @@ external service dependencies:
 - **Minimal builtin tool surface**: launch `agy acp` with
   `--process-per-session`, `--include-default-customizations=false`, and an
   embedded `--agent mekugi` custom agent profile that disables overlapping
-  builtin shell, file-read/edit, grep/find, and swarm tools so the model
-  executes through Mekugi Code Mode.
+  builtin shell, file editing, grep/find, and swarm tools. Enable
+  `view_file` (exposed as `read_file`) for images because agy offloads
+  MCP image blocks to disk. This reader can also read ordinary files;
+  it is not an image-only permission.
 - **Built-in localhost Code Mode MCP (`mekugi-app-server --code-mode-mcp`)**:
   by default (when `--acp-mcp-url` is not explicitly overridden), `mekugi
   connector --acp-agy` spawns its sibling `mekugi-app-server --code-mode-mcp`
@@ -30,8 +32,10 @@ external service dependencies:
   `codex-code-mode-host`, serves Streamable HTTP MCP (`exec`, `wait`,
   `title`, `schedule_wakeup`) with `cd(path)` inside `exec` and nested
   `tools.request_user_input_async`, `tools.send_message_to_user_async`,
-  native `fs`, `utils`, `tools.exec_command`, `tools.write_stdin`, and
-  `ui`, and stores frozen views inside execution receipts.
+  native `fs`, `utils`, `tools.exec_command`, `tools.wait_command`, and
+  `ui`, and stores frozen views inside execution receipts. The ACP
+  adapter takes its shell tools from the native handlers and projects
+  their contracts onto the local PTY inputs and results.
   `acpbridge` attaches the server via ACP `mcpServers` (passing
   `X-Mekugi-Workdir` or `X-Mekugi-Workdir-Base64` for the session cwd)
   so `agy` works out of
@@ -44,10 +48,13 @@ external service dependencies:
 
 ### Align prompts, review, and telemetry with Mekugi
 
-- **Lean system prompt append**: pass a concise, token-lean guidance block via
-  `_meta.antigravity.systemPrompt.append` instructing `agy` to batch
-  workspace inspection and edits inside `mekugi-mcp` `exec` cells, use
-  the `ui` tag for composed views, and avoid verbose tool narration.
+- **Generated agent**: render the shared Code Mode guidance and built-in
+  MCP catalog into the embedded agent. The bridge installs its static
+  part through `--agent` or, if unavailable, as a prompt append without
+  frontmatter. Only new sessions receive the final workspace context
+  through `_meta.antigravity.systemPrompt.append`. No per-session data
+  goes in the shared file. External MCP overrides must implement the
+  same interface.
 - **Auto-review and human approvals**: enable `_meta.antigravity.autoReview`
   by default (configurable per agent) instead of blanket
   `--dangerously-skip-permissions`, and surface `session/request_permission`

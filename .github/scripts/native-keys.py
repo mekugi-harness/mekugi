@@ -92,6 +92,8 @@ def main():
     tree = tree_entries(*roots)
     package_tree = [entry for entry in tree if package_input(entry.split(b"\t", 1)[1])]
     test_policy = tree_entries(
+        "internal/acpbridge/mekugi_agent.md",
+        "internal/acpbridge/mekugi_agent.md.tmpl",
         "scripts/affected.py",
         "scripts/native-coverage.json",
         ".github/workflows/release.yml",

@@ -280,6 +280,9 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     let tools = list_body["result"]["tools"].as_array().unwrap();
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup", "title"]);
+    let title = &tools[3];
+    assert_eq!(title["inputSchema"]["required"], json!(["title"]));
+    assert!(!title["description"].as_str().unwrap().starts_with("({"));
     let exec_desc = tools[0]["description"].as_str().unwrap();
     assert!(exec_desc.contains("Mekugi Code Mode"));
     assert!(
@@ -298,13 +301,23 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
 
     // Run exec cell exercising fs.writeFile, utils.replaceFile, tools.exec_command,
     // background + tools.wait_command, tools.view_image + image(), and a UI block.
+    let shell = codex_core::code_mode_mcp_contract::native_shell_tool_specs();
+    let mut expected = shell.iter().map(|spec| spec.name()).collect::<Vec<_>>();
+    expected.extend([
+        codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME,
+        codex_code_mode::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME,
+        "view_image",
+    ]);
+    expected.sort_unstable();
     let code = r#"
+const names = ALL_TOOLS.map(t => t.name).sort();
+if (JSON.stringify(names) !== JSON.stringify(EXPECTED_TOOLS))
+  throw Error("unexpected nested tools: " + names);
 await fs.writeFile("hello.txt", "hello world\n");
 await utils.replaceFile("hello.txt", "world", "mekugi");
 const content = await fs.readFile("hello.txt", "utf8");
 const signature = name => ALL_TOOLS.find(t => t.name === name).signature;
 if (!signature("exec_command").includes("argv") ||
-    !signature("write_stdin").includes("close_stdin") ||
     !signature("wait_command").includes("yield_time_ms") ||
     signature("wait_command").includes("wake_reason"))
   throw Error("ACP PTY signatures missing or replaced by native ones");
@@ -313,11 +326,10 @@ await tools.exec_command({ cmd: "printf 'bg-ok'", background: true });
 const waited = await tools.wait_command({});
 if (waited.pending.length || (await tools.wait_command({})).results.length)
   throw Error("already collected a session");
-const img = await tools.view_image({ path: "dot.png" });
-image(img.image_url);
+image(await tools.view_image({ path: "dot.png" }));
 ui`<Text>Built-in Check</Text>`;
 text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waited.results[0].output.trim());
-"#;
+"#.replace("EXPECTED_TOOLS", &json!(expected).to_string());
     let (status, _, call_body) = post_mcp(
         &client,
         &mcp_url,
@@ -756,7 +768,7 @@ text("done");
 async fn pty_handlers_match_the_acp_catalog() {
     let tmp = TempDir::new().unwrap();
     let pty = super::pty::PtyManager::new();
-    let tools = super::nested_tool_definitions();
+    let tools = super::nested_tool_definitions("");
     let check = |name: &str, input: &Value, output: &Value| {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         validate_tool_schema(tool.input_schema.as_ref().unwrap(), input).unwrap();
@@ -775,7 +787,7 @@ async fn pty_handlers_match_the_acp_catalog() {
     check("exec_command", &exec, &result);
     assert_eq!(result, json!({"output":"piped!", "exit_code":0}));
 
-    let start = json!({"cmd":"printf waited", "background":true, "login":false});
+    let start = json!({"cmd":"printf waited", "tty":true, "background":true, "login":false});
     let job = pty
         .exec_command(
             CellId::new("launch".into()),
@@ -797,29 +809,6 @@ async fn pty_handlers_match_the_acp_catalog() {
         .unwrap();
     check("wait_command", &wait, &result);
     assert_eq!(result["results"][0]["output"], "waited");
-
-    let start = json!({"cmd":"read word; printf 'got:%s' \"$word\"", "tty":true, "background":true, "shell":"/bin/sh", "login":false});
-    let job = pty
-        .exec_command(
-            CellId::new("launch".into()),
-            &start,
-            tmp.path(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    check("exec_command", &start, &job);
-    let input = json!({"session_id":job["session_id"],"chars":"hello\n","close_stdin":false,"yield_time_ms":5000});
-    let result = pty
-        .write_stdin(&input, CancellationToken::new())
-        .await
-        .unwrap();
-    check("write_stdin", &input, &result);
-    assert!(
-        result["output"].as_str().unwrap().contains("got:hello"),
-        "{result}"
-    );
-    assert_eq!(result["exit_code"], 0);
 
     for input in [
         json!({"cmd":"true","argv":["true"]}),
@@ -873,6 +862,7 @@ async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
         json!({"session_ids":[]}),
         json!({"wait_mode":"all"}),
         json!({"session_ids":[first,999]}),
+        json!({"session_ids":[first,first]}),
     ] {
         assert!(wait(invalid).await.is_err());
     }

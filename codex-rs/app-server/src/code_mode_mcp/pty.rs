@@ -1,4 +1,4 @@
-//! Bounded PTY and pipe process manager for nested `exec_command` / `write_stdin`
+//! Bounded PTY and pipe process manager for nested `exec_command` / `wait_command`
 //! calls inside the built-in Code Mode MCP server.
 
 use std::collections::HashMap;
@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use codex_code_mode::CellId;
 use codex_tools::ToolSpec;
-use codex_tools::code_mode_mcp_contract::mcp_shell_guidance;
-use codex_tools::code_mode_mcp_contract::typed_tool;
+use codex_tools::code_mode_mcp_contract::schema;
+use codex_tools::code_mode_mcp_contract::typed_parameters;
 use codex_tools::code_mode_mcp_contract::windows_shell_guidance;
 use codex_utils_pty::ChildFds;
 use codex_utils_pty::ProcessHandle;
@@ -61,13 +61,13 @@ enum ExecArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExecOptions {
+    /// Working directory relative to the cell cwd.
     workdir: Option<String>,
     env: Option<HashMap<String, String>>,
     /// Initial pipe input. Incompatible with tty.
     stdin: Option<String>,
     #[serde(default)]
     tty: bool,
-    /// Return a session immediately.
     #[serde(default)]
     background: bool,
     /// Foreground limit (max 300000 ms). Terminate instead of yielding.
@@ -80,20 +80,8 @@ struct ExecOptions {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WaitArgs {
-    /// Omit for this cell's uncollected sessions.
     #[schemars(length(min = 1))]
     session_ids: Option<Vec<u64>>,
-    yield_time_ms: Option<u64>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct StdinArgs {
-    session_id: u64,
-    #[serde(default)]
-    chars: String,
-    #[serde(default)]
-    close_stdin: bool,
     yield_time_ms: Option<u64>,
 }
 
@@ -126,29 +114,56 @@ struct PendingCommand {
     session_id: u64,
 }
 
-pub(super) fn tool_specs() -> [ToolSpec; 3] {
-    let mut exec = typed_tool::<ExecArgs, CommandOutput>(
-        "exec_command",
-        "Run a shell command or argv. Wait for a returned session_id with wait_command.",
-    );
-    if cfg!(windows) {
-        exec.description.push_str("\n\n");
-        exec.description.push_str(windows_shell_guidance());
+pub(super) fn default_shell() -> String {
+    std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/bin/bash".to_string())
+}
+
+/// Native handlers determine which shell tools exist. Project their contracts
+/// onto the PTY wire types: no turn policy, approval fields or native run logs.
+pub(super) fn adapt_tool(spec: ToolSpec, shell_guidance: &str) -> Option<ToolSpec> {
+    let ToolSpec::Function(mut tool) = spec else {
+        return None;
+    };
+    let (mut parameters, output) = match tool.name.as_str() {
+        "exec_command" => {
+            tool.description =
+                "Run a shell command or argv. Wait for a returned session_id with wait_command."
+                    .into();
+            if cfg!(windows) {
+                tool.description.push_str("\n\n");
+                tool.description.push_str(windows_shell_guidance());
+            }
+            tool.description.push_str(shell_guidance);
+            (typed_parameters::<ExecArgs>(), schema::<CommandOutput>())
+        }
+        "wait_command" => {
+            tool.description = "Wait for all, collecting each once. Read output from results. Rewait only on pending IDs. For long waits, schedule one wake-up instead of polling.".into();
+            (typed_parameters::<WaitArgs>(), schema::<WaitOutput>())
+        }
+        _ => return None,
+    };
+    // Keep native field guidance unless the PTY type documents a difference.
+    if let Some(native) = tool.parameters.properties {
+        let inherit = |input: &mut codex_tools::JsonSchema| {
+            if let Some(fields) = &mut input.properties {
+                for (name, field) in fields.iter_mut() {
+                    if field.description.is_none()
+                        && let Some(source) = native.get(name)
+                    {
+                        field.description.clone_from(&source.description);
+                    }
+                }
+            }
+        };
+        inherit(&mut parameters);
+        parameters.any_of.iter_mut().flatten().for_each(inherit);
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        exec.description.push_str(&mcp_shell_guidance(&path));
-    }
-    [
-        ToolSpec::Function(exec),
-        ToolSpec::Function(typed_tool::<WaitArgs, WaitOutput>(
-            "wait_command",
-            "Wait for all, collecting each once. Rewait on pending IDs after a yield.",
-        )),
-        ToolSpec::Function(typed_tool::<StdinArgs, CommandOutput>(
-            "write_stdin",
-            "Send input to a PTY and collect recent output.",
-        )),
-    ]
+    tool.parameters = parameters;
+    tool.output_schema = Some(output.into());
+    Some(ToolSpec::Function(tool))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -279,8 +294,7 @@ impl PtyManager {
             } => {
                 let shell = shell
                     .filter(|s| !s.trim().is_empty())
-                    .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
-                    .unwrap_or_else(|| "/bin/bash".to_string());
+                    .unwrap_or_else(default_shell);
                 let flag = if login.unwrap_or(true) { "-lc" } else { "-c" };
                 (
                     cmd.trim().to_owned(),
@@ -452,7 +466,7 @@ impl PtyManager {
             let mut selected = Vec::new();
             for id in ids {
                 if selected.iter().any(|(sid, _)| *sid == id) {
-                    continue;
+                    return Err("wait_command requires distinct session IDs".to_string());
                 }
                 let proc = guard
                     .sessions
@@ -497,65 +511,6 @@ impl PtyManager {
         }
         drop(guard);
         Ok(json!(WaitOutput { results, pending }))
-    }
-
-    pub(crate) async fn write_stdin(
-        &self,
-        args: &Value,
-        cancellation: CancellationToken,
-    ) -> Result<Value, String> {
-        let StdinArgs {
-            session_id,
-            chars,
-            close_stdin,
-            yield_time_ms,
-        } = StdinArgs::deserialize(args).map_err(|err| err.to_string())?;
-        let yield_time_ms = yield_time_ms.unwrap_or(250).min(MAX_YIELD_TIME_MS);
-
-        let mut proc = {
-            let mut guard = self.state.lock().await;
-            if guard.shutting_down {
-                return Err("session is shutting down".to_string());
-            }
-            let Some(proc) = guard.sessions.get(&session_id) else {
-                return Err(format!("unknown session_id {session_id}"));
-            };
-            if proc.output.try_lock().is_err() {
-                return Err(format!("session_id {session_id} is busy"));
-            }
-            let proc = guard
-                .sessions
-                .remove(&session_id)
-                .expect("checked under lock");
-            guard.in_flight += 1;
-            proc
-        };
-
-        if !chars.is_empty() {
-            let tx = proc.handle.writer_sender();
-            let send_cancelled = tokio::select! {
-                _ = cancellation.cancelled() => true,
-                _ = tx.send(chars.into_bytes()) => false,
-            };
-            if send_cancelled {
-                proc.handle.terminate();
-                self.release_in_flight().await;
-                return Err("command cancelled".to_string());
-            }
-        }
-        if close_stdin {
-            proc.handle.close_stdin();
-        }
-
-        let outcome = collect_output(
-            &mut proc,
-            Duration::from_millis(yield_time_ms),
-            false,
-            cancellation,
-        )
-        .await;
-
-        self.finish_call(session_id, proc, outcome).await
     }
 
     async fn clear_process_meta(&self, session_id: u64) {

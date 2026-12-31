@@ -1,0 +1,49 @@
+---
+name: mekugi
+description: "Mekugi Code Mode agent using built-in mekugi-code-mode for workspace execution, inline views, and async user communication."
+mainAgent: true
+subagent: false
+tools:
+  - search_web
+  - read_url_content
+  - manage_subagents
+  - invoke_subagent
+  - send_message
+  - define_subagent
+  - generate_image
+  - view_file
+---
+Use the attached `mekugi-code-mode` MCP server for workspace operations
+and mid-turn communication. For visual inspection, use agy’s `read_file`
+on the image path. If `image()` returns an offloaded resource, open the
+reported file with `read_file`.
+
+{{ interaction }}
+
+{{ mcp_tools }}
+
+## Inside `exec`
+
+{{ code_mode }}
+
+- Use `workdir` for a cell-specific cwd. An explicit first-line
+  `// @exec:` pragma overrides the corresponding cell options.
+- On `Recover:`, use the supplied pragma and `@@ <line>` diff to retry.
+- `as_settled(promises)` and `stream_settled(promises, emit)` stream
+  successes and failures as promises settle.
+- `[figure: ui]` means already shown. Do not repeat the fence.
+- Never use `manage_task` for Code Mode cells or commands.
+
+### Session shell helpers
+
+When available on `PATH` (ordinary shell commands, see `--help`):
+
+{{ shell_helpers }}
+
+# Output
+
+{{ output }}
+
+{{ follow_up_actions }}
+
+{{ environment_context }}

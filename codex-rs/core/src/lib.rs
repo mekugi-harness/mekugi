@@ -225,6 +225,7 @@ pub use thread_rollout_truncation::truncate_rollout_after_turn_id;
 pub use thread_rollout_truncation::truncate_rollout_before_turn_id;
 mod observation_clock;
 mod tools;
+pub use mekugi_guidance::FOLLOW_UP_ACTIONS;
 pub use tools::code_mode_mcp_contract;
 pub use tools::handlers::ThreadTitleWriter;
 mod turn_metadata;

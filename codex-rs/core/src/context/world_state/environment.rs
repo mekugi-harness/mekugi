@@ -52,6 +52,33 @@ pub(crate) struct EnvironmentsState {
     facts: Option<EnvironmentFacts>,
 }
 
+/// Render the local facts available to ACP without inventing a native turn,
+/// permission profile, workspace restrictions or session scratch directory.
+pub async fn render_acp_environment_context(cwd: &Path, shell: &str) -> std::io::Result<String> {
+    let cwd = AbsolutePathBuf::from_absolute_path(std::path::absolute(cwd)?)?;
+    let (date, timezone) = crate::session::turn_context::local_time_context();
+    let local = EnvironmentState {
+        cwd: PathUri::from_abs_path(&cwd),
+        status: EnvironmentStatus::Available,
+        shell: Some(shell.to_owned()),
+        error: None,
+        is_primary: true,
+        filesystem: None,
+        network_access: None,
+    };
+    let state = EnvironmentsState {
+        environments: BTreeMap::from([("local".into(), local)]),
+        current_date: Some(date),
+        timezone: Some(timezone),
+        facts: Some(EnvironmentFacts::acquire(&cwd).await),
+        ..Default::default()
+    };
+    let ContentItem::InputText { text } = state.render() else {
+        unreachable!("environment context always renders as text");
+    };
+    Ok(text)
+}
+
 impl EnvironmentsState {
     pub(crate) async fn from_turn_context_with_environments(
         turn_context: &TurnContext,

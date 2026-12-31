@@ -153,6 +153,8 @@ pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;
 pub use crate::code_mode_mcp::CODE_MODE_MCP_TOKEN_ENV;
 pub use crate::code_mode_mcp::CodeModeMcpConfig;
+pub use crate::code_mode_mcp::acp_environment_context;
+pub use crate::code_mode_mcp::code_mode_mcp_catalog;
 pub use crate::code_mode_mcp::run_code_mode_mcp;
 pub use crate::error_code::INPUT_TOO_LARGE_ERROR_CODE;
 pub use crate::error_code::INVALID_PARAMS_ERROR_CODE;

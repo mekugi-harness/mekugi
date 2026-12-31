@@ -19,50 +19,54 @@ func writeFakeEnvironmentFactsBin(t *testing.T, body string) string {
 	return path
 }
 
-func TestCollectEnvironmentFactsInvokesAppServerFlag(t *testing.T) {
+func TestCollectEnvironmentContextInvokesAppServerFlag(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeEnvironmentFactsBin(t, `
-if [ "$1" != "--environment-facts" ] || [ "$2" != "--cwd" ]; then
+if [ "$1" != "--environment-context" ] || [ "$2" != "--cwd" ]; then
   echo "bad args: $*" >&2
   exit 2
 fi
 cat <<EOF
-<environment_facts>
-  <platform>linux</platform>
+<environment_context>
   <cwd>$3</cwd>
-  <git_repository status="absent" />
-</environment_facts>
+  <environment_facts>
+    <platform>linux</platform>
+    <git_repository status="absent" />
+  </environment_facts>
+</environment_context>
 EOF
 `)
 
-	got := collectEnvironmentFacts(context.Background(), bin, dir)
-	if !strings.HasPrefix(got, "<environment_facts>\n") ||
+	got := collectEnvironmentContext(context.Background(), bin, dir)
+	if !strings.HasPrefix(got, "<environment_context>\n") ||
 		!strings.Contains(got, "<cwd>"+dir+"</cwd>") ||
-		!strings.HasSuffix(got, "\n</environment_facts>") {
-		t.Fatalf("unexpected environment_facts output: %q", got)
+		!strings.HasSuffix(got, "\n</environment_context>") {
+		t.Fatalf("unexpected environment_context output: %q", got)
 	}
 }
 
-func TestCollectEnvironmentFactsGracefulFallbackOnError(t *testing.T) {
+func TestCollectEnvironmentContextGracefulFallbackOnError(t *testing.T) {
 	failBin := writeFakeEnvironmentFactsBin(t, "exit 1")
-	if got := collectEnvironmentFacts(context.Background(), failBin, t.TempDir()); got != "" {
+	if got := collectEnvironmentContext(context.Background(), failBin, t.TempDir()); got != "" {
 		t.Fatalf("expected empty output on failure, got %q", got)
 	}
 
 	badBin := writeFakeEnvironmentFactsBin(t, "echo not-xml")
-	if got := collectEnvironmentFacts(context.Background(), badBin, t.TempDir()); got != "" {
+	if got := collectEnvironmentContext(context.Background(), badBin, t.TempDir()); got != "" {
 		t.Fatalf("expected empty output on malformed payload, got %q", got)
 	}
 }
 
-func TestMergeSessionParamsInjectsEnvironmentFactsWithoutSystemPromptAppend(t *testing.T) {
+func TestMergeSessionParamsInjectsEnvironmentContextWithoutSystemPromptAppend(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeEnvironmentFactsBin(t, `
 cat <<'EOF'
-<environment_facts>
-  <platform>linux</platform>
-  <git_repository status="absent" />
-</environment_facts>
+<environment_context>
+  <environment_facts>
+    <platform>linux</platform>
+    <git_repository status="absent" />
+  </environment_facts>
+</environment_context>
 EOF
 `)
 	params := map[string]jsontext.Value{
@@ -86,9 +90,9 @@ EOF
 		t.Fatalf("unmarshal _meta: %v", err)
 	}
 	got := meta.Antigravity.SystemPrompt.Append
-	if !strings.HasPrefix(got, "<environment_facts>\n") ||
+	if !strings.HasPrefix(got, "<environment_context>\n") ||
 		!strings.Contains(got, `<git_repository status="absent" />`) ||
-		!strings.HasSuffix(got, "\n</environment_facts>") {
+		!strings.HasSuffix(got, "\n</environment_context>") {
 		t.Fatalf("unexpected injected append: %q", got)
 	}
 }

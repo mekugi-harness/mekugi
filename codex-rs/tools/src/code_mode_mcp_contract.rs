@@ -332,13 +332,16 @@ pub fn send_message_to_user_async_tool_spec() -> ToolSpec {
     })
 }
 
+/// Retained edit history is only available inside native turns.
+pub fn mcp_shell_helpers() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    SHELL_HELPERS.iter().filter(|(name, _)| *name != "mchanges")
+}
+
 pub fn mcp_shell_guidance(path: &OsStr) -> String {
     let directories: Vec<_> = std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
         .collect();
-    let available: Vec<_> = SHELL_HELPERS
-        .iter()
-        .filter(|(name, _)| *name != "mchanges")
+    let available: Vec<_> = mcp_shell_helpers()
         .filter(|(name, _)| {
             directories
                 .iter()

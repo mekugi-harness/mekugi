@@ -19,7 +19,11 @@ const (
 )
 
 //go:embed mekugi_agent.md
-var agyEmbeddedMekugiAgentMD string
+var agyAgentTemplate string
+
+// Only the static prefix belongs in the shared --agent file. The final
+// environment slot is supplied per new session by mergeSessionParams.
+var agyEmbeddedMekugiAgentMD = strings.TrimSuffix(agyAgentTemplate, "\n{{ environment_context }}\n")
 
 func agyDefaultSystemPromptAppend() string {
 	body := strings.TrimSpace(agyEmbeddedMekugiAgentMD)

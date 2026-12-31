@@ -68,10 +68,13 @@ git diff rust-v0.173.0 HEAD
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
   `schedule_wakeup`, `title`). Async questions, messages and `cd(path)` are
   nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
-  sibling `codex-code-mode-host` for bundled ACP sessions. Its `ALL_TOOLS`
-  signatures describe ACP's own PTY inputs and results, including
-  `argv`, polling and `write_stdin`. ACP `wait_command` shares native
-  session selection but collects results once, accepts `yield_time_ms`
+  sibling `codex-code-mode-host` for bundled ACP sessions. The hidden
+  `--environment-context` probe renders the local workspace, shell,
+  date, timezone and host/Git facts without a native turn. The standalone
+  `--environment-facts` probe remains available. The MCP server derives
+  shell tools from the native handlers. ACP supports `argv` and initial
+  pipe input, not input to a running session. Its `wait_command` shares
+  native session selection but collects results once, accepts `yield_time_ms`
   and reports pending session IDs on yield. It persists
   structured execution receipts in `<figure_dir>/receipts/`. Frozen views
   travel in those receipts, not separate files or Markdown links. The

@@ -113,51 +113,12 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 	if strings.HasPrefix(fallback, "---") {
 		t.Fatalf("fallback prompt should strip YAML frontmatter: %q", fallback)
 	}
-	for _, want := range []string{
-		"mekugi-code-mode",
-		"text(value)",
-		"exit()",
-		"ALL_TOOLS",
-		"as_settled(",
-		"stream_settled(",
-		"\"recover\":\"<id>\"",
-		"fs.readFile(",
-		"utils.replaceFile(",
-		"tools.exec_command",
-		"tools.wait_command",
-		"tools.view_image(",
-		"mfinspect [--json] PATH ...",
-		"mcat [--number] [-n N] [--tail]",
-		"msymbol [--workspace ROOT]",
-		"mrun (-n N|--max-tokens N)",
-		"cell_id: string",
-		"`ui` tagged template",
-		"returns `undefined`",
-		"tools.request_user_input_async(",
-		"tools.send_message_to_user_async(",
-		"title({title})",
-		"before starting work,",
-		"Threads have no default title",
-		"schedule_wakeup",
-		"cd(path)",
-		"<follow_up_actions>",
-		"<action>",
-	} {
-		if !strings.Contains(fallback, want) {
-			t.Fatalf("fallback prompt missing %q", want)
-		}
+	_, body, ok := strings.Cut(string(got), "\n---\n")
+	if !ok || strings.TrimSpace(body) != fallback {
+		t.Fatal("fallback and embedded agent must deliver the same guidance")
 	}
-	for _, forbidden := range []string{
-		"setTimeout",
-		"clearTimeout",
-		"yield_control(",
-		"notify(",
-		"log_path?",
-		"total_lines?",
-	} {
-		if strings.Contains(fallback, forbidden) {
-			t.Fatalf("fallback prompt must not advertise removed runtime helper %q", forbidden)
-		}
+	if strings.Contains(string(got), "{{ environment_context }}") || strings.Contains(string(got), "<environment_facts>") {
+		t.Fatal("shared agent must not contain the runtime slot or session facts")
 	}
 }
 

@@ -134,7 +134,15 @@ struct AppServerArgs {
     #[arg(long = "environment-facts", hide = true)]
     environment_facts: bool,
 
-    /// Working directory for `--environment-facts` (defaults to current directory).
+    /// Print the initial Code Mode workspace context for an ACP session.
+    #[arg(
+        long = "environment-context",
+        hide = true,
+        conflicts_with = "environment_facts"
+    )]
+    environment_context: bool,
+
+    /// Working directory for the environment probes (defaults to current directory).
     #[arg(long = "cwd", value_name = "DIR", hide = true)]
     cwd: Option<PathBuf>,
 
@@ -172,6 +180,7 @@ fn main() -> anyhow::Result<()> {
             code_mode_mcp_figure_dir,
             code_mode_mcp_workdir,
             environment_facts,
+            environment_context,
             cwd,
             protected_socket_path,
         } = AppServerArgs::parse();
@@ -195,13 +204,19 @@ fn main() -> anyhow::Result<()> {
         if answer_ui_worker {
             return tokio::task::spawn_blocking(answer_ui_worker::run).await?;
         }
-        if environment_facts {
+        if environment_facts || environment_context {
             let target_cwd = match cwd {
                 Some(dir) => dir,
                 None => std::env::current_dir()?,
             };
-            let xml = codex_core::context::render_standalone_environment_facts(&target_cwd).await?;
-            print!("{xml}");
+            if environment_context {
+                let xml = codex_app_server::acp_environment_context(&target_cwd).await?;
+                println!("{xml}");
+            } else {
+                let xml =
+                    codex_core::context::render_standalone_environment_facts(&target_cwd).await?;
+                print!("{xml}");
+            }
             return Ok(());
         }
         if code_mode_mcp {
@@ -307,3 +322,6 @@ fn managed_config_path_from_debug_env() -> Option<PathBuf> {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod agy_agent_tests;

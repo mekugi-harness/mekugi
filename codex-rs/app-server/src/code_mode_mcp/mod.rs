@@ -189,10 +189,6 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                     record_exec_command(recorder, &input, &result);
                     Ok(CodeModeToolResult::Json(result))
                 }
-                "write_stdin" => {
-                    let result = pty.write_stdin(&input, cancellation_token).await?;
-                    Ok(CodeModeToolResult::Json(result))
-                }
                 "wait_command" => {
                     let result = pty
                         .wait_command(&invocation.cell_id, &input, cancellation_token)
@@ -260,27 +256,39 @@ fn tool_spec_to_mcp_json(spec: &ToolSpec) -> Value {
     let ToolSpec::Function(tool) = spec else {
         panic!("code_mode_mcp only converts function ToolSpec values");
     };
+    // Native deferred tools can lead with a compact argument hint. MCP
+    // already supplies the schema and agy renders it as TypeScript.
+    let description = tool
+        .description
+        .strip_prefix("({")
+        .and_then(|hint| hint.split_once("}) "))
+        .map_or(tool.description.as_str(), |(_, text)| text);
     let input_schema = serde_json::to_value(&tool.parameters)
         .unwrap_or_else(|_| json!({ "type": "object", "properties": {} }));
     json!({
         "name": tool.name,
-        "description": tool.description,
+        "description": description,
         "inputSchema": input_schema,
     })
 }
 
-fn nested_tool_definitions() -> Vec<ToolDefinition> {
-    let [exec, wait, stdin] = pty::tool_specs();
-    let specs = [
+pub async fn acp_environment_context(cwd: &std::path::Path) -> std::io::Result<String> {
+    codex_core::context::render_acp_environment_context(cwd, &pty::default_shell()).await
+}
+
+fn nested_tool_definitions(shell_guidance: &str) -> Vec<ToolDefinition> {
+    let mut specs = vec![
         codex_tools::code_mode_mcp_contract::default_request_user_input_async_tool_spec(),
         codex_tools::code_mode_mcp_contract::send_message_to_user_async_tool_spec(),
-        exec,
-        wait,
-        stdin,
         code_mode_mcp_contract::view_image_tool_spec(),
     ];
+    specs.extend(
+        code_mode_mcp_contract::native_shell_tool_specs()
+            .into_iter()
+            .filter_map(|spec| pty::adapt_tool(spec, shell_guidance)),
+    );
     codex_tools::collect_code_mode_tool_definitions(
-        specs.iter(),
+        &specs,
         /*code_mode_input_schema_max_bytes*/ None,
         ToolCatalogFormat::Structured,
     )
@@ -317,7 +325,34 @@ fn build_router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, ui, fs, utils, cd(path) to change thread cwd after success, and nested tools: exec_command, wait_command, write_stdin, view_image, request_user_input_async, send_message_to_user_async).";
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ExecArgs<'a> {
+    /// Raw JavaScript module to execute.
+    code: &'a str,
+    /// Working directory for fs and shell calls. Defaults to the session workspace.
+    workdir: Option<String>,
+    /// Milliseconds before yielding a running cell ID.
+    yield_time_ms: Option<u64>,
+    /// Maximum output token budget.
+    max_output_tokens: Option<usize>,
+}
+
+/// Both MCP discovery and the embedded agy agent consume this catalog.
+/// The caller supplies host-specific or portable shell helper guidance.
+pub fn code_mode_mcp_catalog(shell_guidance: &str) -> (Vec<Value>, Vec<ToolDefinition>) {
+    let exec_mcp = json!({
+        "name": codex_code_mode::PUBLIC_TOOL_NAME,
+        "description": format!("Execute an async JS module in Mekugi Code Mode. Cell wait defaults to {DEFAULT_EXEC_YIELD_TIME_MS} ms (max {MAX_YIELD_TIME_MS} ms per exec/wait), output to {DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL} tokens."),
+        "inputSchema": codex_tools::code_mode_mcp_contract::schema::<ExecArgs>(),
+    });
+    let tools = vec![
+        exec_mcp,
+        tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
+        tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
+        tool_spec_to_mcp_json(&code_mode_mcp_contract::title_tool_spec()),
+    ];
+    (tools, nested_tool_definitions(shell_guidance))
+}
 
 fn create_server_state(
     provider: Arc<dyn CodeModeSessionProvider>,
@@ -325,41 +360,11 @@ fn create_server_state(
     default_workdir: PathBuf,
     token: Option<String>,
 ) -> Arc<ServerState> {
-    let nested_tools = nested_tool_definitions();
-    let exec_mcp = json!({
-        "name": codex_code_mode::PUBLIC_TOOL_NAME,
-        "description": MCP_EXEC_DESCRIPTION,
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "type": "string",
-                    "description": "Raw JavaScript module to execute in Mekugi Code Mode."
-                },
-                "workdir": {
-                    "type": "string",
-                    "description": "Optional working directory for fs and shell calls (defaults to session workspace)."
-                },
-                "yield_time_ms": {
-                    "type": "integer",
-                    "description": "Milliseconds to wait before yielding a running cell_id (default 10000, max 120000)."
-                },
-                "max_output_tokens": {
-                    "type": "integer",
-                    "description": "Maximum output token budget."
-                }
-            },
-            "required": ["code"]
-        }
-    });
-    let mcp_tools_list = json!({
-        "tools": [
-            exec_mcp,
-            tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
-            tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
-            tool_spec_to_mcp_json(&code_mode_mcp_contract::title_tool_spec()),
-        ]
-    });
+    let guidance = std::env::var_os("PATH")
+        .map(|path| codex_tools::code_mode_mcp_contract::mcp_shell_guidance(&path))
+        .unwrap_or_default();
+    let (tools, nested_tools) = code_mode_mcp_catalog(&guidance);
+    let mcp_tools_list = json!({ "tools": tools });
     Arc::new(ServerState {
         provider,
         figure_dir,
@@ -832,24 +837,16 @@ async fn handle_exec_tool(
     session: &McpSessionState,
     args: &Value,
 ) -> Result<(Vec<Value>, bool), String> {
-    let raw_code = args
-        .get("code")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "exec requires string 'code' argument".to_string())?;
-    let mut parsed = parse_exec_source(raw_code)?;
-    let arg_yield = args.get("yield_time_ms").and_then(Value::as_u64);
-    let arg_max_tokens = args
-        .get("max_output_tokens")
-        .and_then(Value::as_u64)
-        .and_then(|v| usize::try_from(v).ok());
-
-    parsed.yield_time_ms = parsed.yield_time_ms.or(arg_yield);
-    parsed.max_output_tokens = parsed.max_output_tokens.or(arg_max_tokens);
+    let args =
+        ExecArgs::deserialize(args).map_err(|err| format!("invalid exec arguments: {err}"))?;
+    let mut parsed = parse_exec_source(args.code)?;
+    parsed.yield_time_ms = parsed.yield_time_ms.or(args.yield_time_ms);
+    parsed.max_output_tokens = parsed.max_output_tokens.or(args.max_output_tokens);
     let cm_session = ensure_code_mode_session(state, session).await?;
     let session_workdir = session.workdir.read().await;
     let workdir = args
-        .get("workdir")
-        .and_then(Value::as_str)
+        .workdir
+        .as_deref()
         .filter(|path| !path.is_empty())
         .map(|path| session_workdir.join(path));
     let call_id = format!("call-{}", uuid::Uuid::now_v7().simple());
@@ -895,7 +892,7 @@ async fn handle_exec_tool(
         session_workdir,
         response,
         elapsed,
-        Some((raw_code, &delegate.workdir, &delegate.recorder)),
+        Some((args.code, &delegate.workdir, &delegate.recorder)),
     )
     .await)
 }

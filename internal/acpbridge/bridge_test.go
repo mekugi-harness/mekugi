@@ -736,10 +736,12 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 func TestSessionListNewLoadAndPromptStreaming(t *testing.T) {
 	envBin := writeFakeEnvironmentFactsBin(t, `
 cat <<'EOF'
-<environment_facts>
-  <platform>linux</platform>
-  <git_repository status="absent" />
-</environment_facts>
+<environment_context>
+  <environment_facts>
+    <platform>linux</platform>
+    <git_repository status="absent" />
+  </environment_facts>
+</environment_context>
 EOF
 `)
 	b, err := New(Config{
@@ -812,9 +814,9 @@ EOF
 		t.Fatalf("unexpected merged mcpServers: %+v", newOut.EchoParams.MCPServers)
 	}
 	appendText := newOut.EchoParams.Meta.Antigravity.SystemPrompt.Append
-	if !strings.HasPrefix(appendText, "Use mekugi-mcp exec cells and ui tagged template.\n\n<environment_facts>\n") ||
+	if !strings.HasPrefix(appendText, "Use mekugi-mcp exec cells and ui tagged template.\n\n<environment_context>\n") ||
 		!strings.Contains(appendText, "<git_repository status=\"absent\" />") ||
-		!strings.HasSuffix(appendText, "\n</environment_facts>") {
+		!strings.HasSuffix(appendText, "\n</environment_context>") {
 		t.Fatalf("unexpected systemPrompt.append: %q", appendText)
 	}
 	if newOut.EnvFactsFlag != "1" {
@@ -872,8 +874,8 @@ EOF
 		loadOut.EchoParams.Meta.Antigravity.AutoReview == nil || !*loadOut.EchoParams.Meta.Antigravity.AutoReview {
 		t.Fatalf("unexpected session/load merge: %+v", loadOut)
 	}
-	if strings.Contains(loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_facts>") {
-		t.Fatalf("session/load should not inject environment_facts: %q", loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
+	if strings.Contains(loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_context>") {
+		t.Fatalf("session/load should not inject environment_context: %q", loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
 	}
 
 	// session/resume also merges mcpServers and _meta.antigravity
@@ -906,8 +908,8 @@ EOF
 		resumeOut.EchoParams.Meta.Antigravity.AutoReview == nil || !*resumeOut.EchoParams.Meta.Antigravity.AutoReview {
 		t.Fatalf("unexpected session/resume merge: %+v", resumeOut)
 	}
-	if strings.Contains(resumeOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_facts>") {
-		t.Fatalf("session/resume should not inject environment_facts: %q", resumeOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
+	if strings.Contains(resumeOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_context>") {
+		t.Fatalf("session/resume should not inject environment_context: %q", resumeOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
 	}
 
 	// session/prompt streaming session/update notifications with agentId injected
