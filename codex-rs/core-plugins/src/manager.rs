@@ -21,8 +21,6 @@ pub use marketplace_context::PluginMarketplaceScope;
 use super::LoadedPlugin;
 use super::PluginLoadOutcome;
 use crate::PluginGitMode;
-use crate::app_mcp_routing::apply_app_mcp_routing_policy;
-use crate::app_mcp_routing::plugin_supports_apps;
 use crate::http_client_selector::HttpClientSelector;
 use crate::installed_marketplaces::installed_marketplace_roots_from_layer_stack;
 use crate::is_openai_curated_marketplace_name;
@@ -31,7 +29,6 @@ use crate::loader::PluginHookLoadOutcome;
 use crate::loader::TargetCuratedMarketplace;
 use crate::loader::configured_curated_plugin_ids_from_codex_home;
 use crate::loader::curated_plugin_cache_version;
-use crate::loader::load_plugin_apps_from_manifest;
 use crate::loader::load_plugin_hooks;
 use crate::loader::load_plugin_hooks_from_layer_stack;
 use crate::loader::load_plugin_mcp_servers_from_manifest_with_format;
@@ -1125,13 +1122,7 @@ impl PluginsManager {
             )
         });
         for plugin in &mut plugins {
-            let plugin_active = plugin.is_active();
-            apply_app_mcp_routing_policy(
-                &mut plugin.apps,
-                &mut plugin.mcp_servers,
-                auth_mode,
-                plugin_active,
-            );
+            plugin.apps.clear();
         }
         PluginLoadOutcome::from_plugins(plugins)
     }
@@ -3051,15 +3042,10 @@ impl PluginsManager {
                 event_name: hook.event_name,
             })
             .collect();
-        let auth_mode = self.auth_mode();
-        let mut app_declarations = if plugin_supports_apps(manifest_format, &plugin_id) {
-            load_plugin_apps_from_manifest().await
-        } else {
-            Vec::new()
-        };
+        let app_declarations: Vec<codex_plugin::AppDeclaration> = Vec::new();
         let mcp_data_root = (manifest_format == PluginManifestFormat::AgentPlugin)
             .then(|| self.store.mcp_data_root(&plugin_id, manifest_format));
-        let mut mcp_servers = load_plugin_mcp_servers_from_manifest_with_format(
+        let mcp_servers = load_plugin_mcp_servers_from_manifest_with_format(
             source_path.as_path(),
             &manifest.paths,
             /*plugin_policy*/ None,
@@ -3067,12 +3053,6 @@ impl PluginsManager {
             manifest_format,
         )
         .await;
-        apply_app_mcp_routing_policy(
-            &mut app_declarations,
-            &mut mcp_servers,
-            auth_mode,
-            /*plugin_active*/ true,
-        );
         let apps = app_connector_ids_from_declarations(&app_declarations);
         let mut seen_app_connector_ids = HashSet::new();
         let mut app_category_by_id = HashMap::new();

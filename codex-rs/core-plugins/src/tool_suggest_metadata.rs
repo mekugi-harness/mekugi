@@ -16,10 +16,7 @@ use codex_utils_plugins::PluginIdentity;
 use codex_utils_plugins::PluginSkillRoot;
 use tokio::sync::Semaphore;
 
-use crate::app_mcp_routing::apply_app_mcp_routing_policy;
-use crate::app_mcp_routing::plugin_supports_apps;
 use crate::loader::PluginSkillInventory;
-use crate::loader::load_plugin_apps_from_manifest;
 use crate::loader::load_plugin_mcp_servers_from_manifest_with_format;
 use crate::loader::load_plugin_skill_inventory;
 use crate::manager::ConfiguredMarketplacePlugin;
@@ -71,20 +68,14 @@ impl ToolSuggestMetadataFragment {
         auth_mode: Option<AuthMode>,
     ) -> PluginCapabilitySummary {
         let mut app_declarations = self.app_declarations.clone();
-        let mut mcp_servers = self
+        let mcp_servers = self
             .mcp_server_names
             .iter()
             .cloned()
             .map(|name| (name, ()))
             .collect::<HashMap<_, _>>();
-        if auth_mode.is_some() {
-            apply_app_mcp_routing_policy(
-                &mut app_declarations,
-                &mut mcp_servers,
-                auth_mode,
-                /*plugin_active*/ true,
-            );
-        }
+        let _ = auth_mode;
+        app_declarations.clear();
         let mut mcp_server_names = mcp_servers.into_keys().collect::<Vec<_>>();
         mcp_server_names.sort_unstable();
 
@@ -257,11 +248,7 @@ async fn load_plugin_metadata(
     .collect::<Vec<_>>();
     mcp_server_names.sort_unstable();
     mcp_server_names.dedup();
-    let app_declarations = if plugin_supports_apps(loaded_manifest.format, &plugin_id) {
-        load_plugin_apps_from_manifest().await
-    } else {
-        Vec::new()
-    };
+    let app_declarations = Vec::new();
 
     Ok(Arc::new(ToolSuggestMetadataFragment {
         config_name: plugin.id.clone(),
