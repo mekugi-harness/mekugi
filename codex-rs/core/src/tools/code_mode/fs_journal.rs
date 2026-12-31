@@ -81,9 +81,7 @@ impl Journal {
         let mut batch = self.admit().await?;
         batch.shell = true;
         batch.remote = None;
-        for edit in batch.edits.drain(..) {
-            self.publish(edit).await;
-        }
+        self.publish(std::mem::take(&mut batch.edits)).await;
         Ok(())
     }
 
@@ -111,9 +109,7 @@ impl Journal {
             return None;
         }
         if disposition == FsDisposition::Commit {
-            for edit in batch.edits {
-                self.publish(edit).await;
-            }
+            self.publish(batch.edits).await;
             return None;
         }
         let mut failures = Vec::new();
@@ -153,9 +149,8 @@ impl Journal {
         let status = match first_error {
             None => "Filesystem edits rolled back.".to_string(),
             Some(error) => {
-                for edit in failures.into_iter().rev() {
-                    self.publish(edit).await;
-                }
+                failures.reverse();
+                self.publish(failures).await;
                 format!("Filesystem rollback incomplete: {error}")
             }
         };
@@ -163,19 +158,42 @@ impl Journal {
     }
 
     #[tracing::instrument(skip_all)]
-    async fn publish(&self, edit: Edit) {
-        let Edit {
-            receipt,
-            evidence,
-            is_rename,
-        } = edit;
-        let publication = tokio::task::spawn_blocking(move || {
-            receipt.publish(evidence).map(|record| {
-                record.map(|record| {
-                    let keys = super::fs_receipt::collect_record_mutated_keys(&record);
-                    (record, keys)
-                })
+    async fn publish(&self, edits: Vec<Edit>) {
+        let Some(first) = edits.first() else {
+            return;
+        };
+        let dir = first.receipt.store_dir.clone();
+        // One journal belongs to one session. Keep one receipt per
+        // operation, even when several write the same path.
+        let (renames, captures): (Vec<_>, Vec<_>) = edits
+            .into_iter()
+            .filter_map(|edit| {
+                debug_assert_eq!(dir, edit.receipt.store_dir);
+                edit.receipt
+                    .prepare(edit.evidence)
+                    .map(|capture| (edit.is_rename, capture))
             })
+            .unzip();
+        if captures.is_empty() {
+            return;
+        }
+        let publication = tokio::task::spawn_blocking(move || {
+            let store = ChangeHistoryStore::open(dir)?;
+            let records = store.record_captured_batch(captures)?;
+            Ok::<Vec<_>, codex_change_history::ChangeHistoryError>(
+                records
+                    .into_iter()
+                    .zip(renames)
+                    .map(|(record, is_rename)| {
+                        record
+                            .map(|record| {
+                                let keys = super::fs_receipt::collect_record_mutated_keys(&record);
+                                (record, is_rename, keys)
+                            })
+                            .map_err(|err| err.to_string())
+                    })
+                    .collect(),
+            )
         })
         .await;
         let Some(session) = self.session.upgrade() else {
@@ -183,60 +201,66 @@ impl Journal {
         };
         let turn = &self.turn;
         let cell_id = &self.cell_id;
-        match publication
+        let results = publication
             .map_err(|err| err.to_string())
             .and_then(|r| r.map_err(|err| err.to_string()))
-        {
-            Ok(Some((record, mutated_keys))) => {
-                session.services.code_mode_service.record_fs_record(
-                    cell_id,
-                    is_rename,
-                    &record,
-                    mutated_keys,
-                );
-                if record.files.iter().any(|file| file.coverage.is_complete()) {
+            .unwrap_or_else(|message| vec![Err(message)]);
+        let mut updated = false;
+        for result in results {
+            match result {
+                Ok((record, is_rename, mutated_keys)) => {
+                    updated = true;
+                    session.services.code_mode_service.record_fs_record(
+                        cell_id,
+                        is_rename,
+                        &record,
+                        mutated_keys,
+                    );
+                    if record.files.iter().any(|file| file.coverage.is_complete()) {
+                        session
+                            .send_event(
+                                turn,
+                                EventMsg::ItemCompleted(ItemCompletedEvent {
+                                    thread_id: session.thread_id,
+                                    turn_id: record.metadata.turn_id,
+                                    item: TurnItem::FileChange(FileChangeItem {
+                                        id: record.metadata.call_id,
+                                        // Review reads the original capture by this item ID.
+                                        changes: Default::default(),
+                                        status: Some(PatchApplyStatus::Completed),
+                                        auto_approved: None,
+                                        stdout: None,
+                                        stderr: None,
+                                    }),
+                                    content_token_count: None,
+                                    started_at_ms: record.started_at_ms,
+                                    completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                                }),
+                            )
+                            .await;
+                    }
+                }
+                Err(message) => {
                     session
                         .send_event(
                             turn,
-                            EventMsg::ItemCompleted(ItemCompletedEvent {
-                                thread_id: session.thread_id,
-                                turn_id: record.metadata.turn_id,
-                                item: TurnItem::FileChange(FileChangeItem {
-                                    id: record.metadata.call_id,
-                                    // Review reads the original capture by this item ID.
-                                    changes: Default::default(),
-                                    status: Some(PatchApplyStatus::Completed),
-                                    auto_approved: None,
-                                    stdout: None,
-                                    stderr: None,
-                                }),
-                                content_token_count: None,
-                                started_at_ms: record.started_at_ms,
-                                completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                            EventMsg::Warning(WarningEvent {
+                                message: format!("Could not save filesystem evidence: {message}"),
                             }),
                         )
                         .await;
                 }
-                session
-                    .send_event(
-                        turn,
-                        EventMsg::ChangesUpdated(ChangesUpdatedEvent {
-                            thread_id: session.thread_id,
-                        }),
-                    )
-                    .await;
             }
-            Ok(None) => {}
-            Err(message) => {
-                session
-                    .send_event(
-                        turn,
-                        EventMsg::Warning(WarningEvent {
-                            message: format!("Could not save filesystem evidence: {message}"),
-                        }),
-                    )
-                    .await;
-            }
+        }
+        if updated {
+            session
+                .send_event(
+                    turn,
+                    EventMsg::ChangesUpdated(ChangesUpdatedEvent {
+                        thread_id: session.thread_id,
+                    }),
+                )
+                .await;
         }
     }
 }
@@ -275,7 +299,7 @@ impl Batch {
             is_rename,
         };
         if self.shell {
-            journal.publish(edit).await;
+            journal.publish(vec![edit]).await;
         } else {
             self.edits.push(edit);
         }

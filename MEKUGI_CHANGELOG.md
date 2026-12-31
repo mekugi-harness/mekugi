@@ -235,8 +235,11 @@ git diff rust-v0.173.0 HEAD
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
   runs compare private Git trees under the launch directory, including
   explicit workdirs and directories outside Git. Each endpoint refreshes
-  the private index and loads ignore rules once per directory. Small
-  rule sets stay with the invocation. Larger ones use private Git storage.
+  the private index in process and loads ignore rules once per directory.
+  Clean walks can reuse the private Git tree. Comparisons stream changed
+  blobs and verify their IDs. Small rule sets stay with the invocation.
+  Larger ones use private Git storage. Buffered filesystem edits share
+  an index update and change notification but retain individual IDs.
   The retained record format is unchanged. Undo checks the recorded
   directory and checkout identities before writing to the original paths.
   Older records without checkout evidence remain readable but cannot

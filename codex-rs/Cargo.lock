@@ -1773,8 +1773,13 @@ version = "0.180.0"
 dependencies = [
  "codex-utils-absolute-path",
  "diffy 0.4.2",
+ "flate2",
+ "gix-diff",
  "gix-index",
+ "gix-object",
+ "gix-odb",
  "ignore",
+ "libc",
  "lru",
  "pretty_assertions",
  "serde",

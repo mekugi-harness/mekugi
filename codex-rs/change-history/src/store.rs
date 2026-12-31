@@ -99,6 +99,13 @@ impl StoreIndex {
     }
 }
 
+/// One operation awaiting ordered publication from an executor journal.
+pub struct PendingCapture {
+    pub metadata: ChangeMetadata,
+    pub evidence: CapturedEvidence,
+    pub started_at_ms: Option<i64>,
+}
+
 /// Shared durable per-session change-history store.
 ///
 /// Uses cross-process file locking (`store.lock`) and atomic temp-file renames
@@ -166,7 +173,9 @@ impl ChangeHistoryStore {
         metadata: ChangeMetadata,
         pending_files: Vec<PendingFileChange>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
-        self.publish(metadata, None, || {
+        let _lock = self.acquire_exclusive_lock()?;
+        let mut index = self.read_index_locked()?;
+        let evidence = {
             let mut files = Vec::with_capacity(pending_files.len());
             for pending in pending_files {
                 let before = self.persist_snapshot(&pending.before)?;
@@ -186,8 +195,11 @@ impl ChangeHistoryStore {
                     scope: pending.scope,
                 });
             }
-            Ok(CapturedEvidence::new(files, None, Vec::new()))
-        })
+            CapturedEvidence::new(files, None, Vec::new())
+        };
+        let record = self.append(&mut index, metadata, None, evidence)?;
+        self.write_index_locked(&index)?;
+        Ok(record)
     }
 
     /// Stage the raw bytes of one endpoint without retaining them in memory.
@@ -238,13 +250,58 @@ impl ChangeHistoryStore {
         evidence: CapturedEvidence,
         started_at_ms: Option<i64>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
+        self.verify(&metadata, &evidence, &mut HashSet::new())?;
+        let _lock = self.acquire_exclusive_lock()?;
+        let mut index = self.read_index_locked()?;
+        let record = self.append(&mut index, metadata, started_at_ms, evidence)?;
+        self.write_index_locked(&index)?;
+        Ok(record)
+    }
+
+    /// Publish independent operations in order with one index replacement.
+    /// Per-operation failures do not discard adjacent edits. A lock or index
+    /// failure instead fails the entire publication, with no IDs announced.
+    pub fn record_captured_batch(
+        &self,
+        captures: Vec<PendingCapture>,
+    ) -> Result<Vec<Result<ChangeRecord, ChangeHistoryError>>, ChangeHistoryError> {
         let mut verified = HashSet::new();
+        let checks: Vec<_> = captures
+            .iter()
+            .map(|capture| self.verify(&capture.metadata, &capture.evidence, &mut verified))
+            .collect();
+        let _lock = self.acquire_exclusive_lock()?;
+        let mut index = self.read_index_locked()?;
+        let mut results = Vec::with_capacity(captures.len());
+        for (capture, check) in captures.into_iter().zip(checks) {
+            results.push(check.and_then(|()| {
+                self.append(
+                    &mut index,
+                    capture.metadata,
+                    capture.started_at_ms,
+                    capture.evidence,
+                )
+            }));
+        }
+        if results.iter().any(Result::is_ok) {
+            self.write_index_locked(&index)?;
+        }
+        Ok(results)
+    }
+
+    fn verify<'a>(
+        &self,
+        metadata: &ChangeMetadata,
+        evidence: &'a CapturedEvidence,
+        verified: &mut HashSet<(&'a str, u64, bool)>,
+    ) -> Result<(), ChangeHistoryError> {
         for file in &evidence.files {
             for state in [&file.before, &file.after] {
                 if let Some(blob) = state.blob() {
                     validate_entry_length(state.entry_kind(), blob.1)?;
-                    if verified.insert(blob) {
+                    if !verified.contains(&blob) {
                         self.copy_verified_blob(&metadata.call_id, blob, io::sink())?;
+                        verified.insert(blob);
                     }
                 } else if matches!(state, FileState::Unknown)
                     && file.coverage.is_complete()
@@ -257,25 +314,23 @@ impl ChangeHistoryStore {
                 }
             }
         }
-        self.publish(metadata, started_at_ms, || Ok(evidence))
+        Ok(())
     }
 
-    fn publish(
+    fn append(
         &self,
+        index: &mut StoreIndex,
         mut metadata: ChangeMetadata,
         started_at_ms: Option<i64>,
-        prepare_files: impl FnOnce() -> Result<CapturedEvidence, ChangeHistoryError>,
+        evidence: CapturedEvidence,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
-        let _lock = self.acquire_exclusive_lock()?;
-        let mut index = self.read_index_locked()?;
-
         let CapturedEvidence {
             shell_roots,
             checkouts,
             files,
             incomplete,
             ..
-        } = prepare_files()?;
+        } = evidence;
 
         // Allocate stream and monotonic ChangeId in memory.
         let author = metadata.effective_author();
@@ -286,15 +341,11 @@ impl ChangeHistoryStore {
             (UNATTRIBUTED_STREAM.to_string(), next_num, id)
         } else {
             metadata.author = Some(author);
-            let stream = if let Some(existing) = index.thread_streams.get(&metadata.thread_id) {
-                existing.clone()
-            } else {
-                let next_stream = stream_name_from_index(index.thread_streams.len());
-                index
-                    .thread_streams
-                    .insert(metadata.thread_id.clone(), next_stream.clone());
-                next_stream
-            };
+            let stream = index
+                .thread_streams
+                .get(&metadata.thread_id)
+                .cloned()
+                .unwrap_or_else(|| stream_name_from_index(index.thread_streams.len()));
             let next_num = *index.stream_next.get(&stream).unwrap_or(&1);
             let id = ChangeId::new(&stream, next_num)?;
             (stream, next_num, id)
@@ -319,11 +370,17 @@ impl ChangeHistoryStore {
 
         // Atomically persist the immutable record file BEFORE updating index.json.
         let record_path = self.record_path(&id);
-        let record_bytes = serde_json::to_vec_pretty(&record)
+        let record_bytes = serde_json::to_vec(&record)
             .map_err(|err| ChangeHistoryError::Storage(format!("serialize record {id}: {err}")))?;
         atomic_write(&record_path, &record_bytes)?;
 
-        // Update and atomically publish index.json.
+        // Do not allocate even a stream for an operation that failed to persist.
+        if stream != UNATTRIBUTED_STREAM {
+            index
+                .thread_streams
+                .entry(record.metadata.thread_id.clone())
+                .or_insert_with(|| stream.clone());
+        }
         index.stream_next.insert(stream, next_num + 1);
         index.next_sequence = sequence + 1;
         let file_paths = record.files.iter().map(|f| f.rel_path.clone()).collect();
@@ -347,8 +404,6 @@ impl ChangeHistoryStore {
             has_incomplete_coverage,
             ephemeral_only,
         });
-        self.write_index_locked(&index)?;
-
         Ok(record)
     }
 
@@ -599,7 +654,7 @@ impl ChangeHistoryStore {
 
     fn write_index_locked(&self, index: &StoreIndex) -> Result<(), ChangeHistoryError> {
         let path = self.root.join(INDEX_FILE);
-        let bytes = serde_json::to_vec_pretty(index)
+        let bytes = serde_json::to_vec(index)
             .map_err(|err| ChangeHistoryError::Storage(format!("serialize index: {err}")))?;
         atomic_write(&path, &bytes)
     }

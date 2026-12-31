@@ -737,6 +737,69 @@ fn unpublished_staged_blobs_cannot_publish_missing_or_corrupt_dependencies() {
 }
 
 #[test]
+fn journal_batch_publishes_valid_neighbors_in_order_and_rejects_each_corrupt_reference() {
+    let f = Fixture::new();
+    let stage = |data: &[u8]| {
+        f.store
+            .stage_blob(data, crate::EntryKind::GitRegular { executable: false })
+            .unwrap()
+    };
+    let valid = stage(b"kept");
+    let corrupt = stage(b"lost");
+    fs::write(f.store.blob_path(corrupt.content_hash().unwrap()), b"fake").unwrap();
+    let capture = |call: &str, after: &FileState| crate::PendingCapture {
+        metadata: test_metadata(&f.ws, "t1", call, ChangeSourceKind::AgentFs),
+        evidence: crate::CapturedEvidence::new(
+            vec![crate::FileEvidence {
+                abs_path: f.ws.join(call),
+                rel_path: call.to_string(),
+                moved_from: None,
+                kind: crate::FileChangeKind::Add,
+                before: FileState::Missing,
+                after: after.clone(),
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+            None,
+            Vec::new(),
+        ),
+        started_at_ms: Some(17),
+    };
+    let results = f
+        .store
+        .record_captured_batch(vec![
+            capture("first", &valid),
+            capture("bad", &corrupt),
+            capture("bad-again", &corrupt),
+            capture("last", &valid),
+        ])
+        .unwrap();
+    let [
+        Ok(first),
+        Err(ChangeHistoryError::CorruptEvidence { .. }),
+        Err(ChangeHistoryError::CorruptEvidence { .. }),
+        Ok(last),
+    ] = results.as_slice()
+    else {
+        panic!("unexpected publication: {results:?}");
+    };
+    let entries = f.store.list_entries().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| (e.sequence, e.call_id.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, "first"), (2, "last")]
+    );
+    assert_eq!(
+        f.store
+            .load_records(&[first.id.clone(), last.id.clone()])
+            .unwrap(),
+        [first.clone(), last.clone()]
+    );
+}
+
+#[test]
 fn persist_before_publish_leaves_index_clean_on_storage_failure() {
     let f = Fixture::new();
     let blobs = f.dir.path().join("store/blobs");

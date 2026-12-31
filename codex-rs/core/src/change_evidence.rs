@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use codex_change_history::{
     CapturedEvidence, ChangeHistoryStore, ChangeMetadata, ChangeRecord, ChangeSourceKind,
+    PendingCapture,
 };
 
 use crate::session::session::Session;
@@ -70,16 +71,28 @@ impl Operation {
         }
     }
 
-    pub(crate) fn publish(
-        mut self,
-        evidence: CapturedEvidence,
-    ) -> Result<Option<ChangeRecord>, codex_change_history::ChangeHistoryError> {
+    pub(crate) fn prepare(mut self, evidence: CapturedEvidence) -> Option<PendingCapture> {
         if evidence.files.is_empty() && evidence.incomplete.is_none() {
-            return Ok(None);
+            return None;
         }
         self.metadata.created_at = crate::turn_timing::now_unix_timestamp_ms() / 1000;
-        let store = ChangeHistoryStore::open(&self.store_dir)?;
-        let record = store.record_captured(self.metadata, evidence, Some(self.started_at_ms))?;
-        Ok(Some(record))
+        Some(PendingCapture {
+            metadata: self.metadata,
+            evidence,
+            started_at_ms: Some(self.started_at_ms),
+        })
+    }
+
+    pub(crate) fn publish(
+        self,
+        evidence: CapturedEvidence,
+    ) -> Result<Option<ChangeRecord>, codex_change_history::ChangeHistoryError> {
+        let dir = self.store_dir.clone();
+        let Some(capture) = self.prepare(evidence) else {
+            return Ok(None);
+        };
+        ChangeHistoryStore::open(dir)?
+            .record_captured(capture.metadata, capture.evidence, capture.started_at_ms)
+            .map(Some)
     }
 }

@@ -1037,43 +1037,55 @@ impl FileSystemSandboxPolicy {
         path: &PathUri,
         context: &FileSystemSandboxPolicyContext<'_>,
     ) -> FileSystemAccessMode {
-        match self.kind {
-            FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
+        self.prepare_access(context)(path)
+    }
+
+    // Snapshot only the policy's lexical bindings, never a filesystem
+    // resolution. A bulk operation may reuse these for every target.
+    fn prepare_access(
+        &self,
+        context: &FileSystemSandboxPolicyContext<'_>,
+    ) -> impl Fn(&PathUri) -> FileSystemAccessMode + use<> {
+        let unrestricted = match self.kind {
+            FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => true,
+            FileSystemSandboxKind::Restricted => false,
+        };
+        let convention = context
+            .cwd
+            .infer_path_convention()
+            .filter(|_| context.cwd.lexical_depth().is_some());
+        let entries = if unrestricted {
+            None
+        } else {
+            self.resolved_entries(context).into_iter().try_fold(
+                Vec::new(),
+                |mut entries, (root, access)| {
+                    match root.lexical_depth() {
+                        Some(depth) => entries.push((root, access, depth)),
+                        None if root.is_opaque() => {}
+                        None => return None,
+                    }
+                    Some(entries)
+                },
+            )
+        };
+        move |path| {
+            if unrestricted {
                 return FileSystemAccessMode::Write;
             }
-            FileSystemSandboxKind::Restricted => {}
+            let (Some(convention), Some(entries)) = (convention, &entries) else {
+                return FileSystemAccessMode::Deny;
+            };
+            if path.infer_path_convention() != Some(convention) || path.lexical_depth().is_none() {
+                return FileSystemAccessMode::Deny;
+            }
+            entries
+                .iter()
+                .filter(|(root, _, _)| path.starts_with(root))
+                .max_by_key(|(_, access, depth)| (*depth, *access))
+                .map(|(_, access, _)| *access)
+                .unwrap_or(FileSystemAccessMode::Deny)
         }
-
-        let Some(convention) = context.cwd.infer_path_convention() else {
-            return FileSystemAccessMode::Deny;
-        };
-        if path.infer_path_convention() != Some(convention)
-            || path.lexical_depth().is_none()
-            || context.cwd.lexical_depth().is_none()
-        {
-            return FileSystemAccessMode::Deny;
-        }
-
-        let Some(entries) = self.resolved_entries(context).into_iter().try_fold(
-            Vec::new(),
-            |mut entries, (root, access)| {
-                match root.lexical_depth() {
-                    Some(depth) => entries.push((root, access, depth)),
-                    None if root.is_opaque() => {}
-                    None => return None,
-                }
-                Some(entries)
-            },
-        ) else {
-            return FileSystemAccessMode::Deny;
-        };
-
-        entries
-            .into_iter()
-            .filter(|(root, _, _)| path.starts_with(root))
-            .max_by_key(|(_, access, depth)| (*depth, *access))
-            .map(|(_, access, _)| access)
-            .unwrap_or(FileSystemAccessMode::Deny)
     }
 
     pub fn can_write_path(

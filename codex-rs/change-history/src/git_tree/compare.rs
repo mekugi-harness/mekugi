@@ -1,17 +1,19 @@
+use super::refresh::HASH;
+use gix_diff::tree::recorder::Change;
+use gix_index::hash::ObjectId;
+use gix_object::FindExt;
+use gix_object::tree::EntryKind as GitKind;
+use gix_object::tree::EntryMode;
+use gix_odb::loose::Store;
 use std::collections::BTreeSet;
 use std::io;
 use std::io::BufRead;
 use std::io::Read;
-use std::io::Write;
 use std::path::Path;
-use std::path::PathBuf;
-use std::process::Stdio;
 
 use super::GitSnapshot;
 use super::RulePin;
 use super::checked;
-use super::git_error;
-use super::input;
 use super::invalid;
 use super::path_from_git;
 use super::private_git;
@@ -48,28 +50,30 @@ impl Endpoint {
     }
 }
 
-struct Transition<'a> {
-    path: PathBuf,
-    before: Option<Blob<'a>>,
-    after: Option<Blob<'a>>,
-}
+type Blob = (EntryMode, ObjectId);
 
-struct Blob<'a> {
-    id: &'a str,
-    entry: EntryKind,
-}
-
-impl<'a> Blob<'a> {
-    fn parse(mode: &str, id: &'a str) -> io::Result<Option<Self>> {
-        let entry = match mode {
-            "000000" => return Ok(None),
-            "100644" => EntryKind::GitRegular { executable: false },
-            "100755" => EntryKind::GitRegular { executable: true },
-            "120000" => EntryKind::Symlink,
-            _ => return Err(invalid(format!("unsupported Git entry mode: {mode}"))),
-        };
-        Ok(Some(Self { id, entry }))
-    }
+// Checkout transitions are still reported by Git itself. Match its
+// --raw header exactly, including type changes between files and links.
+fn header(before: Option<Blob>, after: Option<Blob>) -> (String, String, String) {
+    let status = match (before, after) {
+        (None, _) => 'A',
+        (_, None) => 'D',
+        (Some((a, _)), Some((b, _))) if a.is_link() != b.is_link() => 'T',
+        (Some(_), Some(_)) => 'M',
+    };
+    let fields = |blob: Option<Blob>| {
+        let (mode, id) = blob
+            .map(|(mode, id)| (mode.value(), id))
+            .unwrap_or((0, ObjectId::null(HASH)));
+        (format!("{mode:06o}"), id.to_string())
+    };
+    let (old_mode, old_id) = fields(before);
+    let (mode, id) = fields(after);
+    (
+        format!(":{old_mode} {mode} {old_id} {id} {status}"),
+        mode,
+        id,
+    )
 }
 
 pub(super) fn compare(
@@ -93,40 +97,54 @@ pub(super) fn compare(
     let old_checkouts = &before.checkouts;
     let new_checkouts = &after.checkouts;
     let changes = old_checkouts.changes(new_checkouts, root, &before.activity);
-    let diff = checked(private_git(&repo).args([
-        "diff-tree",
-        "-r",
-        "--raw",
-        "-z",
-        "--no-renames",
-        "--no-abbrev",
-        &before.tree,
-        &after.tree,
-        "--",
-    ]))?;
+    let objects = gix_odb::at(repo.join("objects"), HASH)?;
+    let mut diff = gix_diff::tree::Recorder::default();
+    gix_diff::tree(
+        objects
+            .find_tree_iter(&before.tree, &mut Vec::new())
+            .map_err(io::Error::other)?,
+        objects
+            .find_tree_iter(&after.tree, &mut Vec::new())
+            .map_err(io::Error::other)?,
+        gix_diff::tree::State::default(),
+        &objects,
+        &mut diff,
+    )
+    .map_err(io::Error::other)?;
+    let loose = Store::at(repo.join("objects"), HASH);
     let mut before = Endpoint::load(&repo, before.identity.rules_root(root), &before.rules)?;
     let mut after = Endpoint::load(&repo, after.identity.rules_root(root), &after.rules)?;
-    let mut fields = diff.split(|&b| b == 0);
-    let mut transitions = Vec::new();
-    while let Some(raw) = fields.next().filter(|field| !field.is_empty()) {
-        let raw = std::str::from_utf8(raw).map_err(io::Error::other)?;
-        let mut meta = raw
-            .strip_prefix(':')
-            .ok_or_else(|| invalid("invalid raw diff header"))?
-            .split(' ');
-        let (Some(old_mode), Some(new_mode), Some(old_oid), Some(new_oid), Some(_status), None) = (
-            meta.next(),
-            meta.next(),
-            meta.next(),
-            meta.next(),
-            meta.next(),
-            meta.next(),
-        ) else {
-            return Err(invalid("invalid raw diff fields"));
+    let mut files = Vec::new();
+    for change in diff.records {
+        let (name, old, new) = match change {
+            Change::Addition {
+                entry_mode,
+                oid,
+                path,
+                ..
+            } => (path, None, Some((entry_mode, oid))),
+            Change::Deletion {
+                entry_mode,
+                oid,
+                path,
+                ..
+            } => (path, Some((entry_mode, oid)), None),
+            Change::Modification {
+                previous_entry_mode,
+                previous_oid,
+                entry_mode,
+                oid,
+                path,
+            } => (
+                path,
+                Some((previous_entry_mode, previous_oid)),
+                Some((entry_mode, oid)),
+            ),
         };
-        let raw_path = fields
-            .next()
-            .ok_or_else(|| invalid("missing raw diff path"))?;
+        if old.or(new).is_some_and(|(mode, _)| mode.is_tree()) {
+            continue;
+        }
+        let raw_path: &[u8] = &name;
         let path = path_from_git(raw_path)?;
         if excluded(&path) {
             continue;
@@ -142,113 +160,66 @@ pub(super) fn compare(
                 absolute.display()
             )));
         }
-        if changes.matches(&path, raw)
-            || old_checkouts.matches_index(new_checkouts, &path, new_mode, new_oid)
+        let (raw, mode, id) = header(old, new);
+        if changes.matches(&path, &raw)
+            || old_checkouts.matches_index(new_checkouts, &path, &mode, &id)
         {
             continue;
         }
-        transitions.push(Transition {
-            path,
-            before: Blob::parse(old_mode, old_oid)?,
-            after: Blob::parse(new_mode, new_oid)?,
+        let before = stage(&loose, old, store)?;
+        let after = stage(&loose, new, store)?;
+        let rel_path = absolute
+            .strip_prefix(workspace)
+            .map_err(io::Error::other)?
+            .to_str()
+            .ok_or_else(|| invalid("change path cannot be represented as UTF-8"))?;
+        files.push(FileEvidence {
+            rel_path: rel_path.to_owned(),
+            abs_path: absolute,
+            moved_from: None,
+            kind: FileChangeKind::from_endpoints(&before, &after),
+            before,
+            after,
+            scope: ChangeScope::Workspace,
+            coverage: CoverageStatus::Complete,
         });
     }
-    if transitions.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // One Git process streams all blobs, including multi-GiB binaries, with a
-    // batch input independent of its stdout. A staging failure must also reap it.
-    let queries = input(private, |w| {
-        for transition in &transitions {
-            for blob in [&transition.before, &transition.after]
-                .into_iter()
-                .flatten()
-            {
-                writeln!(w, "{}", blob.id)?;
-            }
-        }
-        Ok(())
-    })?;
-    let mut child = private_git(&repo)
-        .args(["cat-file", "--batch"])
-        .stdin(queries)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let files = (|| {
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| invalid("missing cat-file stdout"))?;
-        let mut stream = io::BufReader::new(stdout);
-        transitions
-            .into_iter()
-            .map(|transition| {
-                let before = stage(&mut stream, transition.before, store)?;
-                let after = stage(&mut stream, transition.after, store)?;
-                let abs_path = root.join(&transition.path);
-                let rel_path = abs_path
-                    .strip_prefix(workspace)
-                    .map_err(io::Error::other)?
-                    .to_str()
-                    .ok_or_else(|| invalid("change path cannot be represented as UTF-8"))?;
-                Ok(FileEvidence {
-                    rel_path: rel_path.to_owned(),
-                    abs_path,
-                    moved_from: None,
-                    kind: FileChangeKind::from_endpoints(&before, &after),
-                    before,
-                    after,
-                    scope: ChangeScope::Workspace,
-                    coverage: CoverageStatus::Complete,
-                })
-            })
-            .collect::<io::Result<Vec<_>>>()
-    })();
-    if files.is_err() {
-        let _ = child.kill();
-    }
-    let result = child.wait_with_output()?;
-    let files = files?;
-    if !result.status.success() {
-        return Err(git_error(&result));
-    }
+    // The native diff visits breadth first; preserve Git's raw path order.
+    files.sort_unstable_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(files)
 }
 
-fn stage(
-    stream: &mut impl BufRead,
-    blob: Option<Blob<'_>>,
-    store: &ChangeHistoryStore,
-) -> io::Result<FileState> {
-    let Some(blob) = blob else {
+fn stage(objects: &Store, blob: Option<Blob>, store: &ChangeHistoryStore) -> io::Result<FileState> {
+    let Some((mode, id)) = blob else {
         return Ok(FileState::Missing);
     };
-    let mut header = String::new();
-    stream.read_line(&mut header)?;
-    let mut fields = header.trim_end().split(' ');
-    if fields.next() != Some(blob.id) || fields.next() != Some("blob") {
-        return Err(invalid("missing or invalid pinned blob"));
-    }
-    let size = fields
-        .next()
+    let entry = match mode.kind() {
+        GitKind::Blob => EntryKind::GitRegular { executable: false },
+        GitKind::BlobExecutable => EntryKind::GitRegular { executable: true },
+        GitKind::Link => EntryKind::Symlink,
+        GitKind::Commit | GitKind::Tree => {
+            return Err(invalid("unexpected non-blob in private tree"));
+        }
+    };
+    // The private store never packs. Stream even multi-GiB objects and
+    // verify the loose header, size and object ID before committing bytes.
+    let file = std::fs::File::open(objects.object_path(&id))?;
+    let mut stream = io::BufReader::new(flate2::read::ZlibDecoder::new(file));
+    let mut header = Vec::new();
+    (&mut stream).take(32).read_until(0, &mut header)?;
+    let size = header
+        .strip_prefix(b"blob ")
+        .and_then(|s| s.strip_suffix(&[0]))
+        .and_then(|s| std::str::from_utf8(s).ok())
         .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(|| invalid("invalid Git blob size"))?;
-    let mut bytes = stream.take(size);
-    let state = store
-        .stage_blob(&mut bytes, blob.entry)
-        .map_err(io::Error::other)?;
-    if bytes.limit() != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "truncated Git blob",
-        ));
+        .ok_or_else(|| invalid("invalid Git blob header"))?;
+    let writer = store.blob_writer(entry).map_err(io::Error::other)?;
+    let mut sink = gix_index::hash::io::Write::new(writer, HASH);
+    sink.hash.update(&header);
+    if io::copy(&mut stream, &mut sink)? != size
+        || sink.hash.try_finalize().map_err(io::Error::other)? != id
+    {
+        return Err(invalid("private Git blob does not match the pinned tree"));
     }
-    let mut terminator = [0];
-    stream.read_exact(&mut terminator)?;
-    if terminator != *b"\n" {
-        return Err(invalid("invalid Git batch terminator"));
-    }
-    Ok(state)
+    sink.inner.finish().map_err(io::Error::other)
 }

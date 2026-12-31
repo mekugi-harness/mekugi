@@ -601,15 +601,15 @@ impl UnifiedExecProcess {
             managed.output_tx.clone(),
         ));
 
+        // Local children do not report sandbox denials. Their output is
+        // drained by the normal collector, not the remote denial grace.
         match exit_rx.try_recv() {
             Ok(exit_code) => {
                 managed.signal_exit(Some(exit_code));
-                managed.check_for_sandbox_denial().await?;
                 return Ok(managed);
             }
             Err(TryRecvError::Closed) => {
                 managed.signal_exit(/*exit_code*/ None);
-                managed.check_for_sandbox_denial().await?;
                 return Ok(managed);
             }
             Err(TryRecvError::Empty) => {}
@@ -620,7 +620,6 @@ impl UnifiedExecProcess {
                 tokio::time::timeout(managed.startup_grace(), &mut exit_rx).await
         {
             managed.signal_exit(exit_result.ok());
-            managed.check_for_sandbox_denial().await?;
             return Ok(managed);
         }
 

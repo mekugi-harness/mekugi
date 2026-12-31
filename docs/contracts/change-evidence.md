@@ -156,6 +156,9 @@ observed before and after bytes, entry types, modes and absences private
 to the cell until it completes. A yield keeps the journal open. On normal
 completion, publish each verified operation to `mchanges`, Saved Diff
 and handoffs in order, including partial effects of caught errors.
+A journal flush can publish multiple records in one index update. Each
+operation keeps its own receipt and change ID. Invalid evidence for one
+edit does not prevent publication of valid neighbors.
 Deferred `replaceText` diagnostics allow the other edits to commit.
 
 On an uncaught exception, termination or lost host, undo unpublished
@@ -232,16 +235,19 @@ for a comparison. The agent's command runs with its normal Git environment.
 Capture the two endpoints as follows.
 
 1. Before launching the command, refresh the private index from actual
-   working entries and pin the tree returned by `git write-tree` to the
-   invocation. Include dirty tracked and eligible untracked files. Do
-   not take HEAD or the staged index as the before-image, or inherit the
-   user's assume-unchanged bits. Wait for the scan even on a cold, large
-   checkout. Do not skip it on a launch-time budget. If acquisition
-   fails, the command still runs with incomplete evidence.
+   working entries and pin the resulting Git tree to the invocation.
+   Reuse the private index's cached tree only after a full walk confirms
+   the same paths, modes and blob IDs. Rehash ambiguous stat hits,
+   including files in the index timestamp's clock tick. Include dirty
+   tracked and eligible untracked files. Do not take HEAD or the staged
+   index as the before-image, or inherit the user's assume-unchanged
+   bits. Wait for the scan even on a cold, large checkout. Do not skip
+   it on a launch-time budget. If acquisition fails, the command still
+   runs with incomplete evidence.
 2. At confirmed exit, refresh the index and write the after-tree. Compare
-   the pinned trees with `git diff-tree -r --raw -z --no-renames`. Load
-   changed blobs for saved evidence. Git can reuse its index stat cache
-   and deduplicate identical blobs. Overlapping commands can share the
+   the pinned trees in process with the semantics of
+   `git diff-tree -r --raw -z --no-renames`. Stream and verify changed
+   blobs for saved evidence. Overlapping commands can share the
    private store, but index refresh and tree creation must be serialized
    together. Each run retains its own before-tree until publication.
 
