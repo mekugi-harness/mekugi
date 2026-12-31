@@ -12,7 +12,7 @@
     onstart,
     run,
   }: {
-    onstart: (params: unknown) => void;
+    onstart: (params: unknown) => void | Promise<void>;
     run?: Extract<ThreadItem, { type: "commandExecution" }>;
   } = $props();
   let container: HTMLDivElement;
@@ -80,7 +80,7 @@
       case "thread/fork":
         return { thread: { id: "side" } } as T;
       case "turn/start":
-        onstart(params);
+        await onstart(params);
         return { turn: { id: "reply" } } as T;
       case "thread/presets/list":
         return { presets: {} } as T;

@@ -1,3 +1,7 @@
+import { semantic } from "../src/lib/semantic.svelte";
+import { TransportError } from "../src/lib/transport";
+import SelectionFixture from "../stories/SelectionFixture.svelte";
+import { RunCitation } from "../stories/Selection.stories";
 import { composeStories } from "@storybook/svelte-vite";
 import { within } from "storybook/test";
 import { mount, tick, unmount } from "svelte";
@@ -195,6 +199,63 @@ test("a local view stays live and focused while the rest of the answer streams",
     target.remove();
   }
 });
+
+test.each(["accepted", "rejected", "canceled"])(
+  "type while a reply awaits delivery: %s",
+  async (outcome) => {
+    await page.viewport(390, 844);
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    const requests: unknown[] = [];
+    let settle!: () => void;
+    const pending = new Promise<void>((resolve) => (settle = resolve));
+    const thread = mount(SelectionFixture, {
+      target,
+      props: {
+        run: RunCitation.args!.run,
+        async onstart(params) {
+          requests.push(params);
+          await pending;
+          if (outcome === "canceled") throw new TransportError("Canceled", "canceled");
+          if (outcome === "rejected") throw new TransportError("Message refused", "refused");
+        },
+      },
+    });
+    try {
+      const canvas = within(target);
+      const send = await canvas.findByRole("button", { name: "Send message" });
+      await expect.poll(() => (send as HTMLButtonElement).disabled).toBe(false);
+      await userEvent.click(send);
+      await expect.poll(() => requests.length).toBe(1);
+      const field = target.querySelector<HTMLElement>("#composer-text")!;
+      expect(field.textContent).toBe("");
+      expect(target.querySelector("[data-delivery-state=sending]")).toBeVisible();
+      if (outcome === "canceled") {
+        semantic.machine!.connection = "connecting";
+        await tick();
+      }
+      expect(field.isContentEditable).toBe(true);
+      await userEvent.click(field);
+      expect(field).toHaveFocus();
+      await userEvent.keyboard("Next draft");
+      expect(field.textContent).toBe("Next draft");
+      expect(send).toBeDisabled();
+      settle();
+      if (outcome === "canceled") semantic.machine!.connection = "open";
+      await expect.poll(() => (send as HTMLButtonElement).disabled).toBe(false);
+      expect(field.textContent).toBe("Next draft");
+      if (outcome !== "accepted") {
+        const recovery = await canvas.findByRole("region", { name: "Draft recovery" });
+        expect(recovery.textContent).toContain("Keep this draft");
+      }
+      expect(requests).toHaveLength(1);
+    } finally {
+      settle();
+      await unmount(thread);
+      target.remove();
+    }
+  },
+);
 
 test("DraftField updates reactive props in place without recreating ProseMirror", async () => {
   await page.viewport(1280, 800);

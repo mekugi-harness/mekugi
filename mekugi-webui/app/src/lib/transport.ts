@@ -210,6 +210,7 @@ class Channel {
   #socket: WebSocket;
   #closed = false;
   #next = 0;
+  #received = 0;
   #pending = new Map<string, Pending>();
   #pendingPrompts = new Map<RequestId, ThreadPromptRequest>();
   #retiringPromptThreads = new Map<string, Promise<void>>();
@@ -425,7 +426,21 @@ class Channel {
         }
         reject(mutation ? new TransportError(unknownOutcome, "unknown") : canceled());
       };
-      const timer = setTimeout(abort, mutation ? 120_000 : 15_000);
+      const received = this.#received;
+      const timer = setTimeout(
+        () => {
+          // A half-open socket can still report OPEN after the tab resumes.
+          // Use the existing thread sync as a liveness check. A slow list
+          // alone is not a disconnect if other traffic is still arriving.
+          if (
+            this.#received === received &&
+            (method === "thread/list" || method === "turn/start" || method === "turn/steer")
+          )
+            this.close();
+          else abort();
+        },
+        mutation ? 120_000 : 15_000,
+      );
       this.#pending.set(id, {
         mutation,
         result: (value) => {
@@ -448,6 +463,7 @@ class Channel {
 
   #receive(data: unknown): void {
     if (this.#closed) return;
+    this.#received++;
     let message: WireMessage;
     try {
       if (typeof data !== "string" || data.length > 64 * 1024 * 1024)

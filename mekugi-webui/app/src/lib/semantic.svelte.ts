@@ -1105,6 +1105,7 @@ export class ThreadControl {
     const activeTurn = stream.activeTurnId;
     this.pending++;
     this.error = undefined;
+    let handedOff = false;
     try {
       const turn = await this.#submitDraft(
         machine,
@@ -1112,14 +1113,18 @@ export class ThreadControl {
         draft,
         activeTurn,
         options.signal,
-        options.onSubmit,
+        options.onSubmit &&
+          (() => {
+            handedOff = true;
+            options.onSubmit?.();
+          }),
       );
       if (this.#machine === machine && this.#id === id) this.#clearPrediction();
       if (turn) options.onStarted?.(turn.id);
       return undefined;
     } catch (err) {
       const message = errorText(err, true);
-      if (!(err instanceof TransportError && err.kind === "canceled")) {
+      if (handedOff || !(err instanceof TransportError && err.kind === "canceled")) {
         this.#updateRecoveries(machine, id, (list) => [...list, { ...draft, error: message }]);
         options.onRecovery?.();
       }

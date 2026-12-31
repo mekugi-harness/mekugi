@@ -51,6 +51,9 @@
   at the selection. Undo and redo the placeholders and files together.
 - Keep a submitted first message in the transcript, not the composer,
   while starting a thread. Restore the draft if preparation fails.
+- Keep the next draft editable while a native reply awaits confirmation.
+  Keep failed replies available for recovery without overwriting new
+  text. Reconnect on a silent thread sync timeout without replaying input.
 - Show permission profile labels in model settings and the composer.
   Keep the live thread's remote write guard switch beside the profile
   picker when available. Each setting changes independently.

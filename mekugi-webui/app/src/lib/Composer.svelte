@@ -105,7 +105,7 @@
   let skills = $state<SelectedSkill[]>([]);
   let pathing = $state(false);
   let sending = $state(false);
-  let submitted = $state.raw<ReturnType<typeof semantic.editor>>();
+  let preparingFirst = $state.raw<ReturnType<typeof semantic.editor>>();
   let overwrite = $state<{ source: "queue" | "recovery"; id: string }>();
   let progress = $state("");
   // Keep a reported error only until this draft changes.
@@ -203,7 +203,7 @@
     const target = first?.started.thread.id;
     if (
       !first ||
-      sending ||
+      controller ||
       fileRequest ||
       target !== thread ||
       stream.session?.thread !== target ||
@@ -229,7 +229,7 @@
       // Commands have no pending row. Consume them before dispatch so
       // navigating away mid-command cannot resubmit them on return.
       if (/^[!/]/.test(first.text)) oninitial();
-      else submitted = editor;
+      else preparingFirst = editor;
       void send(false, first);
     });
   });
@@ -239,15 +239,17 @@
     fileRequest?.abort();
   });
 
-  const disabled = $derived(
+  const fieldDisabled = $derived(
     !bound ||
+      sending ||
       (acpStream
-        ? !!unavailable || sending || acpStream.connection !== "open"
+        ? !!unavailable || acpStream.connection !== "open"
         : semantic.taking === editor ||
-          !!unavailable ||
-          sending ||
-          semantic.connection !== "open" ||
+          initial?.started.thread.id === thread ||
           semantic.awaitingHookReview),
+  );
+  const disabled = $derived(
+    fieldDisabled || !!unavailable || (!acpStream && semantic.connection !== "open"),
   );
   const stoppable = $derived(
     acpStream ? acpStream.activeTurn : !!input?.stoppable || !!stream.activeTurnId,
@@ -292,7 +294,7 @@
       ? presetCatalog.slots
       : undefined,
   );
-  const sendable = $derived(!disabled && !fileRequest && !tray?.checkingPath());
+  const sendable = $derived(!controller && !disabled && !fileRequest && !tray?.checkingPath());
   const canSend = $derived(
     !speech.phase && sendable && (shell ? !!command.trim() : !!text.trim() || !!activeItems.length),
   );
@@ -442,7 +444,10 @@
       sending = false;
       progress = "";
     };
+    let released = false;
     const clear = () => {
+      if (released) return;
+      released = true;
       origin.text = "";
       origin.items = [];
       origin.skills = [];
@@ -550,8 +555,15 @@
           },
           onStarted: first?.onstarted,
           onSubmit: () => {
-            submitted = origin;
+            // The transcript now owns the message. A late response must
+            // never clear the next draft, even when delivery fails.
+            clear();
+            preparingFirst = undefined;
+            sending = false;
             if (first && initial === first) oninitial();
+            void tick().then(() => {
+              if (editor === origin && !fieldDisabled) field?.focus();
+            });
             if (originThread) {
               const listing = originMachine.sessions?.find((s) => s.id === originThread);
               hub.focusThread(originMachine.id, originThread, listing);
@@ -568,7 +580,7 @@
         if (!recovered && editor === origin) error = result;
         return;
       }
-      if (openingDialog) return;
+      if (openingDialog || released) return;
       clear();
       await tick();
       if (editor === origin) field?.focus();
@@ -579,7 +591,7 @@
     } finally {
       sending = false;
       if (first && initial === first) oninitial();
-      submitted = undefined;
+      preparingFirst = undefined;
       controller = undefined;
       progress = "";
     }
@@ -783,11 +795,11 @@
     {shell}
     accepts={!disabled && !shell}
     onfiles={(files) => tray?.add(files)}
-    onsubmit={() => void send()}
+    onsubmit={() => canSend && void send()}
   >
     <Attachments
       bind:this={tray}
-      bind:items={() => (submitted === editor ? [] : items), (next) => (items = next)}
+      bind:items={() => (preparingFirst === editor ? [] : items), (next) => (items = next)}
       bind:text
       bind:pathing
       machine={machine.label}
@@ -819,13 +831,15 @@
                 style="caret-color: var(--text)"
                 describedby={prediction ? "composer-prediction" : undefined}
                 keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
-                bind:value={() => (submitted === editor ? "" : text), (value) => (text = value)}
+                bind:value={
+                  () => (preparingFirst === editor ? "" : text), (value) => (text = value)
+                }
                 bind:composing
                 bind:items
                 {skills}
                 onselection={recordSelection}
                 {onkeydown}
-                {disabled}
+                disabled={fieldDisabled}
                 placeholder={shell
                   ? `Shell command on ${machine.label}`
                   : prediction

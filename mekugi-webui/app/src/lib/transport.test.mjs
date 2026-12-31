@@ -450,6 +450,65 @@ test("prompt replay ends on thread eviction or physical channel replacement", as
   connector.close();
 });
 
+test("a silent thread sync retires a stalled socket without replaying a reply", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  globalThis.WebSocket = FakeSocket;
+  const connector = new Connector("https://box.example", "token-1");
+  const states = [];
+  FakeSocket.onSend = (socket, message) => {
+    if (message.method === "initialize") socket.reply(message, initResponse);
+  };
+  const stop = connector.connect((state) => states.push(state));
+  try {
+    await flush();
+    const socket = FakeSocket.instances.at(-1);
+    const params = { threadId: "t1", input: [{ type: "text", text: "hi", text_elements: [] }] };
+    const reply = assert.rejects(connector.request("turn/start", params), { kind: "unknown" });
+    const sync = assert.rejects(connector.request("thread/list", {}), { kind: "network" });
+    await flush();
+    t.mock.timers.tick(15_000);
+    await flush();
+    assert.equal(states.at(-1), "lost");
+    await Promise.all([reply, sync]);
+    t.mock.timers.tick(1000);
+    await flush();
+    assert.equal(states.at(-1), "open");
+    const fresh = FakeSocket.instances.at(-1);
+    assert.notEqual(fresh, socket);
+    assert.ok(!fresh.sent.some((frame) => frame.method === "turn/start"));
+    const retry = connector.request("turn/start", params);
+    await flush();
+    fresh.reply(fresh.sent.at(-1), { turn: { id: "retry" } });
+    assert.equal((await retry).turn.id, "retry");
+  } finally {
+    stop();
+    connector.close();
+  }
+});
+
+test("a slow thread sync does not disconnect a responsive channel", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  globalThis.WebSocket = FakeSocket;
+  const connector = new Connector("https://box.example", "token-1");
+  FakeSocket.onSend = (socket, message) => {
+    if (message.method === "initialize") socket.reply(message, initResponse);
+  };
+  try {
+    const sync = connector.request("thread/list", {});
+    await flush();
+    const socket = FakeSocket.instances.at(-1);
+    const reply = connector.request("turn/start", { threadId: "t1", input: [] });
+    await flush();
+    socket.reply(socket.sent.at(-1), { turn: { id: "ok" } });
+    await reply;
+    t.mock.timers.tick(15_000);
+    await assert.rejects(sync);
+    assert.equal(socket.readyState, FakeSocket.OPEN);
+  } finally {
+    connector.close();
+  }
+});
+
 test("server restart resumes on fresh initialization or stops after three unavailable replies", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   globalThis.WebSocket = FakeSocket;
