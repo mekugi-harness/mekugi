@@ -73,7 +73,7 @@ fn resolve_sandbox_permissions(
 ) -> Result<SandboxPermissions, FunctionCallError> {
     if justification.is_some() && sandbox_permissions.is_none() {
         return Err(FunctionCallError::RespondToModel(
-            "`justification` requires an explicit `sandbox_permissions`; use `sandbox_permissions: \"require_escalated\"` for unsandboxed execution, or omit `justification`.".to_string(),
+            "`justification` requires an explicit `sandbox_permissions`; use `sandbox_permissions: \"require_escalated\"` to request approval, or omit `justification`.".to_string(),
         ));
     }
 
