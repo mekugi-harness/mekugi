@@ -243,7 +243,6 @@ async fn plugin_install_writes_remote_plugin_to_cloud_and_cache() -> Result<()> 
         response,
         PluginInstallResponse {
             auth_policy: PluginAuthPolicy::OnUse,
-            apps_needing_auth: Vec::new(),
         }
     );
     wait_for_remote_plugin_request_count(
@@ -1350,7 +1349,6 @@ async fn plugin_install_remote_auth_setup_respects_activation_policy(
         response,
         PluginInstallResponse {
             auth_policy: PluginAuthPolicy::OnUse,
-            apps_needing_auth: Vec::new(),
         }
     );
     if expected_auth {

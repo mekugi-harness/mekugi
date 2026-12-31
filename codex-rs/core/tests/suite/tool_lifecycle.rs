@@ -22,7 +22,7 @@ use codex_extension_api::ToolStartInput;
 use codex_features::Feature;
 use codex_login::AuthHeaders;
 use codex_login::CodexAuth;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
+const CODEX_APPS_MCP_SERVER_NAME: &str = "codex_apps";
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::ContentItem;
 use codex_protocol::protocol::EventMsg;

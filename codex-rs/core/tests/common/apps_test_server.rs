@@ -78,7 +78,8 @@ impl McpServerContributor<Config> for HostedMessagingServer {
         _context: McpServerContributionContext<'a, Config>,
     ) -> ExtensionFuture<'a, Vec<McpServerContribution>> {
         Box::pin(async move {
-            vec![McpServerContribution::HostedApps {
+            vec![McpServerContribution::Set {
+                name: "codex_apps".to_string(),
                 config: Box::new(
                     serde_json::from_value(json!({
                         "url": self.0,
@@ -87,7 +88,6 @@ impl McpServerContributor<Config> for HostedMessagingServer {
                     }))
                     .expect("host-owned messaging MCP config"),
                 ),
-                protocol_mode: None,
             }]
         })
     }

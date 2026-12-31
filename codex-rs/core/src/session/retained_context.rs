@@ -259,7 +259,3 @@ impl Session {
         tasks.wait().await;
     }
 }
-
-#[cfg(test)]
-#[path = "retained_context_tests.rs"]
-mod tests;

@@ -1395,48 +1395,43 @@ mod tests {
     }
 
     #[test]
-    fn codex_apps_connector_metadata_is_preserved() {
-        let tool = tool_with_connector_meta();
+    fn regular_tool_info_preserves_legacy_and_scoped_cache_shape() {
+        let tool = RmcpTool::new(
+            "capture_file_upload",
+            "test tool",
+            Arc::new(JsonObject::default()),
+        );
         let expected_tool = tool.clone();
 
-        let tool_info = codex_apps_tool_info_from_listed_tool(
-            CODEX_APPS_MCP_SERVER_NAME,
-            /*server_instructions*/ None,
-            ToolWithConnectorId {
-                tool,
-                connector_id: Some("connector_gmail".to_string()),
-                connector_name: Some("Gmail".to_string()),
-                connector_description: Some("Mail connector".to_string()),
-            },
+        let tool_info = regular_mcp_tool_info_from_listed_tool(
+            "example", /*server_instructions*/ None, tool,
         );
 
         let expected = ToolInfo {
-            server_key: McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+            server_key: McpServerKey::unscoped("example"),
             supports_parallel_tool_calls: false,
             server_origin: None,
             callable_name: "capture_file_upload".to_string(),
-            callable_namespace: "codex_apps__gmail".to_string(),
-            namespace_description: Some("Mail connector".to_string()),
+            callable_namespace: "example".to_string(),
+            namespace_description: None,
             tool: expected_tool,
             openai_file_input_optional_fields: HashMap::new(),
-            connector_id: Some("connector_gmail".to_string()),
-            connector_name: Some("Gmail".to_string()),
+            connector_id: None,
+            connector_name: None,
             plugin_display_names: Vec::new(),
         };
         assert_eq!(tool_info, expected);
 
-        // Persisted ToolInfo values predate environment-scoped identities. Keep
-        // their field names readable and preserve the flat shape when rewriting.
         let mut cached = serde_json::json!({
-            "server_name": CODEX_APPS_MCP_SERVER_NAME,
+            "server_name": "example",
             "supports_parallel_tool_calls": false,
             "server_origin": null,
             "tool_name": "capture_file_upload",
-            "tool_namespace": "codex_apps__gmail",
-            "namespace_description": "Mail connector",
+            "tool_namespace": "example",
+            "namespace_description": null,
             "tool": expected.tool,
-            "connector_id": "connector_gmail",
-            "connector_name": "Gmail",
+            "connector_id": null,
+            "connector_name": null,
             "plugin_display_names": [],
         });
         assert_eq!(
@@ -1450,7 +1445,7 @@ mod tests {
 
         cached["scoped_environment_id"] = serde_json::json!("executor-1");
         let scoped = ToolInfo {
-            server_key: McpServerKey::in_environment("executor-1", CODEX_APPS_MCP_SERVER_NAME),
+            server_key: McpServerKey::in_environment("executor-1", "example"),
             ..expected
         };
         assert_eq!(

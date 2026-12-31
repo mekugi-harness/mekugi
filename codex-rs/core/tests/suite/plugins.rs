@@ -15,7 +15,7 @@ use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
 use codex_login::CodexAuth;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
+const CODEX_APPS_MCP_SERVER_NAME: &str = "codex_apps";
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_plugin::PluginId;
 use codex_protocol::auth::AuthMode;
@@ -775,7 +775,6 @@ async fn legacy_plugin_skill_prompt_remains_complete() -> Result<()> {
 }
 
 #[test_case("sites", None, true, true, (true, false); "sites enabled remote supersedes bundled")]
-#[test_case("sites", Some("tpp"), true, true, (true, false); "sites configured work sku")]
 #[test_case("sites", None, false, true, (false, false); "sites disabled remote does not reactivate bundled")]
 #[test_case("sites", None, true, false, (false, true); "sites missing remote bundle preserves bundled")]
 #[test_case("visualize", None, true, true, (true, false); "visualize enabled remote supersedes bundled")]
@@ -857,14 +856,12 @@ enabled = true
     }
 
     let chatgpt_base_url = server.uri();
-    let product_sku = product_sku.map(str::to_owned);
     let mut builder = test_codex()
         .with_home(codex_home)
         .with_extensions(skills_extensions())
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
             config.chatgpt_base_url = chatgpt_base_url;
-            config.apps_mcp_product_sku = product_sku;
         });
     let test = builder.build_with_auto_env(&server).await?;
 

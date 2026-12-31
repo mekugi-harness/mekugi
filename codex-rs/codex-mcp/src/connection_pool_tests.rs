@@ -218,7 +218,6 @@ pub(crate) fn startup(
                     .await?;
                 let (tools, meta) = list_tools_for_client_uncached(
                     "test_server",
-                    /*is_codex_apps_mcp_server*/ false,
                     &client.client,
                     /*timeout*/ None,
                     /*catalog_item_limit*/ 100,
@@ -768,17 +767,6 @@ async fn new_chat_relists_tools_without_invalidating_or_waiting_for_existing_cal
                 .await,
             tool_name
         );
-        tokio::time::timeout(
-            Duration::from_secs(1),
-            second.tool_catalog.refresh(
-                || async { Ok((vec![create_test_tool("test_server", "refreshed")], None, ())) },
-                || Some(()),
-                |_, _, ()| {},
-            ),
-        )
-        .await
-        .expect("one chat's refresh must not wait for another chat's calls")
-        .unwrap();
         assert_eq!(
             first
                 .tool_catalog

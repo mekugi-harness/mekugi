@@ -2,7 +2,6 @@ use codex_mcp::McpServerKey;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::McpPluginAttribution;
 use codex_mcp::McpServerRegistration;
 use codex_mcp::ResolvedMcpCatalog;
@@ -246,7 +245,7 @@ async fn excludes_model_hidden_and_removed_apps_tools() {
     );
     let visible_app_tool = with_visibility(
         make_mcp_tool(
-            CODEX_APPS_MCP_SERVER_NAME,
+            "codex_apps",
             "calendar_read",
             "mcp__codex_apps__calendar",
             "read",
@@ -257,7 +256,7 @@ async fn excludes_model_hidden_and_removed_apps_tools() {
     );
     let hidden_app_tool = with_visibility(
         make_mcp_tool(
-            CODEX_APPS_MCP_SERVER_NAME,
+            "codex_apps",
             "calendar_open",
             "mcp__codex_apps__calendar",
             "open",

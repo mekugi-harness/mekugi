@@ -81,7 +81,6 @@ async fn direct_mutation_initializes_runtime_after_config_reload(
                     response,
                     PluginInstallResponse {
                         auth_policy: PluginAuthPolicy::OnUse,
-                        apps_needing_auth: Vec::new(),
                     }
                 );
                 assert!(cache.join("1.2.3/.codex-plugin/plugin.json").is_file());

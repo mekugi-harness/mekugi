@@ -103,7 +103,6 @@ impl McpConnectionSet {
         Self {
             config: None,
             servers: HashMap::new(),
-            event_stream_connection: None,
             disabled_servers: Vec::new(),
             required_servers: Vec::new(),
             optional_startup_deadline: OnceLock::new(),
@@ -142,7 +141,6 @@ impl McpConnectionSet {
                     identity: None,
                     client,
                     startup_timeout: DEFAULT_STARTUP_TIMEOUT,
-                    initialized_apps: None,
                     startup_trigger: None,
                     legacy_fallback: None,
                     _diagnostics_guard: LIVE_CONNECTIONS.track(),
@@ -400,23 +398,6 @@ impl InProcessTransportFactory for MutableToolsTransportFactory {
     }
 }
 
-pub(crate) async fn create_test_apps_client(
-    tool: Tool,
-    list_started: Option<Arc<Notify>>,
-    release_list: Option<Arc<Notify>>,
-    list_requests: Arc<AtomicUsize>,
-) -> anyhow::Result<Arc<RmcpClient>> {
-    let client = RmcpClient::new_in_process_client(Arc::new(RefreshTestTransportFactory {
-        tool,
-        list_started,
-        release_list,
-        next_cursor: None,
-        list_requests,
-    }))
-    .await?;
-    Ok(Arc::new(client))
-}
-
 struct DisconnectingToolsTransportFactory {
     server: MutableToolsServer,
     disconnect: CancellationToken,
@@ -474,7 +455,6 @@ async fn legacy_tool_catalog_rejects_repeated_pagination_cursor() -> anyhow::Res
 
     let error = list_tools_for_client_uncached(
         "legacy",
-        /*is_codex_apps_mcp_server*/ false,
         &client,
         Some(Duration::from_secs(5)),
         crate::pagination::MAX_MCP_CATALOG_ITEMS,
@@ -601,47 +581,13 @@ pub(crate) async fn create_ready_async_managed_client(tools: Vec<ToolInfo>) -> A
         ))
         .boxed()
         .shared(),
-        is_codex_apps_mcp_server: false,
         server_capabilities: Arc::new(std::sync::Mutex::new(None)),
         cached_server_info: None,
         tool_catalog_cache_context: None,
         startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         connection_slot: None,
-        startup_reconnect: None,
         cancel_token: CancellationToken::new(),
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn stalled_apps_client_publication_expires_at_the_configured_startup_timeout() {
-    let mut manager = McpConnectionSet::empty(/*prefix_mcp_tool_names*/ false);
-    let mut client = create_ready_async_managed_client(Vec::new()).await;
-    client.client = futures::future::pending().boxed().shared();
-    client.startup_complete.store(false, Ordering::Release);
-    manager.insert_test_client(CODEX_APPS_MCP_SERVER_NAME, client);
-    let view = manager
-        .servers
-        .get_mut(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-        .unwrap();
-    let connection = Arc::get_mut(&mut view.connection).unwrap();
-    let (_publisher, initialized) = watch::channel(None);
-    connection.initialized_apps = Some(initialized);
-    connection.startup_timeout = Duration::from_secs(/*secs*/ 2);
-
-    let mut borrow = Box::pin(connection.initialized_apps_client());
-    assert!(futures::poll!(&mut borrow).is_pending());
-    tokio::time::advance(Duration::from_secs(/*secs*/ 1)).await;
-    assert!(futures::poll!(&mut borrow).is_pending());
-    tokio::time::advance(Duration::from_secs(/*secs*/ 1)).await;
-    let std::task::Poll::Ready(Err(error)) = futures::poll!(&mut borrow) else {
-        panic!(
-            "expected the early borrow to expire while startup and publication were still pending"
-        );
-    };
-    assert_eq!(
-        error.to_string(),
-        "timed out waiting for the initialized Apps client"
-    );
 }
 
 #[tokio::test]
@@ -820,95 +766,16 @@ fn create_gated_async_managed_client(
         AsyncManagedClient {
             ema_authority: None,
             client,
-            is_codex_apps_mcp_server: false,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
             cached_server_info: None,
             tool_catalog_cache_context: None,
             startup_complete,
             connection_slot: None,
-            startup_reconnect: None,
             cancel_token: CancellationToken::new(),
         },
         started_rx,
         release_tx,
     )
-}
-
-pub(crate) async fn create_test_manager_with_ready_apps_client(
-    tool_name: &str,
-    list_started: Option<Arc<Notify>>,
-    release_list: Option<Arc<Notify>>,
-) -> anyhow::Result<Arc<McpConnectionSet>> {
-    let tool = create_test_tool(CODEX_APPS_MCP_SERVER_NAME, tool_name);
-    let client = create_test_apps_client(
-        tool.tool.clone(),
-        list_started,
-        release_list,
-        Arc::default(),
-    )
-    .await?;
-    client
-        .initialize(
-            InitializeRequestParams::new(
-                ClientCapabilities::default(),
-                Implementation::new("codex-test", "0.0.0-test"),
-            )
-            .with_protocol_version(ProtocolVersion::V_2025_06_18),
-            Some(Duration::from_secs(5)),
-            Box::new(|_, _| async { Err(anyhow!("unexpected elicitation")) }.boxed()),
-        )
-        .await?;
-
-    let managed_client = ManagedClient {
-        connection_sharing: Default::default(),
-        shared_elicitation: None,
-        _auth_change_notifications: None,
-        client,
-        server_info: create_test_server_info("Codex Apps"),
-        tool_catalog: Arc::new(ClientToolCatalog::new(vec![tool], /*meta*/ None)),
-        tool_timeout: Some(Duration::from_secs(5)),
-        server_instructions: None,
-        server_supports_sandbox_state_meta_capability: false,
-    };
-    let approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-    let permission_profile = Constrained::allow_any(PermissionProfile::default());
-    let mut manager = McpConnectionSet::new_uninitialized(
-        &approval_policy,
-        &permission_profile,
-        /*prefix_mcp_tool_names*/ true,
-    );
-    manager.insert_test_client(
-        CODEX_APPS_MCP_SERVER_NAME.to_string(),
-        AsyncManagedClient {
-            ema_authority: None,
-            client: futures::future::ready::<Result<ManagedClient, StartupOutcomeError>>(Ok(
-                managed_client,
-            ))
-            .boxed()
-            .shared(),
-            is_codex_apps_mcp_server: true,
-            server_capabilities: Arc::new(std::sync::Mutex::new(None)),
-            cached_server_info: Some(create_test_server_info("Codex Apps")),
-            tool_catalog_cache_context: None,
-            startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            connection_slot: None,
-            startup_reconnect: None,
-            cancel_token: CancellationToken::new(),
-        },
-    );
-    manager.set_test_server_metadata(
-        CODEX_APPS_MCP_SERVER_NAME,
-        McpServerMetadata {
-            environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
-            server_key: McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
-            pollutes_memory: false,
-            origin: None,
-            supports_parallel_tool_calls: false,
-            default_tools_approval_mode: None,
-            tool_approval_modes: HashMap::new(),
-        },
-    );
-    Ok(Arc::new(manager))
 }
 
 fn model_tool_names(tools: &[ToolInfo]) -> HashSet<ToolName> {
@@ -2075,154 +1942,6 @@ fn filter_tools_applies_per_server_filters() {
     assert_eq!(filtered[0].callable_name, "tool_a");
 }
 
-#[tokio::test]
-async fn hosted_apps_protocol_mode_is_independent_of_generic_mode() -> anyhow::Result<()> {
-    let codex_home = tempdir()?;
-    let server_config: McpServerConfig =
-        serde_json::from_value(serde_json::json!({ "url": "http://127.0.0.1:1/ps/mcp" }))?;
-
-    for (generic_mode, hosted_mode) in [
-        (
-            crate::McpProtocolMode::Legacy,
-            crate::McpProtocolMode::V20260728,
-        ),
-        (
-            crate::McpProtocolMode::V20260728,
-            crate::McpProtocolMode::Legacy,
-        ),
-    ] {
-        let mut config = crate::mcp::tests::test_mcp_config(codex_home.path().to_path_buf());
-        config.client.protocol_mode = generic_mode;
-        config.host_owned_apps_protocol_mode = hosted_mode;
-        let mut catalog = crate::ResolvedMcpCatalog::builder();
-        catalog.register(crate::McpServerRegistration::from_hosted_apps(
-            "test-host",
-            /*contribution_order*/ 0,
-            server_config.clone(),
-        ));
-        catalog.register(crate::McpServerRegistration::from_config(
-            "third_party".to_string(),
-            server_config.clone(),
-        ));
-        config.mcp_server_catalog = catalog.build();
-
-        let startup_cancellation_token = CancellationToken::new();
-        startup_cancellation_token.cancel();
-        let manager = McpConnectionSet::new(
-            /*ema_auth*/ None,
-            /*existing_ema*/ None,
-            /*previous*/ None,
-            McpPublicationGate::already_published(),
-            McpRuntimeInput {
-                runtime_auth: None,
-                startup_policy: McpStartupPolicy::Eager,
-                config: Arc::new(config),
-                plugins_available: false,
-                ready_selected_capability_roots: Vec::new(),
-                mcp_servers: HashMap::from([
-                    (
-                        McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
-                        EffectiveMcpServer::from_host_config(server_config.clone()),
-                    ),
-                    (
-                        McpServerKey::unscoped("third_party"),
-                        EffectiveMcpServer::from_host_config(server_config.clone()),
-                    ),
-                ]),
-                submit_id: "protocol-mode-scope".to_string(),
-                tx_event: None,
-                startup_cancellation_token,
-                runtime_context: McpRuntimeContext::new(
-                    Arc::new(environment_manager_without_environments()),
-                    codex_home.path().to_path_buf(),
-                ),
-                tool_catalog_cache: McpToolCatalogCache::default(),
-                client_mcp_extensions: ClientMcpExtensions::default(),
-                auth: None,
-                auth_manager: None,
-                elicitation_reviewer: None,
-                elicitation_lifecycle: None,
-            },
-            ElicitationRequestRouter::default(),
-        )
-        .await;
-
-        assert_eq!(
-            manager.servers[&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME)].protocol_mode,
-            hosted_mode
-        );
-        assert_eq!(
-            manager.servers[&McpServerKey::unscoped("third_party")].protocol_mode,
-            generic_mode
-        );
-        assert_eq!(
-            manager
-                .event_stream_connection
-                .as_ref()
-                .expect("hosted Apps event stream")
-                .protocol_mode,
-            hosted_mode
-        );
-    }
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn resource_template_listings_skip_only_hosted_apps() -> anyhow::Result<()> {
-    let codex_home = tempfile::TempDir::new()?;
-    let name = CODEX_APPS_MCP_SERVER_NAME;
-    let mut manager = create_test_manager_with_ready_apps_client(
-        "test", /*list_started*/ None, /*release_list*/ None,
-    )
-    .await?;
-    let server = reusable_server_config("http://localhost/mcp");
-    let template = ResourceTemplate::new("test://{id}", "test-template");
-    for (registration, expected) in [
-        (
-            crate::McpServerRegistration::from_hosted_apps(
-                "host",
-                /*contribution_order*/ 0,
-                server.clone(),
-            ),
-            Vec::new(),
-        ),
-        (
-            crate::McpServerRegistration::from_extension(
-                name.to_string(),
-                "extension",
-                /*contribution_order*/ 0,
-                server,
-            ),
-            vec![template],
-        ),
-    ] {
-        let mut config = crate::mcp::tests::test_mcp_config(codex_home.path().into());
-        let mut catalog = crate::ResolvedMcpCatalog::builder();
-        catalog.register(registration);
-        config.mcp_server_catalog = catalog.build();
-        let config = Arc::new(config);
-        Arc::get_mut(&mut manager).expect("unbound manager").config = Some(Arc::clone(&config));
-
-        let binding = manager
-            .capture_binding_with_metadata(
-                config,
-                /*plugins_available*/ false,
-                &[],
-                &HashSet::new(),
-            )
-            .await;
-        assert_eq!(
-            binding
-                .list_resource_templates(&McpServerKey::unscoped(name), /*params*/ None)
-                .await?
-                .resource_templates,
-            expected
-        );
-    }
-    Ok(())
-}
-
 #[tokio::test(start_paused = true)]
 async fn tool_catalog_cache_sanitizes_tools_and_tracks_environment_generation() {
     let cache = McpToolCatalogCache::default();
@@ -2409,17 +2128,15 @@ async fn list_available_server_infos_uses_cache_while_client_is_pending() {
     );
     let server_info = create_test_server_info("Codex Apps");
     manager.insert_test_client(
-        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        "example".to_string(),
         AsyncManagedClient {
             ema_authority: None,
             client: pending_client,
-            is_codex_apps_mcp_server: true,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
             cached_server_info: Some(server_info.clone()),
             tool_catalog_cache_context: None,
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             connection_slot: None,
-            startup_reconnect: None,
             cancel_token: CancellationToken::new(),
         },
     );
@@ -2431,7 +2148,7 @@ async fn list_available_server_infos_uses_cache_while_client_is_pending() {
     .await;
     let server_infos = timeout_result.expect("server info lookup should not block on startup");
     assert_eq!(
-        server_infos.get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME)),
+        server_infos.get(&McpServerKey::unscoped("example")),
         Some(&server_info)
     );
 }
@@ -2505,13 +2222,11 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
                 client: futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
                     .boxed()
                     .shared(),
-                is_codex_apps_mcp_server: false,
                 server_capabilities: Arc::new(std::sync::Mutex::new(None)),
                 cached_server_info: None,
                 tool_catalog_cache_context: None,
                 startup_complete: Arc::new(AtomicBool::new(false)),
                 connection_slot: None,
-                startup_reconnect: None,
                 cancel_token: CancellationToken::new(),
             },
         );
@@ -2786,13 +2501,11 @@ async fn capture_binding_shares_optional_startup_grace_across_connection_sets() 
                 client: futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
                     .boxed()
                     .shared(),
-                is_codex_apps_mcp_server: false,
                 server_capabilities: Arc::new(std::sync::Mutex::new(None)),
                 cached_server_info: None,
                 tool_catalog_cache_context: Some(cache_context.clone()),
                 startup_complete: Arc::new(AtomicBool::new(false)),
                 connection_slot: None,
-                startup_reconnect: None,
                 cancel_token: CancellationToken::new(),
             },
         );
@@ -3345,17 +3058,15 @@ async fn list_all_tools_blocks_while_client_is_pending_without_cached_tools() {
         /*prefix_mcp_tool_names*/ true,
     );
     manager.insert_test_client(
-        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        "example".to_string(),
         AsyncManagedClient {
             ema_authority: None,
             client: pending_client,
-            is_codex_apps_mcp_server: true,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
             cached_server_info: None,
             tool_catalog_cache_context: None,
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             connection_slot: None,
-            startup_reconnect: None,
             cancel_token: CancellationToken::new(),
         },
     );
@@ -3404,17 +3115,15 @@ async fn shutdown_cancels_pending_tool_listing() {
         /*prefix_mcp_tool_names*/ true,
     );
     manager.insert_test_client(
-        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        "example".to_string(),
         AsyncManagedClient {
             ema_authority: None,
             client: pending_client,
-            is_codex_apps_mcp_server: true,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
             cached_server_info: None,
             tool_catalog_cache_context: None,
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             connection_slot: None,
-            startup_reconnect: None,
             cancel_token,
         },
     );
@@ -3452,17 +3161,15 @@ async fn shutdown_continues_after_caller_is_aborted() {
         /*prefix_mcp_tool_names*/ true,
     );
     manager.insert_test_client(
-        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        "example".to_string(),
         AsyncManagedClient {
             ema_authority: None,
             client: blocking_client,
-            is_codex_apps_mcp_server: true,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
             cached_server_info: None,
             tool_catalog_cache_context: None,
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             connection_slot: None,
-            startup_reconnect: None,
             cancel_token: CancellationToken::new(),
         },
     );
@@ -3524,11 +3231,7 @@ async fn list_all_tools_adds_server_metadata_to_tools() {
 
 #[test]
 fn server_metadata_preserves_tool_approval_policy() {
-    let mut config = crate::codex_apps_mcp_server_config(
-        "https://docs.example",
-        /*apps_mcp_product_sku*/ None,
-        /*originator*/ None,
-    );
+    let mut config = reusable_server_config("https://docs.example/mcp");
     config.environment_id = "remote".to_string();
     config.default_tools_approval_mode = Some(AppToolApproval::Prompt);
     config.tools.insert(
@@ -3566,11 +3269,7 @@ fn hosted_actor_credentials_are_only_available_to_host_owned_mcp_servers() {
     );
     let hosted_auth = CodexAuth::Headers(AuthHeaders::new(actor_headers));
     let provider = codex_model_provider::auth_provider_from_auth(&hosted_auth);
-    let mut local_config = crate::codex_apps_mcp_server_config(
-        "https://chatgpt.com",
-        /*apps_mcp_product_sku*/ None,
-        /*originator*/ None,
-    );
+    let mut local_config = reusable_server_config("https://chatgpt.com/mcp");
     local_config.auth = McpServerAuth::ChatGpt;
 
     let local_server = EffectiveMcpServer::from_host_config(local_config.clone());
@@ -3593,75 +3292,6 @@ fn hosted_actor_credentials_are_only_available_to_host_owned_mcp_servers() {
         chatgpt_auth_provider_for_server(&remote_server, Some(provider)).is_none(),
         "customer-owned executors must never receive hosted actor credentials"
     );
-}
-
-#[test]
-fn gov_codex_apps_retain_local_chatgpt_auth_provider() -> anyhow::Result<()> {
-    let codex_home = tempdir()?;
-    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing();
-    let provider = codex_model_provider::auth_provider_from_auth(&auth);
-    let mut config = crate::mcp::tests::test_mcp_config(codex_home.path().to_path_buf());
-    config.client.chatgpt_base_url = "https://gov.chatgpt.com/backend-api/".to_string();
-    config.apps_enabled = true;
-
-    let local_config = crate::codex_apps_mcp_server_config(
-        &config.client.chatgpt_base_url,
-        /*apps_mcp_product_sku*/ None,
-        /*originator*/ None,
-    );
-    let mut remote_config = local_config.clone();
-    remote_config.environment_id = "customer-executor".to_string();
-    let mut custom_oauth = local_config.clone();
-    custom_oauth.auth = McpServerAuth::OAuth;
-
-    let mut catalog = crate::ResolvedMcpCatalog::builder();
-    catalog.register(crate::McpServerRegistration::from_hosted_apps(
-        "test-host",
-        /*contribution_order*/ 0,
-        local_config,
-    ));
-    catalog.register(crate::McpServerRegistration::from_config(
-        "custom-oauth".to_string(),
-        custom_oauth,
-    ));
-    catalog.register(crate::McpServerRegistration::from_config(
-        "remote-gov".to_string(),
-        remote_config,
-    ));
-    config.mcp_server_catalog = catalog.build();
-
-    let servers = crate::effective_mcp_servers(&config, Some(&auth));
-    let local = &servers[&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME)];
-    assert_eq!(local.config().auth, McpServerAuth::ChatGpt);
-    let retained = chatgpt_auth_provider_for_server(local, Some(Arc::clone(&provider)))
-        .expect("local Gov Apps must retain ChatGPT authentication");
-    assert!(
-        Arc::ptr_eq(&provider, &retained),
-        "server selection must preserve the supplied provider"
-    );
-
-    assert_eq!(
-        servers[&McpServerKey::unscoped("custom-oauth")]
-            .config()
-            .auth,
-        McpServerAuth::OAuth
-    );
-    assert_eq!(
-        servers[&McpServerKey::unscoped("remote-gov")].config().auth,
-        McpServerAuth::ChatGpt
-    );
-    for name in ["custom-oauth", "remote-gov"] {
-        assert!(
-            chatgpt_auth_provider_for_server(
-                &servers[&McpServerKey::unscoped(name)],
-                Some(Arc::clone(&provider))
-            )
-            .is_none(),
-            "{name} must not receive the host ChatGPT provider"
-        );
-    }
-
-    Ok(())
 }
 
 #[tokio::test]
@@ -4370,7 +4000,6 @@ async fn manager_with_reusable_ready_server(
                 startup_timeout: config
                     .startup_timeout_sec
                     .unwrap_or(DEFAULT_STARTUP_TIMEOUT),
-                initialized_apps: None,
                 startup_trigger: None,
                 legacy_fallback: None,
                 _diagnostics_guard: LIVE_CONNECTIONS.track(),
@@ -4512,7 +4141,6 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         .await?;
     let (initial_tools, initial_meta) = list_tools_for_client_uncached(
         "docs",
-        /*is_codex_apps_mcp_server*/ false,
         &client,
         /*timeout*/ None,
         crate::pagination::MAX_MCP_CATALOG_ITEMS,
@@ -4552,19 +4180,16 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
                 client: AsyncManagedClient {
                     ema_authority: None,
                     client: futures::future::ready(Ok(managed_client)).boxed().shared(),
-                    is_codex_apps_mcp_server: false,
                     server_capabilities: Arc::new(std::sync::Mutex::new(None)),
                     cached_server_info: None,
                     tool_catalog_cache_context: None,
                     startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
                     connection_slot: None,
-                    startup_reconnect: None,
                     cancel_token: CancellationToken::new(),
                 },
                 startup_timeout: config
                     .startup_timeout_sec
                     .unwrap_or(DEFAULT_STARTUP_TIMEOUT),
-                initialized_apps: None,
                 startup_trigger: None,
                 legacy_fallback: None,
                 _diagnostics_guard: LIVE_CONNECTIONS.track(),
@@ -5379,19 +5004,16 @@ async fn reconciliation_replaces_closed_connections() -> anyhow::Result<()> {
             client: futures::future::ready(Ok(connected_client))
                 .boxed()
                 .shared(),
-            is_codex_apps_mcp_server: false,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
             cached_server_info: None,
             tool_catalog_cache_context: None,
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             connection_slot: None,
-            startup_reconnect: None,
             cancel_token: CancellationToken::new(),
         },
         startup_timeout: config
             .startup_timeout_sec
             .unwrap_or(DEFAULT_STARTUP_TIMEOUT),
-        initialized_apps: None,
         startup_trigger: None,
         legacy_fallback: None,
         _diagnostics_guard: LIVE_CONNECTIONS.track(),

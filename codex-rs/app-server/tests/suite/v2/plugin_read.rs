@@ -906,7 +906,6 @@ async fn plugin_read_includes_share_url_for_admin_disabled_remote_plugin() -> Re
             default_prompt: None,
         })
     );
-    assert_eq!(response.plugin.apps.len(), 0);
     assert_eq!(
         response.plugin.app_templates,
         vec![
@@ -2009,7 +2008,6 @@ async fn plugin_read_describes_uninstalled_git_source_without_cloning() -> Resul
     );
     assert!(!response.plugin.summary.installed);
     assert!(response.plugin.skills.is_empty());
-    assert!(response.plugin.apps.is_empty());
     assert!(response.plugin.mcp_servers.is_empty());
     assert!(
         !codex_home

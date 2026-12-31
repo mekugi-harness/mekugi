@@ -3715,11 +3715,12 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
 
 #[tokio::test]
 async fn gemini_web_mcp_approval_skips_guardian_auto_review() {
-    let server = MockServer::start().await;
-    let (session, mut turn) = guardian_test_session_and_turn(&server).await;
+    let server = wiremock::MockServer::start().await;
+    let (session, turn) = guardian_test_session_and_turn(&server).await;
     let mut config = (*turn.config).clone();
     config.model_provider_id = codex_model_provider_info::GEMINI_WEB_PROVIDER_ID.to_string();
     config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+    let mut turn = Arc::try_unwrap(turn).ok().expect("unique test turn");
     turn.config = Arc::new(config);
     let mut context = GuardianReviewContext::from(Arc::new(turn));
     context.approvals_reviewer = ApprovalsReviewer::AutoReview;

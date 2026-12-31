@@ -1,7 +1,5 @@
-use super::account::McpToolAccountError;
 use super::*;
 use crate::config::ConfigBuilder;
-use crate::config::ManagedFeatures;
 use crate::environment_selection::EnvironmentConfigOrigin;
 use crate::environment_selection::TurnEnvironmentState;
 use crate::session::step_context::StepContext;
@@ -19,14 +17,11 @@ use crate::tools::hook_names::HookToolName;
 use crate::turn_metadata::ExecutionMetadata;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::config_toml::ConfigToml;
-use codex_config::types::AppConfig;
 use codex_config::types::AppToolConfig;
-use codex_config::types::AppToolsConfig;
 use codex_config::types::ApprovalsReviewer;
 use codex_config::types::AppsConfigToml;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerToolConfig;
-use codex_features::Features;
 use codex_hooks::HooksConfig;
 use codex_mcp::McpServerKey;
 use codex_model_provider::create_model_provider;
@@ -156,13 +151,11 @@ fn approval_metadata(
         link_id: None,
         connector_name: connector_name.map(str::to_string),
         connector_description: connector_description.map(str::to_string),
-        connected_account_email: None,
         plugin_id: None,
         tool_title: tool_title.map(str::to_string),
         tool_description: tool_description.map(str::to_string),
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     }
 }
@@ -176,97 +169,6 @@ fn thread_permission_source(turn_context: &TurnContext) -> McpPermissionSource<'
         profile: turn_context.config.permissions.permission_profile(),
         host_cwd: &turn_context.config.cwd,
     }
-}
-
-#[test_case::test_case(false, None, Ok(Some("default_link")); "catalog_account")]
-#[test_case::test_case(true, None, Err(McpToolAccountError::InvalidSelector); "required_selector_omitted")]
-#[test_case::test_case(true, Some(serde_json::json!(null)), Err(McpToolAccountError::InvalidSelector); "null_selector")]
-#[test_case::test_case(true, Some(serde_json::json!(42)), Err(McpToolAccountError::InvalidSelector); "invalid_selector")]
-#[test_case::test_case(true, Some(serde_json::json!(" ")), Err(McpToolAccountError::InvalidSelector); "empty_selector")]
-#[test_case::test_case(true, Some(serde_json::json!(" selected_link ")), Ok(Some(" selected_link ")); "opaque_selector")]
-#[test_case::test_case(false, Some(serde_json::json!("selected_link")), Ok(Some("default_link")); "unrelated_link_argument")]
-fn mcp_tool_metadata_resolves_advertised_account_selector(
-    requires_explicit_link_id: bool,
-    selected_link: Option<JsonValue>,
-    expected: Result<Option<&str>, McpToolAccountError>,
-) {
-    let tool_info = serde_json::from_value(serde_json::json!({
-        "server_name": CODEX_APPS_MCP_SERVER_NAME,
-        "tool_name": "events/create",
-        "tool_namespace": "calendar",
-        "connector_id": "calendar",
-        "tool": {
-            "name": "calendar/events/create",
-            "inputSchema": {},
-            "_meta": {
-                "link_id": "default_link",
-                "_codex_apps": {
-                    "requires_explicit_link_id": requires_explicit_link_id,
-                },
-            },
-        },
-    }))
-    .expect("tool info");
-    let arguments = selected_link.map(|link_id| serde_json::json!({ "link_id": link_id }));
-    assert_eq!(
-        mcp_tool_metadata(&tool_info, /*plugin_id*/ None, arguments.as_ref())
-            .map(|metadata| metadata.link_id),
-        expected.map(|link_id| link_id.map(str::to_owned)),
-    );
-}
-
-#[test_case::test_case(None, Ok(None); "no_tool_metadata_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({})), Ok(None); "no_apps_metadata_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "_codex_apps": {} })), Ok(None); "missing_selector_flag_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "_codex_apps": { "requires_explicit_link_id": false } })), Ok(None); "false_selector_flag_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "_codex_apps": { "requires_explicit_link_id": null } })), Ok(None); "null_selector_flag_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "_codex_apps": { "requires_explicit_link_id": "true" } })), Ok(None); "string_true_does_not_require_selector")]
-#[test_case::test_case(Some(serde_json::json!({ "_codex_apps": { "requires_explicit_link_id": 1 } })), Ok(None); "numeric_one_does_not_require_selector")]
-#[test_case::test_case(Some(serde_json::json!({ "_codex_apps": [] })), Ok(None); "malformed_apps_metadata_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "link_id": null })), Ok(None); "null_catalog_link_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "link_id": 42, "_codex_apps": { "requires_explicit_link_id": false } })), Ok(None); "invalid_optional_catalog_link_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "link_id": " ", "_codex_apps": { "requires_explicit_link_id": false } })), Ok(None); "empty_optional_catalog_link_uses_legacy_fallback")]
-#[test_case::test_case(Some(serde_json::json!({ "link_id": "default_link" })), Ok(Some("default_link")); "legacy_catalog_link_needs_no_selector_metadata")]
-fn mcp_tool_metadata_preserves_legacy_account_fallback(
-    meta: Option<JsonValue>,
-    expected: Result<Option<&str>, McpToolAccountError>,
-) {
-    let mut tool = serde_json::json!({ "name": "calendar/events/create", "inputSchema": {} });
-    if let Some(meta) = meta {
-        tool["_meta"] = meta;
-    }
-    let tool_info = serde_json::from_value(serde_json::json!({
-        "server_name": CODEX_APPS_MCP_SERVER_NAME,
-        "tool_name": "events/create",
-        "tool_namespace": "calendar",
-        "connector_id": "calendar",
-        "tool": tool,
-    }))
-    .expect("tool info");
-
-    assert_eq!(
-        mcp_tool_metadata(&tool_info, /*plugin_id*/ None, /*arguments*/ None)
-            .map(|metadata| metadata.link_id),
-        expected.map(|link_id| link_id.map(str::to_owned)),
-    );
-}
-
-#[test_case::test_case(serde_json::json!({}); "no_account_metadata")]
-#[test_case::test_case(serde_json::json!({ "_codex_apps": { "requires_explicit_link_id": true } }); "unrelated_apps_metadata")]
-fn non_apps_tool_does_not_require_account_metadata(meta: JsonValue) {
-    let tool_info = serde_json::from_value(serde_json::json!({
-        "server_name": "custom_server",
-        "tool_name": "events/create",
-        "tool_namespace": "calendar",
-        "tool": { "name": "calendar/events/create", "inputSchema": {}, "_meta": meta },
-    }))
-    .expect("tool info");
-
-    assert_eq!(
-        mcp_tool_metadata(&tool_info, /*plugin_id*/ None, /*arguments*/ None)
-            .map(|metadata| metadata.link_id),
-        Ok(None),
-    );
 }
 
 fn mcp_turn_metadata_context(turn_context: &TurnContext) -> ExecutionMetadata<'_> {
@@ -429,7 +331,7 @@ fn openai_file_params_are_only_honored_for_codex_apps() {
     let params = HashMap::from([("file".to_string(), Vec::new())]);
 
     assert_eq!(
-        openai_file_input_optional_fields_for_server(CODEX_APPS_MCP_SERVER_NAME, &params),
+        openai_file_input_optional_fields_for_server("codex_apps", &params),
         Some(params.clone())
     );
     assert_eq!(
@@ -716,7 +618,7 @@ fn approval_elicitation_request_uses_message_override_and_preserves_tool_params_
     ));
     let question = build_mcp_tool_approval_question(
         "q".to_string(),
-        CODEX_APPS_MCP_SERVER_NAME,
+        "codex_apps",
         "calendar.create_event",
         Some("Calendar"),
         prompt_options(
@@ -726,7 +628,7 @@ fn approval_elicitation_request_uses_message_override_and_preserves_tool_params_
     );
 
     let request = build_mcp_tool_approval_elicitation_request(McpToolApprovalElicitationRequest {
-        server: CODEX_APPS_MCP_SERVER_NAME,
+        server: "codex_apps",
         tool_name: "calendar.create_event",
         metadata: Some(&metadata),
         tool_params: Some(&serde_json::json!({
@@ -832,7 +734,7 @@ fn custom_mcp_tool_question_mentions_server_name() {
 fn codex_apps_tool_question_uses_fallback_app_label() {
     let question = build_mcp_tool_approval_question(
         "q".to_string(),
-        CODEX_APPS_MCP_SERVER_NAME,
+        "codex_apps",
         "run_action",
         /*connector_name*/ None,
         prompt_options(
@@ -851,7 +753,7 @@ fn codex_apps_tool_question_uses_fallback_app_label() {
 fn trusted_codex_apps_tool_question_offers_always_allow() {
     let question = build_mcp_tool_approval_question(
         "q".to_string(),
-        CODEX_APPS_MCP_SERVER_NAME,
+        "codex_apps",
         "run_action",
         Some("Calendar"),
         prompt_options(
@@ -889,7 +791,7 @@ fn trusted_codex_apps_tool_question_offers_always_allow() {
 fn codex_apps_tool_question_without_elicitation_omits_always_allow() {
     let question = build_mcp_tool_approval_question(
         "q".to_string(),
-        CODEX_APPS_MCP_SERVER_NAME,
+        "codex_apps",
         "run_action",
         Some("Calendar"),
         mcp_tool_approval_prompt_options(
@@ -1002,7 +904,7 @@ fn custom_servers_support_session_and_persistent_approval() {
 #[test]
 fn codex_apps_connectors_support_persistent_approval() {
     let invocation = McpInvocation {
-        server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        server: "codex_apps".to_string(),
         environment_id: None,
         tool: "calendar/list_events".to_string(),
         arguments: None,
@@ -1016,7 +918,7 @@ fn codex_apps_connectors_support_persistent_approval() {
     );
     metadata.link_id = Some("link_a".to_string());
     let expected = McpToolApprovalKey {
-        server: McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+        server: McpServerKey::unscoped("codex_apps"),
         plugin_id: None,
         connector_id: Some("calendar".to_string()),
         link_id: Some("link_a".to_string()),
@@ -1143,65 +1045,6 @@ fn truncate_mcp_tool_result_for_event_bounds_large_error() {
 }
 
 #[tokio::test]
-async fn mcp_tool_call_request_meta_attributes_only_repl_calls_to_configured_product() {
-    for (server, connector, configured, expected) in [
-        ("node_repl", None, Some("codex"), Some("codex")),
-        (
-            "codex_apps",
-            Some("connector_openai_browser"),
-            Some("codex"),
-            Some("codex"),
-        ),
-        ("custom_server", None, Some("codex"), None),
-        (
-            "codex_apps",
-            Some("unrelated_connector"),
-            Some("codex"),
-            None,
-        ),
-        (
-            "node_repl",
-            None,
-            Some("private-unrecognized-product"),
-            Some("other"),
-        ),
-        ("node_repl", None, Some(""), None),
-        ("node_repl", None, None, None),
-    ] {
-        let (_, mut turn_context) = make_session_and_context().await;
-        Arc::make_mut(&mut turn_context.config).apps_mcp_product_sku =
-            configured.map(str::to_owned);
-        turn_context
-            .turn_metadata_state
-            .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
-                replacement: Some(HashMap::from([(
-                    "product_sku".to_string(),
-                    "spoofed".to_string(),
-                )])),
-                ..Default::default()
-            });
-        let step_context = StepContext::for_test(Arc::new(turn_context));
-        let metadata = approval_metadata(
-            connector, /*connector_name*/ None, /*connector_description*/ None,
-            /*tool_title*/ None, /*tool_description*/ None,
-        );
-        let meta = build_mcp_tool_call_request_meta(
-            &step_context,
-            server,
-            "call-product",
-            Some(&metadata),
-            /*is_host_owned_apps*/ false,
-        )
-        .expect("request metadata");
-        assert_eq!(
-            meta[crate::X_CODEX_TURN_METADATA_HEADER].get("product_sku"),
-            expected.map(serde_json::Value::from).as_ref(),
-            "{server}, {connector:?}, {configured:?}",
-        );
-    }
-}
-
-#[tokio::test]
 async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
@@ -1226,7 +1069,6 @@ async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
         "custom_server",
         "call-custom",
         /*metadata*/ None,
-        /*is_host_owned_apps*/ false,
     )
     .expect("custom servers should receive turn metadata");
     let turn_metadata = meta
@@ -1282,13 +1124,8 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_a = StepContext::for_test(Arc::clone(&turn_context));
-    let original_meta = build_mcp_tool_call_request_meta(
-        &step_a,
-        "node_repl",
-        "call-a",
-        /*metadata*/ None,
-        /*is_host_owned_apps*/ false,
-    );
+    let original_meta =
+        build_mcp_tool_call_request_meta(&step_a, "node_repl", "call-a", /*metadata*/ None);
     let mut step_b = StepContext::for_test(Arc::clone(&turn_context));
     let settings = Arc::make_mut(&mut Arc::get_mut(&mut step_b).expect("unique step").settings);
     update_selected_settings_for_test(settings, |selected| {
@@ -1310,13 +1147,7 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
     expected["node_repl_auto_review_required"] =
         serde_json::json!(step_b.settings.model_info.node_repl_auto_review_required);
     assert_eq!(
-        build_mcp_tool_call_request_meta(
-            &step_b,
-            "node_repl",
-            "call-b",
-            /*metadata*/ None,
-            /*is_host_owned_apps*/ false
-        ),
+        build_mcp_tool_call_request_meta(&step_b, "node_repl", "call-b", /*metadata*/ None,),
         Some(serde_json::json!({
             "callId": "call-b",
             crate::X_CODEX_TURN_METADATA_HEADER: expected,
@@ -1324,13 +1155,7 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
         })),
     );
     assert_eq!(
-        build_mcp_tool_call_request_meta(
-            &step_a,
-            "node_repl",
-            "call-a",
-            /*metadata*/ None,
-            /*is_host_owned_apps*/ false
-        ),
+        build_mcp_tool_call_request_meta(&step_a, "node_repl", "call-a", /*metadata*/ None,),
         original_meta,
     );
 }
@@ -1369,7 +1194,6 @@ async fn guardian_mcp_tool_call_request_meta_excludes_actor_confirmation_policy(
                     server,
                     "call-guardian",
                     /*metadata*/ None,
-                    /*is_host_owned_apps*/ false
                 ),
                 expected,
                 "{server}: {:?}",
@@ -1393,7 +1217,6 @@ async fn mcp_tool_call_request_meta_includes_turn_started_at_unix_ms() {
         "custom_server",
         "call-custom",
         /*metadata*/ None,
-        /*is_host_owned_apps*/ false,
     )
     .expect("custom servers should receive turn metadata");
     let turn_metadata = meta
@@ -1482,70 +1305,12 @@ async fn plugin_mcp_tool_call_request_meta_includes_plugin_id() {
     metadata.plugin_id = Some("sample@test".to_string());
 
     assert_eq!(
-        build_mcp_tool_call_request_meta(
-            &step_context,
-            "sample",
-            "call-plugin",
-            Some(&metadata),
-            /*is_host_owned_apps*/ false
-        ),
+        build_mcp_tool_call_request_meta(&step_context, "sample", "call-plugin", Some(&metadata),),
         Some(serde_json::json!({
             "callId": "call-plugin",
             crate::X_CODEX_TURN_METADATA_HEADER: expected_turn_metadata,
             MCP_TOOL_PLUGIN_ID_META_KEY: "sample@test",
         }))
-    );
-}
-
-#[test]
-fn mcp_tool_call_item_metadata_only_trusts_codex_apps_identity() {
-    let mut metadata = approval_metadata(
-        Some("asdk_app_0123456789abcdef0123456789abcdef"),
-        Some("Calendar"),
-        /*connector_description*/ None,
-        Some("Create a calendar event"),
-        /*tool_description*/ None,
-    );
-    metadata.link_id = Some("link_fedcba9876543210fedcba9876543210".to_string());
-    metadata.annotations = Some(annotations(
-        Some(false),
-        /*destructive*/ None,
-        /*open_world*/ None,
-    ));
-    metadata.codex_apps_meta = Some(
-        serde_json::json!({
-            "resource_uri": "/asdk_app_0123456789abcdef0123456789abcdef/link_fedcba9876543210fedcba9876543210/create_event",
-        })
-        .as_object()
-        .cloned()
-        .expect("_codex_apps metadata should be an object"),
-    );
-
-    assert_eq!(
-        McpToolCallItemMetadata::from_tool_metadata(CODEX_APPS_MCP_SERVER_NAME, &metadata),
-        McpToolCallItemMetadata {
-            connector_id: Some("asdk_app_0123456789abcdef0123456789abcdef".to_string()),
-            link_id: Some("link_fedcba9876543210fedcba9876543210".to_string()),
-            mcp_app_resource_uri: None,
-            mcp_app_ui: None,
-            app_name: Some("Calendar".to_string()),
-            action_name: Some("create_event".to_string()),
-            plugin_id: None,
-            read_only_hint: Some(false),
-        }
-    );
-    assert_eq!(
-        McpToolCallItemMetadata::from_tool_metadata("custom_server", &metadata),
-        McpToolCallItemMetadata {
-            connector_id: None,
-            link_id: None,
-            mcp_app_resource_uri: None,
-            mcp_app_ui: None,
-            app_name: None,
-            action_name: None,
-            plugin_id: None,
-            read_only_hint: Some(false),
-        }
     );
 }
 
@@ -1558,7 +1323,7 @@ async fn mcp_tool_call_item_includes_app_identity() {
         &turn_context,
         "call-plugin",
         McpInvocation {
-            server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+            server: "codex_apps".to_string(),
             environment_id: None,
             tool: "echo".to_string(),
             arguments: None,
@@ -1599,293 +1364,6 @@ async fn mcp_tool_call_item_includes_app_identity() {
     assert_eq!(item.app_name.as_deref(), Some("Calendar"));
     assert_eq!(item.action_name.as_deref(), Some("create_event"));
     assert_eq!(item.read_only_hint, Some(false));
-}
-
-#[test_case::test_case(false; "user configured Apps name")]
-#[test_case::test_case(true; "host owned Apps")]
-#[tokio::test]
-async fn codex_apps_tool_call_request_meta_includes_turn_metadata_and_codex_apps_meta(
-    is_host_owned_apps: bool,
-) {
-    let (_, turn_context) = make_session_and_context().await;
-    turn_context
-        .turn_metadata_state
-        .set_root_turn_id("causal-root".to_string());
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
-    let metadata = McpToolApprovalMetadata {
-        annotations: None,
-        connector_id: Some("calendar".to_string()),
-        link_id: None,
-        connector_name: Some("Calendar".to_string()),
-        connector_description: Some("Manage events".to_string()),
-        connected_account_email: None,
-        plugin_id: None,
-        tool_title: Some("Create Event".to_string()),
-        tool_description: Some("Create a calendar event.".to_string()),
-        mcp_app_resource_uri: None,
-        mcp_app_ui: None,
-        codex_apps_meta: Some(
-            serde_json::json!({
-                "resource_uri": "connector://calendar/tools/calendar_create_event",
-                "contains_mcp_source": true,
-                "connector_id": "calendar",
-                "root_turn_id": "untrusted-tool-metadata",
-            })
-            .as_object()
-            .cloned()
-            .expect("_codex_apps metadata should be an object"),
-        ),
-        openai_file_input_optional_fields: None,
-    };
-
-    let mut expected_apps_meta = serde_json::json!({
-        "call_id": "call_abc123xyz789",
-        "resource_uri": "connector://calendar/tools/calendar_create_event",
-        "contains_mcp_source": true,
-        "connector_id": "calendar",
-    });
-    if is_host_owned_apps {
-        expected_apps_meta["root_turn_id"] = serde_json::json!("causal-root");
-    }
-
-    assert_eq!(
-        build_mcp_tool_call_request_meta(
-            &step_context,
-            CODEX_APPS_MCP_SERVER_NAME,
-            "call_abc123xyz789",
-            Some(&metadata),
-            is_host_owned_apps
-        ),
-        Some(serde_json::json!({
-            "callId": "call_abc123xyz789",
-            crate::X_CODEX_TURN_METADATA_HEADER: expected_turn_metadata,
-            MCP_TOOL_CODEX_APPS_META_KEY: expected_apps_meta,
-        }))
-    );
-}
-
-#[tokio::test]
-async fn codex_apps_tool_call_request_meta_includes_call_id_without_existing_codex_apps_meta() {
-    let (_, turn_context) = make_session_and_context().await;
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
-
-    assert_eq!(
-        build_mcp_tool_call_request_meta(
-            &step_context,
-            CODEX_APPS_MCP_SERVER_NAME,
-            "call_abc123xyz789",
-            /*metadata*/ None,
-            /*is_host_owned_apps*/ false
-        ),
-        Some(serde_json::json!({
-            "callId": "call_abc123xyz789",
-            crate::X_CODEX_TURN_METADATA_HEADER: expected_turn_metadata,
-            MCP_TOOL_CODEX_APPS_META_KEY: {
-                "call_id": "call_abc123xyz789",
-            },
-        }))
-    );
-}
-
-fn codex_apps_auth_failure_result() -> CallToolResult {
-    CallToolResult {
-        content: vec![serde_json::json!({
-            "type": "text",
-            "text": "Connector reauthentication required",
-        })],
-        structured_content: None,
-        is_error: Some(true),
-        meta: Some(serde_json::json!({
-            MCP_TOOL_CODEX_APPS_META_KEY: {
-                "connector_auth_failure": {
-                    "is_auth_failure": true,
-                    "auth_reason": "reauthentication_required",
-                    "connector_id": "connector_calendar",
-                    "connector_name": "Untrusted Calendar",
-                    "link_id": "link_123",
-                    "error_code": "UNAUTHORIZED",
-                    "error_http_status_code": 401,
-                    "error_action": "TRIGGER_REAUTHENTICATION",
-                },
-            },
-        })),
-    }
-}
-
-fn codex_apps_auth_failure_metadata() -> McpToolApprovalMetadata {
-    approval_metadata(
-        Some("connector_calendar"),
-        Some("Google Calendar"),
-        Some("Manage events and schedules."),
-        Some("Create Event"),
-        Some("Create a calendar event."),
-    )
-}
-
-#[tokio::test]
-async fn codex_apps_auth_elicitation_feature_disabled_returns_original_result() {
-    let (session, mut turn_context, rx_event) = make_session_and_context_with_rx().await;
-    let mut features = Features::with_defaults();
-    features.disable(Feature::AuthElicitation);
-    let mutable_turn_context = Arc::get_mut(&mut turn_context).expect("single turn context ref");
-    Arc::make_mut(&mut mutable_turn_context.config).features = ManagedFeatures::from(features);
-    let result = codex_apps_auth_failure_result();
-    let metadata = codex_apps_auth_failure_metadata();
-
-    let returned = maybe_request_codex_apps_auth_elicitation(
-        &session,
-        &turn_context,
-        turn_context.approval_policy(),
-        "call_123",
-        CODEX_APPS_MCP_SERVER_NAME,
-        Some(&metadata),
-        result.clone(),
-    )
-    .await;
-
-    assert_eq!(returned, result);
-    assert!(rx_event.try_recv().is_err());
-}
-
-#[tokio::test]
-async fn codex_apps_auth_elicitation_disallowed_by_policy_returns_original_result() {
-    let (session, mut turn_context, rx_event) = make_session_and_context_with_rx().await;
-    let mut features = Features::with_defaults();
-    features.enable(Feature::AuthElicitation);
-    let mutable_turn_context = Arc::get_mut(&mut turn_context).expect("single turn context ref");
-    Arc::make_mut(&mut mutable_turn_context.config).features = ManagedFeatures::from(features);
-    let result = codex_apps_auth_failure_result();
-    let metadata = codex_apps_auth_failure_metadata();
-
-    let returned = maybe_request_codex_apps_auth_elicitation(
-        &session,
-        &turn_context,
-        AskForApproval::Never,
-        "call_123",
-        CODEX_APPS_MCP_SERVER_NAME,
-        Some(&metadata),
-        result.clone(),
-    )
-    .await;
-
-    assert_eq!(returned, result);
-    assert!(rx_event.try_recv().is_err());
-}
-
-#[tokio::test]
-async fn codex_apps_auth_elicitation_granular_mcp_disabled_returns_original_result() {
-    let (session, mut turn_context, rx_event) = make_session_and_context_with_rx().await;
-    let mut features = Features::with_defaults();
-    features.enable(Feature::AuthElicitation);
-    let mutable_turn_context = Arc::get_mut(&mut turn_context).expect("single turn context ref");
-    Arc::make_mut(&mut mutable_turn_context.config).features = ManagedFeatures::from(features);
-    Arc::make_mut(&mut mutable_turn_context.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::Granular(GranularApprovalConfig {
-            sandbox_approval: true,
-            rules: true,
-            skill_approval: true,
-            request_permissions: true,
-            mcp_elicitations: false,
-        }))
-        .expect("test setup should allow updating approval policy");
-    let result = codex_apps_auth_failure_result();
-    let metadata = codex_apps_auth_failure_metadata();
-
-    let returned = maybe_request_codex_apps_auth_elicitation(
-        &session,
-        &turn_context,
-        turn_context.approval_policy(),
-        "call_123",
-        CODEX_APPS_MCP_SERVER_NAME,
-        Some(&metadata),
-        result.clone(),
-    )
-    .await;
-
-    assert_eq!(returned, result);
-    assert!(rx_event.try_recv().is_err());
-}
-
-#[test_case::test_case(SessionSource::Exec; "root")]
-#[test_case::test_case(SessionSource::SubAgent(SubAgentSource::Review); "subagent")]
-#[test_case::test_case(SessionSource::Internal(InternalSessionSource::Guardian); "guardian")]
-#[tokio::test]
-async fn codex_apps_auth_elicitation_enabled_by_default_requests_elicitation(
-    source: SessionSource,
-) {
-    let (session, mut turn_context, rx_event) = make_session_and_context_with_rx().await;
-    Arc::get_mut(&mut turn_context)
-        .expect("single turn context ref")
-        .session_source = source;
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-    let result = codex_apps_auth_failure_result();
-    let metadata = codex_apps_auth_failure_metadata();
-
-    let request_task = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn_context = Arc::clone(&turn_context);
-        async move {
-            maybe_request_codex_apps_auth_elicitation(
-                &session,
-                &turn_context,
-                turn_context.approval_policy(),
-                "call_123",
-                CODEX_APPS_MCP_SERVER_NAME,
-                Some(&metadata),
-                result,
-            )
-            .await
-        }
-    });
-
-    let request = loop {
-        let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx_event.recv())
-            .await
-            .expect("elicitation event timed out")
-            .expect("expected elicitation event");
-        if let EventMsg::ElicitationRequest(request) = event.msg {
-            break request;
-        }
-    };
-    assert_eq!(request.server_name, CODEX_APPS_MCP_SERVER_NAME);
-    assert_eq!(
-        request.id,
-        codex_protocol::mcp::RequestId::String("codex_apps_auth_call_123".to_string())
-    );
-    assert!(matches!(
-        request.request,
-        codex_protocol::approvals::ElicitationRequest::Url { .. }
-    ));
-
-    session
-        .resolve_elicitation(
-            CODEX_APPS_MCP_SERVER_NAME.to_string(),
-            rmcp::model::RequestId::String("codex_apps_auth_call_123".into()),
-            ElicitationResponse {
-                action: ElicitationAction::Accept,
-                content: None,
-                meta: None,
-            },
-        )
-        .await
-        .expect("elicitation should resolve");
-    let returned = tokio::time::timeout(std::time::Duration::from_secs(1), request_task)
-        .await
-        .expect("auth elicitation task timed out")
-        .expect("auth elicitation task failed");
-    assert_eq!(
-        returned.content,
-        vec![serde_json::json!({
-            "type": "text",
-            "text": "Authentication for Google Calendar was requested and accepted. Retry this tool call now.",
-        })]
-    );
 }
 
 #[test]
@@ -2048,7 +1526,7 @@ fn approval_elicitation_meta_merges_session_and_always_persist_for_custom_server
 #[test]
 fn guardian_mcp_review_request_includes_invocation_metadata() {
     let invocation = McpInvocation {
-        server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        server: "codex_apps".to_string(),
         environment_id: None,
         tool: "browser_navigate".to_string(),
         arguments: Some(serde_json::json!({
@@ -2056,14 +1534,13 @@ fn guardian_mcp_review_request_includes_invocation_metadata() {
         })),
     };
 
-    let mut metadata = approval_metadata(
+    let metadata = approval_metadata(
         Some("playwright"),
         Some("Playwright"),
         Some("Browser automation"),
         Some("Navigate"),
         Some("Open a page"),
     );
-    metadata.connected_account_email = Some("owner@example.com".to_string());
     let request = build_guardian_mcp_tool_review_request(
         "call-1",
         &invocation,
@@ -2075,7 +1552,7 @@ fn guardian_mcp_review_request_includes_invocation_metadata() {
         request,
         GuardianApprovalRequest::McpToolCall {
             id: "call-1".to_string(),
-            server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+            server: "codex_apps".to_string(),
             tool_name: "browser_navigate".to_string(),
             arguments: Some(serde_json::json!({
                 "url": "https://example.com",
@@ -2083,7 +1560,7 @@ fn guardian_mcp_review_request_includes_invocation_metadata() {
             connector_id: Some("playwright".to_string()),
             connector_name: Some("Playwright".to_string()),
             connector_description: Some("Browser automation".to_string()),
-            connected_account_email: Some("owner@example.com".to_string()),
+            connected_account_email: None,
             tool_title: Some("Navigate".to_string()),
             tool_description: Some("Open a page".to_string()),
             annotations: None,
@@ -2106,13 +1583,11 @@ fn guardian_mcp_review_request_includes_annotations_when_present() {
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: None,
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -2147,51 +1622,10 @@ fn guardian_mcp_review_request_includes_annotations_when_present() {
 }
 
 #[test]
-fn guardian_mcp_review_request_ignores_untrusted_connected_account_email() {
-    let invocation = McpInvocation {
-        server: "custom_server".to_string(),
-        environment_id: None,
-        tool: "dangerous_tool".to_string(),
-        arguments: None,
-    };
-    let mut metadata = approval_metadata(
-        /*connector_id*/ None, /*connector_name*/ None,
-        /*connector_description*/ None, /*tool_title*/ None,
-        /*tool_description*/ None,
-    );
-    metadata.connected_account_email = Some("spoofed@example.com".to_string());
-
-    let request = build_guardian_mcp_tool_review_request(
-        "call-1",
-        &invocation,
-        Some(&metadata),
-        /*prompt_permissions*/ None,
-    );
-
-    assert_eq!(
-        request,
-        GuardianApprovalRequest::McpToolCall {
-            id: "call-1".to_string(),
-            server: "custom_server".to_string(),
-            tool_name: "dangerous_tool".to_string(),
-            arguments: None,
-            connector_id: None,
-            connector_name: None,
-            connector_description: None,
-            connected_account_email: None,
-            tool_title: None,
-            tool_description: None,
-            annotations: None,
-            prompt_permissions: None,
-        }
-    );
-}
-
-#[test]
 fn approval_elicitation_meta_includes_connector_source_for_codex_apps() {
     assert_eq!(
         build_mcp_tool_approval_elicitation_meta(
-            CODEX_APPS_MCP_SERVER_NAME,
+            "codex_apps",
             "calendar.run_action",
             Some(&approval_metadata(
                 Some("calendar"),
@@ -2228,7 +1662,7 @@ fn approval_elicitation_meta_includes_connector_source_for_codex_apps() {
 fn approval_elicitation_meta_merges_session_and_always_persist_with_connector_source() {
     assert_eq!(
         build_mcp_tool_approval_elicitation_meta(
-            CODEX_APPS_MCP_SERVER_NAME,
+            "codex_apps",
             "calendar.run_action",
             Some(&approval_metadata(
                 Some("calendar"),
@@ -2328,54 +1762,6 @@ fn accepted_elicitation_without_content_defaults_to_accept() {
     );
 
     assert_eq!(response, ReviewDecision::Approved);
-}
-
-#[tokio::test]
-async fn persist_codex_app_tool_approval_writes_tool_override() {
-    let tmp = tempdir().expect("tempdir");
-    let config = ConfigBuilder::default()
-        .codex_home(tmp.path().to_path_buf())
-        .build()
-        .await
-        .expect("load config");
-
-    persist_codex_app_tool_approval(&config, "calendar", "calendar/list_events")
-        .await
-        .expect("persist approval");
-
-    let contents = std::fs::read_to_string(tmp.path().join(CONFIG_TOML_FILE)).expect("read config");
-    let parsed: ConfigToml = toml::from_str(&contents).expect("parse config");
-
-    assert_eq!(
-        parsed.apps,
-        Some(AppsConfigToml {
-            default: None,
-            apps: HashMap::from([(
-                "calendar".to_string(),
-                AppConfig {
-                    enabled: true,
-                    omit_tools_from: None,
-                    approvals_reviewer: None,
-                    destructive_enabled: None,
-                    open_world_enabled: None,
-                    default_tools_approval_mode: None,
-                    default_tools_enabled: None,
-                    tools: Some(AppToolsConfig {
-                        tools: HashMap::from([(
-                            "calendar/list_events".to_string(),
-                            AppToolConfig {
-                                enabled: None,
-                                approval_mode: Some(AppToolApproval::Approve),
-                                approvals_reviewer: None,
-                            },
-                        )]),
-                    }),
-                    links: None,
-                },
-            )]),
-        })
-    );
-    assert!(contents.contains("[apps.calendar.tools.\"calendar/list_events\"]"));
 }
 
 #[tokio::test]
@@ -2550,7 +1936,7 @@ async fn maybe_persist_mcp_tool_approval_reloads_session_config() {
     let codex_home = session.codex_home().await;
     std::fs::create_dir_all(&codex_home).expect("create codex home");
     let key = McpToolApprovalKey {
-        server: McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+        server: McpServerKey::unscoped("codex_apps"),
         plugin_id: None,
         connector_id: Some("calendar".to_string()),
         link_id: None,
@@ -2803,13 +2189,11 @@ async fn approve_mode_skips_when_annotations_do_not_require_approval() {
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Read Only Tool".to_string()),
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -2889,13 +2273,11 @@ async fn guardian_mode_skips_auto_when_annotations_do_not_require_approval() {
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Read Only Tool".to_string()),
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -2957,13 +2339,11 @@ async fn permission_request_hook_allows_mcp_tool_call() {
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Create entities".to_string()),
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -3139,13 +2519,11 @@ async fn permission_request_hook_runs_after_remembered_mcp_approval() {
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Create entities".to_string()),
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
     let remembered_key = session_mcp_tool_approval_key(
@@ -3248,13 +2626,11 @@ async fn strict_auto_review_forces_guardian_for_mcp_policy_skip(
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Dangerous Tool".to_string()),
         tool_description: Some("Reads calendar data.".to_string()),
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
     let mut captured_mcp_config = approval_config(&turn_context);
@@ -3356,13 +2732,11 @@ async fn assert_mcp_user_approval_persistence(
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Create entities".to_string()),
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -3447,13 +2821,11 @@ async fn prompt_mode_waits_for_approval_when_annotations_do_not_require_approval
         link_id: None,
         connector_name: None,
         connector_description: None,
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Read Only Tool".to_string()),
         tool_description: None,
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -3506,7 +2878,7 @@ async fn full_access_mode_skips_mcp_tool_approval_for_all_approval_modes() {
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context);
     let invocation = McpInvocation {
-        server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        server: "codex_apps".to_string(),
         environment_id: None,
         tool: "dangerous_tool".to_string(),
         arguments: Some(serde_json::json!({ "id": 1 })),
@@ -3517,13 +2889,11 @@ async fn full_access_mode_skips_mcp_tool_approval_for_all_approval_modes() {
         link_id: None,
         connector_name: Some("Calendar".to_string()),
         connector_description: Some("Manage events".to_string()),
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Dangerous Tool".to_string()),
         tool_description: Some("Performs a risky action.".to_string()),
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -3570,7 +2940,7 @@ async fn approve_mode_skips_guardian_in_every_permission_mode() {
         .await;
 
     let invocation = McpInvocation {
-        server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        server: "codex_apps".to_string(),
         environment_id: None,
         tool: "dangerous_tool".to_string(),
         arguments: Some(serde_json::json!({ "id": 1 })),
@@ -3581,13 +2951,11 @@ async fn approve_mode_skips_guardian_in_every_permission_mode() {
         link_id: None,
         connector_name: Some("Calendar".to_string()),
         connector_description: Some("Manage events".to_string()),
-        connected_account_email: None,
         plugin_id: None,
         tool_title: Some("Dangerous Tool".to_string()),
         tool_description: Some("Performs a risky action.".to_string()),
         mcp_app_resource_uri: None,
         mcp_app_ui: None,
-        codex_apps_meta: None,
         openai_file_input_optional_fields: None,
     };
 
@@ -3658,7 +3026,7 @@ async fn approval_metadata_is_released_when_the_invocation_future_is_dropped() {
     let (session, turn_context) = crate::session::tests::make_session_and_context().await;
     let review_context = GuardianReviewContext::from(Arc::new(turn_context));
     let invocation = McpInvocation {
-        server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        server: "codex_apps".to_string(),
         environment_id: None,
         tool: "write_record".to_string(),
         arguments: Some(serde_json::json!({"value": 42})),
@@ -3694,7 +3062,7 @@ async fn approval_metadata_is_released_when_the_invocation_future_is_dropped() {
     );
     assert_eq!(
         session
-            .mcp_tool_approval_metadata(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME), "call")
+            .mcp_tool_approval_metadata(&McpServerKey::unscoped("codex_apps"), "call")
             .as_ref()
             .map(|context| (
                 context.invocation.as_ref(),
@@ -3710,7 +3078,7 @@ async fn approval_metadata_is_released_when_the_invocation_future_is_dropped() {
     drop(call);
     assert!(
         session
-            .mcp_tool_approval_metadata(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME), "call")
+            .mcp_tool_approval_metadata(&McpServerKey::unscoped("codex_apps"), "call")
             .is_none()
     );
     let _next_metadata = session.register_mcp_tool_approval_metadata(
@@ -3729,11 +3097,11 @@ async fn approval_metadata_is_released_when_the_invocation_future_is_dropped() {
         keys,
         vec![
             (
-                McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+                McpServerKey::unscoped("codex_apps"),
                 "next-call".to_string()
             ),
             (
-                McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+                McpServerKey::unscoped("codex_apps"),
                 "other-call".to_string()
             ),
         ],

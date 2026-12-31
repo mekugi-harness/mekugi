@@ -2098,11 +2098,10 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
                             .clone(),
                         context.thread_store().is_some(),
                     ));
-                let mut server = codex_mcp::codex_apps_mcp_server_config(
-                    "https://selected.invalid",
-                    /*apps_mcp_product_sku*/ None,
-                    /*originator*/ None,
-                );
+                let mut server: codex_config::types::McpServerConfig = serde_json::from_value(
+                    serde_json::json!({ "url": "https://selected.invalid/mcp" }),
+                )
+                .expect("selected MCP server config");
                 let CapabilityRootLocation::Environment { environment_id, .. } =
                     &selected_root.location;
                 let source_environment_id = environment_id.clone();
@@ -2310,21 +2309,6 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
         ));
         assert_eq!(Some(server), expected.build().server(&key));
     }
-    let codex_apps_server = codex_mcp::configured_mcp_servers(&first_resolved)
-        .remove(codex_mcp::CODEX_APPS_MCP_SERVER_NAME)
-        .expect("Codex Apps server should be configured");
-    let codex_apps_headers = match codex_apps_server.transport {
-        codex_config::McpServerTransportConfig::StreamableHttp { http_headers, .. } => http_headers,
-        codex_config::McpServerTransportConfig::Stdio { .. } => {
-            panic!("Codex Apps server should use streamable HTTP")
-        }
-    };
-    assert_eq!(
-        codex_apps_headers
-            .expect("Codex Apps headers should be configured")
-            .get("originator"),
-        Some(&"codex_work_desktop".to_string())
-    );
     // A supplied plugin denial or unavailable environment must also restrict host projections.
     let disabled_plugins = ["plugin-selected-a".to_string()];
     let pending_environments = [codex_protocol::protocol::TurnEnvironmentSelection {

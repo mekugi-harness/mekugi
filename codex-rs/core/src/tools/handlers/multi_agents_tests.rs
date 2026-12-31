@@ -1766,7 +1766,6 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
     let (_, turn) = make_session_and_context().await;
     let mut config = (*turn.config).clone();
     config.features.enable(Feature::MultiAgentV2).unwrap();
-    config.apps_mcp_product_sku = Some("codex".into());
     let manager = thread_manager();
     let root = manager
         .start_thread(StartThreadOptions::new(config))

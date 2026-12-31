@@ -369,7 +369,7 @@ enabled = false
 
         let current_config = thread.config().await;
         let refresh_config = load_refresh_config(&current_config, &config_manager).await?;
-        let mut actual = refresh_config.mcp_servers.get().clone();
+        let actual = refresh_config.mcp_servers.get().clone();
         let expected = serde_json::from_value::<HashMap<String, McpServerConfig>>(json!({
             "global": {
                 "command": "global-mcp",

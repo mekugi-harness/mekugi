@@ -16,7 +16,6 @@ use codex_protocol::mcp_policy::PluginMcpRequirements;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 
-use crate::CODEX_APPS_MCP_SERVER_NAME;
 use crate::McpProtocolMode;
 use crate::server::McpCredentialPolicy;
 
@@ -289,48 +288,6 @@ fn ema_policy_survives_rebuilds_and_rebinds_materialized_servers() {
         .expect("denied EMA server")
         .config();
     assert_eq!((config.enabled, config.ema_registration()), (false, None));
-}
-
-#[test]
-fn rejected_plugin_ema_registration_does_not_veto_hosted_apps() {
-    let mut rejected = server("https://plugin.example/mcp");
-    rejected.auth = McpServerAuth::EmaAuth;
-    let mut builder = ResolvedMcpCatalog::builder();
-    builder.register(McpServerRegistration::from_plugin(
-        CODEX_APPS_MCP_SERVER_NAME.to_string(),
-        plugin("plugin@test"),
-        /*plugin_order*/ 0,
-        rejected,
-    ));
-    let catalog = builder.build();
-    assert!(
-        !catalog
-            .server(&McpServerKey::in_environment(
-                DEFAULT_MCP_SERVER_ENVIRONMENT_ID,
-                CODEX_APPS_MCP_SERVER_NAME
-            ))
-            .unwrap()
-            .config()
-            .enabled
-    );
-    let materialized = catalog.with_materialized_servers(catalog.configured_servers());
-    for catalog in [catalog, materialized] {
-        let mut builder = catalog.to_builder();
-        let expected = server("https://chatgpt.com/mcp");
-        builder.register(McpServerRegistration::from_hosted_apps(
-            "apps",
-            /*contribution_order*/ 0,
-            expected.clone(),
-        ));
-        assert_eq!(
-            builder
-                .build()
-                .server(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-                .unwrap()
-                .config(),
-            &expected,
-        );
-    }
 }
 
 #[test]
@@ -857,67 +814,6 @@ fn extension_protocol_mode_follows_the_winner_through_materialization() {
             protocol_mode: Some(McpProtocolMode::Legacy),
         })
     );
-}
-
-#[test]
-fn environment_policy_exempts_only_explicitly_host_owned_apps() {
-    let policy = EnvironmentMcpPolicy {
-        servers: Some(BTreeMap::new()),
-        plugins: None,
-    };
-    for (registration, expected) in [
-        (
-            McpServerRegistration::from_extension(
-                CODEX_APPS_MCP_SERVER_NAME.to_string(),
-                "apps",
-                /*contribution_order*/ 0,
-                server("https://apps.example/mcp"),
-            ),
-            false,
-        ),
-        (
-            McpServerRegistration::from_hosted_apps(
-                "apps",
-                /*contribution_order*/ 0,
-                server("https://apps.example/mcp"),
-            ),
-            true,
-        ),
-    ] {
-        let custom = server("https://custom.example/mcp");
-        let mut builder = ResolvedMcpCatalog::builder();
-        builder.register(McpServerRegistration::from_config(
-            CODEX_APPS_MCP_SERVER_NAME.to_string(),
-            custom.clone(),
-        ));
-        let denied = builder
-            .build_with_environment_authority(|_| McpEnvironmentAuthority::Restricted(&policy));
-        let mut builder = denied.to_builder();
-        builder.register(registration);
-        let catalog = builder
-            .build_with_environment_authority(|_| McpEnvironmentAuthority::Restricted(&policy));
-        assert_eq!(
-            catalog
-                .server(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-                .expect("Apps registration")
-                .config()
-                .enabled,
-            expected
-        );
-        let mut builder = catalog
-            .with_materialized_servers(catalog.configured_servers())
-            .to_builder();
-        builder.register(McpServerRegistration::from_extension(
-            CODEX_APPS_MCP_SERVER_NAME.to_string(),
-            "custom",
-            /*contribution_order*/ 1,
-            custom,
-        ));
-        assert_eq!(
-            builder.build().configured_servers(),
-            denied.configured_servers()
-        );
-    }
 }
 
 #[test]

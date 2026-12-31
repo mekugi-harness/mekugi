@@ -2046,7 +2046,6 @@ impl Config {
                     ElicitationCapability::default()
                 },
             },
-            apps_mcp_product_sku: None,
             codex_home: self.codex_home.to_path_buf(),
             mcp_enterprise_managed_auth: self.mcp_enterprise_managed_auth.clone(),
             ema_state: Default::default(),
@@ -2077,10 +2076,6 @@ impl Config {
             server_permissions: HashMap::new(),
             codex_self_exe: self.codex_self_exe.clone(),
             use_legacy_landlock: self.features.use_legacy_landlock(),
-            apps_enabled: self.features.enabled(Feature::Apps),
-            apps_early_resource_discovery: self
-                .features
-                .enabled(Feature::AppsEarlyResourceDiscovery),
             prefix_mcp_tool_names: self.prefix_mcp_tool_names(),
             non_prefixed_mcp_tool_servers: if self
                 .features
@@ -2091,11 +2086,6 @@ impl Config {
                     .unwrap_or_default()
             } else {
                 Vec::new()
-            },
-            host_owned_apps_protocol_mode: if self.features.enabled(Feature::CodexAppsMcp20260728) {
-                McpProtocolMode::V20260728
-            } else {
-                McpProtocolMode::Legacy
             },
             mcp_server_catalog: catalog.build(),
         }

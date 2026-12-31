@@ -57,6 +57,15 @@ impl McpRefresh {
         self.start(thread_id, reasons)
     }
 
+    #[cfg(test)]
+    pub(super) fn is_pending(&self) -> bool {
+        !self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    }
+
     pub(super) fn take_pending(&self) -> BTreeSet<McpRefreshReason> {
         std::mem::take(
             &mut *self

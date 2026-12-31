@@ -1756,7 +1756,6 @@ async fn astra_omits_disabled_executor_and_plugin_skills_from_model_context(
     }
     // Refresh shared MCP for the new roots (there is no Apps server in this test), then
     // replace its plugin list before the next step captures it or needs another refresh.
-    let _ = thread.refresh_codex_apps_tools().await;
     let shared = thread.thread_extension_data();
     assert_eq!(
         shared
