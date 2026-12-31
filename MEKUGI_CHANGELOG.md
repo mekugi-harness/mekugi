@@ -39,6 +39,8 @@ git diff rust-v0.173.0 HEAD
   Cell handles are valid only with the issuing ticket. Gemini can yield
   during a pending approval without authorizing the operation.
   The native turn retains its ordinary MCP policy and receipt IDs.
+  Fresh Devbox context blocks also list live active cells and background
+  processes when non-empty.
   An empty workspace file query lists completion candidates.
 - Code mode is streamlined into a minimal harness: `code_mode_only` and
   `code_mode_tool_search` toggles are removed (code mode is always enabled
