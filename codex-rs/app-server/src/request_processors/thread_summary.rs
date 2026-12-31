@@ -247,7 +247,7 @@ pub(crate) fn summary_to_thread(
 
     let thread_id = conversation_id.to_string();
     Thread {
-        capabilities: codex_core::gemini::capabilities(&model_provider),
+        capabilities: codex_core::thread_capabilities::for_provider(&model_provider),
         originator: None,
         environments: None,
         id: thread_id.clone(),

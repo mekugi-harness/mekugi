@@ -41,7 +41,7 @@ pub fn thread_from_stored_thread(
         thread.model_provider
     };
     let thread = Thread {
-        capabilities: crate::gemini::capabilities(&model_provider),
+        capabilities: crate::thread_capabilities::for_provider(&model_provider),
         id: thread_id.clone(),
         environments: None,
         extra: None,
@@ -108,7 +108,7 @@ pub fn build_thread_from_snapshot(
 ) -> Thread {
     let now = chrono::Utc::now().timestamp();
     Thread {
-        capabilities: crate::gemini::capabilities(&config_snapshot.model_provider_id),
+        capabilities: crate::thread_capabilities::for_provider(&config_snapshot.model_provider_id),
         id: thread_id.to_string(),
         environments: Some(
             config_snapshot
