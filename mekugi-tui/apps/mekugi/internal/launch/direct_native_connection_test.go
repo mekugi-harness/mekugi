@@ -821,6 +821,8 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 			Cursor     string   `json:"cursor"`
 			PerCapture bool     `json:"perCapture"`
 			Catalog    bool     `json:"catalogOnly"`
+			Turns      bool     `json:"includeTurns"`
+			IDs        []string `json:"changeIds"`
 			Paths      []string `json:"paths"`
 			External   bool     `json:"includeExternal"`
 			Ephemeral  bool     `json:"includeEphemeral"`
@@ -832,6 +834,9 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 			return mockRPCError("expected all capture scopes")
 		}
 		if slices.Equal(params.Paths, []string{"/home/user/.local/state/agent-work/repeated.go"}) {
+			if slices.Equal(params.IDs, []string{"amber2"}) {
+				return jsontext.Value(`{"changes":[{"changeId":"amber2","threadId":"thr-main","sequence":2}],"files":[{"absolutePath":"/home/user/.local/state/agent-work/repeated.go","status":"M","changeIds":["amber2"],"unifiedDiff":"@@ -1 +1 @@\n-intermediate\n+after\n"}]}`)
+			}
 			if params.PerCapture {
 				middle := "intermediate"
 				var patch, id, next string
@@ -854,13 +859,16 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 			return mockRPCError("expected per-capture page")
 		}
 		if params.Catalog {
+			if !params.Turns {
+				return mockRPCError("expected turn summaries")
+			}
 			started.Do(func() { close(reviewStarted) })
 			select {
 			case <-releaseReview:
 			case <-ctx.Done():
 				return mockRPCError("test canceled")
 			}
-			return jsontext.Value(`{"changes":[{"changeId":"amber1","sequence":1,"threadId":"thr-main"},{"changeId":"amber2","sequence":2,"threadId":"thr-main","authorThreadId":"worker"}],"files":[
+			return jsontext.Value(`{"turns":[{"turnId":"correction","number":2,"prompt":"Correct","changeIds":["amber2"]},{"turnId":"initial","number":1,"changeIds":["amber1"]}],"changes":[{"changeId":"amber1","sequence":1,"threadId":"thr-main"},{"changeId":"amber2","sequence":2,"threadId":"thr-main","authorThreadId":"worker"}],"files":[
 				{"path":"scratch.go","scope":"ephemeral","absolutePath":"/tmp/mekugi-session/scratch.go","changeIds":["amber1"],"status":"M","catalogState":{"before":"old","after":"hash"}},
 				{"absolutePath":"/home/user/.local/state/agent-work/repeated.go","scope":"external","changeIds":["amber1"],"status":"M","catalogState":{"before":"before","after":"intermediate"}},
 				{"absolutePath":"/home/user/.local/state/agent-work/repeated.go","scope":"external","changeIds":["amber2"],"status":"M","catalogState":{"before":"intermediate","after":"after"}}
@@ -927,6 +935,20 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 	if err != nil || len(res.ReviewPatch.Captures) != 1 || res.ReviewPatch.Captures[0].Review.Diff != "@@ -1 +1 @@\n-old\n+new\n" {
 		t.Fatalf("selected file did not reassemble: %+v err=%v", res, err)
 	}
+	if len(review.Turns) != 2 || review.Turns[0].Prompt != "Correct" {
+		t.Fatalf("review turns: %+v", review.Turns)
+	}
+	req.Key, req.Turn = external.Chunks[1].Key, "initial"
+	res, err = conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
+	if err != nil || len(res.ReviewPatch.Captures) != 0 || res.ReviewPatch.Net != nil {
+		t.Fatalf("admitted capture from another turn: %+v, %v", res, err)
+	}
+	req.Turn = "correction"
+	res, err = conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
+	if err != nil || len(res.ReviewPatch.Captures) != 1 || !strings.Contains(res.ReviewPatch.Captures[0].Review.Diff, "-intermediate\n+after") {
+		t.Fatalf("correction patch: %+v, %v", res, err)
+	}
+	req.Turn = ""
 	req.Key = external.Key()
 	res, err = conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
 	if err != nil || res.ReviewPatch.Net == nil || res.ReviewPatch.Net.Diff != "@@ -1 +1 @@\n-before\n+after\n" {

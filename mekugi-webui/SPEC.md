@@ -137,7 +137,10 @@ Native-local filesystem/editor actions remain native-terminal-only.
   Rename, Fork (except Gemini and agents without fork support), Archive
   and Delete or Close when supported. List actions target their own row.
   Session details stay on the title.
-  The inspector hosts Agents, Changes (per-caller composed diffs), and Details.
+  The inspector hosts Agents, Changes and Details. Changes groups files
+  by user turn, latest expanded first, with a cumulative view and caller
+  filter. Hide change IDs until the reader asks for the original patches.
+  Show each ID with its own hunks, never as a claim about merged lines.
   It opens at the bottom in portrait or on phones, and on the right otherwise.
   Narrow panes use an overlay instead of a dock. Live edits stream
   beside the transcript, or below it in a narrow pane, with independent per-card scrolling.

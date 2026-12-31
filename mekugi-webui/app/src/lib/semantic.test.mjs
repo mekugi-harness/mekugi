@@ -4249,6 +4249,10 @@ test("Saved Diff and roster counts skip read-only activity and refresh on thread
     method: "thread/changes/updated",
     params: { rootThreadId: "t-root", threadId: "t-worker" },
   });
+  machine.emitNotification({
+    method: "turn/diff/updated",
+    params: { threadId: "t-root", turnId: "latest", diff: "" },
+  });
   assert.equal(reviewReads(), 2, "burst while in flight must not stack overlapping reads");
   releaseBlockedReview();
   await new Promise(setImmediate);
@@ -5474,4 +5478,89 @@ test("/autocompact updates modelContextWindow via thread/settings/update", async
     await stream.close();
     streams.current = previous;
   }
+});
+
+test("turn review scopes net reads and joins original patch fragments by ID", async () => {
+  const turn = {
+    turnId: "correct",
+    number: 2,
+    changeIds: ["apple2", "apple3"],
+    filePaths: ["/repo/config"],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () => ({
+      thread: { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] },
+    }),
+    "thread/changes/read": (params) => {
+      if (!params.changeIds)
+        return {
+          files: [],
+          changes: [],
+          turns: params.includeTurns ? [turn] : [],
+        };
+      if (params.paths?.[0] === "/repo/old") {
+        assert.equal(params.perCapture, true);
+        assert.deepEqual(params.changeIds, ["move1"]);
+        return {
+          changes: [{ changeId: "move1", sourceLabel: "File move" }],
+          files: [
+            {
+              absolutePath: "/repo/new",
+              movedFrom: "old",
+              changeIds: ["move1"],
+              status: "R",
+              unifiedDiff: "rename from old\nrename to new\n",
+            },
+          ],
+        };
+      }
+      assert.deepEqual(params.changeIds, turn.changeIds);
+      const part = (id, patch) => ({
+        absolutePath: turn.filePaths[0],
+        changeIds: [id],
+        status: "M",
+        unifiedDiff: patch,
+      });
+      const changes = turn.changeIds.map((changeId) => ({
+        changeId,
+        sourceLabel: "File edit",
+      }));
+      if (!params.perCapture)
+        return {
+          changes,
+          files: [{ ...part("apple2", "-30\n+60\n"), changeIds: turn.changeIds }],
+        };
+      assert.deepEqual(params.paths, turn.filePaths);
+      if (!params.cursor)
+        return {
+          changes,
+          files: [part("apple2", "-30\n")],
+          nextCursor: "3:0:4",
+        };
+      assert.equal(params.cursor, "3:0:4");
+      return {
+        changes,
+        files: [part("apple2", "+45\n"), part("apple3", "-45\n+60\n")],
+      };
+    },
+  });
+  const stream = new Stream();
+  stream.connect("t1", machine);
+  await stream.refresh();
+  assert.deepEqual(stream.review.turns, [turn]);
+  const signal = new AbortController().signal;
+  const net = await stream.readReview(turn.changeIds, signal);
+  assert.equal(net.files[0].diff.Diff, "-30\n+60\n");
+  const moved = await stream.readReview(["move1"], signal, undefined, "/repo/old");
+  assert.equal(moved.files[0].origins[0].Change, "move1");
+  assert.equal(moved.files[0].diff.BeforePath, "old");
+  assert.equal(moved.files[0].path, "/repo/new");
+  const history = await stream.readReview(turn.changeIds, signal, undefined, turn.filePaths[0]);
+  assert.deepEqual(
+    history.files.map((file) => [file.origins[0].Change, file.diff.Diff]),
+    [
+      ["apple2", "-30\n+45\n"],
+      ["apple3", "-45\n+60\n"],
+    ],
+  );
 });

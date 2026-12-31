@@ -315,6 +315,8 @@ type directNativeConnection struct {
 	displayGen          uint64
 	displayPending      chan struct{}
 	review              *changes.ReviewView
+	reviewScope         string
+	reviewFiles         map[string]*changes.File
 	reviewRev           uint64
 	reviewThread        string
 	reviewPending       chan struct{}
@@ -748,7 +750,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.cachedLimitsErr = ""
 		c.effort = ""
 		c.tier = ""
-		c.family, c.review = nil, nil
+		c.family, c.review, c.reviewFiles = nil, nil, nil
 		c.reviewThread, c.editReceipts, c.rosterCounts = "", nil, nil
 		c.threadNetCounts = nil
 		c.mainQueue = directQueueState{}

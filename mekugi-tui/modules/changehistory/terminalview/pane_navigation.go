@@ -227,6 +227,17 @@ func (c *Pane) SelectFile(target string) bool {
 		c.filterCaller("")
 		index = match()
 	}
+	if index < 0 && c.turn != "" {
+		for _, file := range c.review.Files {
+			if filepath.Clean(file.Path) == filepath.Clean(target) || pathdisplay.ForWorkspace(c.workspace, file.Path) == pathdisplay.ForWorkspace(c.workspace, target) {
+				if last := len(file.Chunks) - 1; last >= 0 {
+					c.selectTurn(slices.IndexFunc(c.review.Turns, func(t presentation.Turn) bool { return t.ID == file.Chunks[last].Turn }))
+					index = match()
+				}
+				break
+			}
+		}
+	}
 	if index < 0 {
 		return false
 	}

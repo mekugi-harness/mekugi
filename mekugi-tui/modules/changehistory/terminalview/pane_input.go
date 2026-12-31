@@ -118,6 +118,12 @@ func (c *Pane) Key(input string) bool {
 		return false
 	}
 	switch key {
+	case '<':
+		c.selectTurn(c.turnIndex() + 1)
+	case '>':
+		c.selectTurn(max(0, c.turnIndex()-1))
+	case 'A':
+		c.selectTurn(-1)
 	case '{', '}':
 		c.stepChange(map[byte]int{'{': -1, '}': 1}[key])
 	case 'a':

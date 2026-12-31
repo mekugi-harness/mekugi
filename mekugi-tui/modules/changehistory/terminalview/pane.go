@@ -21,6 +21,9 @@ import (
 type Pane struct {
 	isolatedKey                      string // only expand the selected file if its neighbors exceed the shared layout budget
 	publicationRevision              uint64
+	review                           presentation.ReviewView
+	turn                             string
+	followLatest                     bool
 	catalog                          bool
 	loaded                           map[string]presentation.File
 	catalogCounts                    map[string]diffmodel.Counts
@@ -114,6 +117,7 @@ func (c *Pane) Update(publication presentation.Publication, coverage string) {
 // Reset retires the selected review while retaining its tree/flat preference.
 func (c *Pane) Reset() {
 	c.publicationRevision, c.failure = 0, ""
+	c.review, c.turn, c.followLatest = presentation.ReviewView{}, "", false
 	c.catalog, c.loaded, c.isolatedKey = false, nil, ""
 	clear(c.catalogCounts)
 	c.coverage = "CONNECTING"
@@ -345,7 +349,7 @@ func (c *Pane) Paint(ctx context.Context, out io.Writer, width, height int) erro
 			text = left + strings.Repeat(" ", max(0, navWidth-ansi.StringWidth(left))) + diffrender.Subtle + "│\x1b[0m" + text
 		}
 		if c.help {
-			help := []string{"", "  Diff navigation", "", "  s       focus / hide files", "  Tab     files / changes by caller", "          Changes: Enter caller filters · Enter h/l expand / collapse change", "  /       filter paths, or changes by id, @caller, source · Ctrl-U clear", "  t       tree / flat list", "  ↑↓ j/k  move focused list / scroll diff", "  ←→ h/l  collapse / expand folder", "  Enter   focus diff or toggle folder", "  n/p     next / previous matching file", "  [ / ]   previous / next hunk", "  { / }   previous / next change", "  a / 0   next caller / all callers", "  PgUp/Dn page · Home/End first / last", "  Esc     close picker or help", "  ?       close help", "  Ctrl-C  quit"}
+			help := []string{"", "  Diff navigation", "", "  s       focus / hide files", "  < / >   older / newer turn · A all changes", "  Tab     files / changes by caller", "          Changes: Enter caller filters · Enter h/l expand / collapse change", "  /       filter paths, or changes by id, @caller, source · Ctrl-U clear", "  t       tree / flat list", "  ↑↓ j/k  move focused list / scroll diff", "  ←→ h/l  collapse / expand folder", "  Enter   focus diff or toggle folder", "  n/p     next / previous matching file", "  [ / ]   previous / next hunk", "  { / }   previous / next change", "  a / 0   next caller / all callers", "  PgUp/Dn page · Home/End first / last", "  Esc     close picker or help", "  ?       close help", "  Ctrl-C  quit"}
 			text = ""
 			if row < len(help) {
 				text = textsanitize.Safe(help[row], false)
@@ -410,6 +414,25 @@ func (c *Pane) Title() (string, string) {
 	if visible > 1 {
 		right = append(right, fmt.Sprintf("%d/%d", position, visible))
 	}
+	if len(c.review.Turns) > 0 {
+		scope := "All changes"
+		for index, turn := range c.review.Turns {
+			if turn.ID != c.turn {
+				continue
+			}
+			scope = "Unattributed"
+			if turn.Number > 0 {
+				scope = fmt.Sprintf("Turn %d", turn.Number)
+			} else if turn.ID != "?" {
+				scope = fmt.Sprintf("Edit group %d", len(c.review.Turns)-index)
+			}
+			if turn.Prompt != "" {
+				scope += " · " + ansi.Truncate(textsanitize.Safe(turn.Prompt, false), 36, "…")
+			}
+			break
+		}
+		left = scope + " · " + left
+	}
 	return "saved · " + left, strings.Join(right, terminalui.Dim+" · "+terminalui.Undim)
 }
 
@@ -421,6 +444,9 @@ func (c *Pane) Hints() terminalui.Hints {
 	hints := terminalui.Hints{{"s", "files", 0}, {"tab", "changes", 0}, {"[ ]", "hunks", 0}, {"a", "caller", 0}, {"?", "help", 0}}
 	if c.navigation.Focused && !c.navigation.ChangesTab && !c.navigation.Filtering {
 		hints = append(terminalui.Hints{{"e", "editor", 0}}, hints...)
+	}
+	if len(c.review.Turns) > 0 {
+		hints = append(terminalui.Hints{{"< >", "turn", 0}, {"A", "all changes", 0}}, hints...)
 	}
 	if c.Back() {
 		hints = append(terminalui.Hints{{"esc", "back", 0}}, hints...)

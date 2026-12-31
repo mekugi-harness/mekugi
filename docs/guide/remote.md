@@ -316,9 +316,15 @@ shorter previews. Unavailable attachments stay labeled with their source.
 
 **Live Diff** previews filesystem edits while the agent writes them.
 Turn it off in **Display settings** to hide drafts without hiding
-**Saved Diff**. Use Saved Diff for the net result by captured file, including
-outside the workspace. Open a completed edit or command's details to inspect
-its own changes. See
+**Saved Diff**. In **Changes**, **By turn** opens the latest turn with
+edits. Expand earlier prompts to compare each turn with its own starting
+point. **All changes** shows the cumulative result, including files outside
+the workspace. Filter by caller in either view.
+
+Use **Show changes** inside a file to see each original patch in order.
+This also works if the edits cancel each other out within a turn.
+Copy the ID beside a patch to refer to that edit. Completed edits and
+commands also keep their own changes in Details. See
 [what gets captured](agent-tools.md#captured-changes).
 
 The line above the composer shows the current action, elapsed time and

@@ -39,6 +39,9 @@ mchanges revert|apply ID[..ID] ... [PATH ...]
 
 ### Saved review presentation
 
+- Saved Diff starts with the latest turn containing edits. Review earlier
+  turns independently or switch to the cumulative view. Apply turn scope
+  before composing files or filtering by caller.
 - Saved Diff lists captured files from every scope before requesting patch text.
   It loads the selected file's captures together so the net diff and caller
   filters use the same baseline. Visible file rows show net counts for that

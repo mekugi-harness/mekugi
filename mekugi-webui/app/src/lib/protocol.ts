@@ -10,6 +10,7 @@ import type { AdditionalPermissionProfile } from "@codex-protocol/v2/AdditionalP
 import type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/CommandExecutionApprovalDecision";
 import type { QueuedSubmission } from "@codex-protocol/v2/QueuedSubmission";
 import type { Thread as StableThread } from "@codex-protocol/v2/Thread";
+import type { ThreadChangeTurn } from "@codex-protocol/v2/ThreadChangeTurn";
 import type { ThreadExtra } from "@codex-protocol/v2/ThreadExtra";
 import type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 import type { ThreadItem } from "@codex-protocol/v2/ThreadItem";
@@ -596,7 +597,17 @@ export type CallerReview = {
   counts: Counts;
 };
 
+export type ChangeTurn = ThreadChangeTurn;
+export type ReviewPage = { files: ReviewedFile[]; cursor?: string };
+export type ReadReview = (
+  ids: string[],
+  signal: AbortSignal,
+  cursor?: string,
+  capturePath?: string,
+) => Promise<ReviewPage>;
+
 export type SavedReview = {
+  turns?: ChangeTurn[];
   caller: string;
   fileCount: number;
   filePaths?: Array<string>;

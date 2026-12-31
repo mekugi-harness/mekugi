@@ -381,7 +381,13 @@
   });
   const net = $derived(acpStream ? undefined : stream.reviewOverview.counts.Net);
   const hasChanges = $derived(
-    acpStream ? false : !!(stream.review?.fileCount || stream.reviewOverview.fileCount),
+    acpStream
+      ? false
+      : !!(
+          stream.review?.turns?.length ||
+          stream.review?.fileCount ||
+          stream.reviewOverview.fileCount
+        ),
   );
 
   $effect(() => {
@@ -419,6 +425,7 @@
       [
         ...(stream.review?.files ?? []).map((file) => file.path),
         ...(stream.review?.filePaths ?? []),
+        ...(stream.review?.turns?.flatMap((turn) => turn.filePaths) ?? []),
       ],
       changeWorkspace,
     ),
@@ -1346,6 +1353,8 @@
           {:else if panel === "changes" && DiffPanelModal}
             <DiffPanelModal
               review={stream.review}
+              readReview={(ids, signal, cursor, path) =>
+                stream.readReview(ids, signal, cursor, path)}
               caller={stream.review?.caller ?? ""}
               callers={stream.reviewOverview.callers}
               overview={stream.reviewOverview}

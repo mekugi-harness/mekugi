@@ -214,12 +214,15 @@ the remaining files. Press `Ctrl+E` to cycle to All and see every file.
 Edits made with `fs` are not folded.
 
 Saved Diff lists captured files, including edits outside the workspace and
-in temporary directories. Select one to see its net patch.
-For example, if one command adds a line and another removes it, Saved Diff
-shows no net line change. Open either command in Activity to inspect its
-own edit. A file that is too large to display does not hide other files.
-Press `s` for the
-navigator, `/` to filter, `n`/`p` to change files, or `[`/`]` to jump hunks.
+in temporary directories. It starts on the latest turn with edits.
+Press `<` or `>` for an older or newer turn and `A` for all changes.
+Select a file to see its net patch in that scope. If one turn adds a line
+and another removes it, both patches remain visible in their own turns
+even though the combined result has no net line change.
+Open either command in Activity to inspect its own edit. A file that is
+too large to display does not hide other files.
+Press `s` for the navigator, `/` to filter, `n`/`p` to change files, or
+`[`/`]` to jump hunks.
 Tab opens Changes by caller.
 See [saved-review controls](../../mekugi-tui/modules/changehistory/SPEC.md#saved-review-presentation).
 

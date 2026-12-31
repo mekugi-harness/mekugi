@@ -8747,6 +8747,21 @@
         ]
       },
       {
+        "id": "turn-review",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/changehistory/terminalview/testdata/snapshots/turn-review.txt",
+        "snapshotHash": "3e9ae1428961009df990e30d5483543059bd5cf9b28cb71642fe6d17861bf34e",
+        "fixture": "TestUISnapshotTurnReview",
+        "columns": 81,
+        "rows": [
+          "saved · Turn 2 · Restore the original timeout · 1 file \u001b[38;2;86;211;100m+1\u001b[39m \u001b[38;2;255;161;152m-1\u001b[39m",
+          "  \u001b[1m1/1  timeout\u001b[22m \u001b[38;2;86;211;100m+1\u001b[39m \u001b[38;2;255;161;152m-1\u001b[39m\u001b[2m ────────────────────────────────────────────────────────────\u001b[22m",
+          "  \u001b[2m┄\u001b[22m amber2 \u001b[38;2;86;212;221mmain\u001b[0m",
+          "  \u001b[48;2;49;27;31m\u001b[38;2;230;237;243m\u001b[2m1  │\u001b[22m\u001b[38;2;255;161;152m-\u001b[38;2;230;237;243m\u001b[48;2;100;40;47m30\u001b[48;2;49;27;31m\u001b[48;2;49;27;31m                                                                        \u001b[0m",
+          "  \u001b[48;2;22;42;29m\u001b[38;2;230;237;243m\u001b[2m  1│\u001b[22m\u001b[38;2;86;211;100m+\u001b[38;2;230;237;243m\u001b[48;2;36;76;47m10\u001b[48;2;22;42;29m\u001b[48;2;22;42;29m                                                                        \u001b[0m"
+        ]
+      },
+      {
         "id": "word-diff",
         "theme": "dark",
         "source": "mekugi-tui/modules/changehistory/terminalview/testdata/snapshots/word-diff.txt",

@@ -59,6 +59,7 @@ import type {
   QuestionCall,
   QuestionReplyAnchorItem,
   QuestionSummary,
+  ReviewPage,
   ReviewFile,
   ReviewedFile,
   Roster,
@@ -1706,6 +1707,7 @@ function changesToReview(
     : files.map((file) => file.path);
   return {
     caller,
+    turns: response.turns,
     fileCount: response.fileCount ?? files.length,
     filePaths,
     workspace: response.workspace ?? "",
@@ -2805,6 +2807,57 @@ export class Stream {
     void this.#loadChanges(this.#id, this.#machine, this.#requests.signal);
   }
 
+  async readReview(
+    ids: string[],
+    demand: AbortSignal,
+    cursor?: string,
+    capturePath?: string,
+  ): Promise<ReviewPage> {
+    const machine = this.#machine;
+    const threadId = this.#id;
+    if (!machine || !threadId) throw new Error("Open a thread first.");
+    const signal = AbortSignal.any([demand, this.#requests.signal]);
+    const files: ReviewedFile[] = [];
+    const seen = new Set<string>();
+    let size = 0;
+    // A capture can span pages. Never display a fragment as a complete edit.
+    do {
+      if (cursor && seen.has(cursor)) throw new Error("Repeated change page.");
+      if (cursor) seen.add(cursor);
+      const response: ThreadChangesReadResponse = await machine.request(
+        "thread/changes/read",
+        {
+          threadId,
+          changeIds: ids,
+          ...allChangeScopes,
+          ...(capturePath ? { paths: [capturePath], perCapture: true } : {}),
+          limit: changesPageSize,
+          cursor,
+        },
+        { signal },
+      );
+      signal.throwIfAborted();
+      const page = changesToReview(response, "", (id) => this.#callerName(id));
+      for (const file of page.files) {
+        // A source path can resolve to a normalized move at the destination.
+        // The server scopes both endpoints; join fragments by capture and path.
+        size += file.diff.Diff.length;
+        if (size > 64 * 1024 * 1024) throw new Error("Change history is too large to display.");
+        const last = files.at(-1);
+        if (
+          capturePath &&
+          last?.path === file.path &&
+          last.origins[0]?.Change === file.origins[0]?.Change
+        ) {
+          last.diff.Diff += file.diff.Diff;
+        } else files.push(file);
+      }
+      cursor = response.nextCursor ?? undefined;
+      if (!capturePath) break;
+    } while (cursor);
+    return { files, cursor };
+  }
+
   async moreChanges(demand?: AbortSignal): Promise<void> {
     const id = this.#id;
     const machine = this.#machine;
@@ -2939,6 +2992,7 @@ export class Stream {
           {
             threadId: id,
             callerThreadId: caller || null,
+            includeTurns: true,
             ...allChangeScopes,
             limit: changesPageSize,
           },
@@ -3694,7 +3748,7 @@ export class Stream {
       }
       case "turn/diff/updated": {
         if (!this.#showsEdit(notification.params.threadId)) return;
-        void this.#loadChanges(id, machine, this.#requests.signal);
+        void this.#requestChangesRefresh();
         break;
       }
       case "thread/reverted": {

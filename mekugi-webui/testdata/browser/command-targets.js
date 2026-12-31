@@ -480,7 +480,7 @@ async (page) => {
   const diffBtn = page.locator('button[data-command-diff="/workspace/pkg/sub/rel.go"]');
   await diffBtn.waitFor();
   await diffBtn.click();
-  await page.locator('li[data-file="/workspace/pkg/sub/rel.go"] details[open]').waitFor();
+  await page.locator('li[data-file="/workspace/pkg/sub/rel.go"] [data-file-header] button[aria-expanded="true"]').waitFor();
   if (!changesCursors.includes("2:1")) {
     throw new Error(`expected DiffPanel to page to cursor 2:1, got ${JSON.stringify(changesCursors)}`);
   }

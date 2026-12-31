@@ -171,3 +171,50 @@ func TestUISnapshotCatalogNavigatorCounts(t *testing.T) {
 	}
 	assertRowsSnapshot(t, "catalog-navigator-counts", p.navigation.Render(p.files, p.rendering.Counts, p.view.Selected, 35, 5, p.theme))
 }
+
+func TestUISnapshotTurnReview(t *testing.T) {
+	const path = "/repo/timeout"
+	first := presentation.Chunk{Key: "amber1:" + path, Turn: "a", CaptureOrder: 1, Deferred: true,
+		Catalog: presentation.CatalogState{Before: "10", After: "30"},
+		Origin:  presentation.Origin{Change: "amber1", Caller: "/root"}}
+	first.Review.BeforePath, first.Review.AfterPath = path, path
+	second := first
+	second.Turn, second.Key, second.Change, second.CaptureOrder = "b", "amber2:"+path, "amber2", 2
+	second.Catalog = presentation.CatalogState{Before: "30", After: "10"}
+	p := NewPane("/repo", diffrender.DarkTheme)
+	p.PublishReview(presentation.ReviewView{Workspace: "/repo", Revision: 1,
+		Publication: presentation.Publication{}.With(presentation.GroupCaptures([]presentation.Chunk{first, second})),
+		Turns:       []presentation.Turn{{ID: "b", Number: 2, Prompt: "Restore the original timeout"}, {ID: "a", Number: 1, Prompt: "Increase timeout"}}})
+	paint := func() {
+		t.Helper()
+		if err := p.Paint(t.Context(), io.Discard, 110, 15); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paint()
+	req := p.PatchDemand("thread")
+	if req == nil || req.Turn != "b" || req.Key != second.Key {
+		t.Fatalf("latest turn: %+v", req)
+	}
+	net := uisnapshot.RenderReviewFile(path, path, "30\n", "10\n")
+	p.ApplyPatch(*req, presentation.FilePatch{Net: &net}, nil)
+	paint()
+	title, _ := p.Title()
+	assertRowsSnapshot(t, "turn-review", append([]string{title}, p.lines...))
+	p.Key("<")
+	paint()
+	p.ApplyPatch(*req, presentation.FilePatch{Net: &net}, nil)
+	if older := p.PatchDemand("thread"); older == nil || older.Turn != "a" || older.Key != first.Key {
+		t.Fatalf("older turn: %+v", older)
+	}
+	p.Key("A")
+	paint()
+	if len(p.navigation.Changes.Nodes) != 2 || p.visibleFiles != 0 {
+		t.Fatal("net cancellation should retain both changes")
+	}
+	p.Key(">")
+	paint()
+	if p.turn != "b" {
+		t.Fatal("expected latest turn")
+	}
+}

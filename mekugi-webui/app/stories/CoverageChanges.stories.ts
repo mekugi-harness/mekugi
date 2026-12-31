@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import DiffPanel from "../src/lib/DiffPanel.svelte";
 import { preferences } from "../src/lib/preferences.svelte";
 import type { SavedReview } from "../src/lib/protocol";
@@ -149,5 +149,147 @@ export const LiveDiffDisabled: Story = {
   async play({ canvas }) {
     await expect(canvas.queryByText("Live Diff", { exact: true })).not.toBeInTheDocument();
     await expect(canvas.getByText(/Saved Diff/)).toHaveTextContent(/Saved Diff\s*·\s*2 files/);
+  },
+};
+
+const path = workspace + "/config.ini";
+function edit(id: string, before: number, after: number) {
+  return {
+    key: path,
+    path,
+    status: "M",
+    counts: { Added: 1, Removed: 1 },
+    origins: [{ Change: id, Caller: "/root", Source: "File edit" }],
+    diff: {
+      Diff: "@@ -1 +1 @@\n-timeout = " + before + "\n+timeout = " + after + "\n",
+    },
+  };
+}
+const first = edit("amber1", 10, 30);
+const corrected = edit("amber2", 30, 60);
+const steps = [edit("amber2", 30, 45), edit("amber3", 45, 60)];
+const grouped: SavedReview = {
+  ...review,
+  coverage: "",
+  fileCount: 1,
+  files: [
+    { ...edit("amber1", 10, 60), origins: [first, ...steps].flatMap((file) => file.origins) },
+  ],
+  turns: [
+    {
+      turnId: "second",
+      number: 2,
+      prompt: "Actually, make the timeout 60 seconds",
+      changeIds: ["amber2", "amber3"],
+      filePaths: [path],
+      additions: 1,
+      deletions: 1,
+    },
+    {
+      turnId: "first",
+      number: 1,
+      prompt: "Increase the timeout",
+      changeIds: ["amber1"],
+      filePaths: [path],
+      additions: 1,
+      deletions: 1,
+    },
+  ],
+};
+const byTurn: Story["args"] = {
+  review: grouped,
+  readReview: async (ids: string[], signal: AbortSignal, cursor?: string, capturePath?: string) => {
+    if (cursor) return { files: [] };
+    signal.throwIfAborted();
+    if (capturePath)
+      return { files: [first, ...steps].filter((file) => ids.includes(file.origins[0].Change)) };
+    if (ids[0] === "amber1") return { files: [first] };
+    return {
+      files: [{ ...corrected, origins: steps.flatMap((file) => file.origins) }],
+    };
+  },
+};
+export const LatestTurn: Story = { args: byTurn };
+
+export const RestoredInTurn: Story = {
+  args: {
+    review: {
+      ...grouped,
+      files: [],
+      fileCount: 0,
+      turns: [
+        {
+          ...grouped.turns![0],
+          prompt: "Try a longer timeout, then restore it",
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+    },
+    readReview: async (
+      _ids: string[],
+      _signal: AbortSignal,
+      _cursor?: string,
+      capturePath?: string,
+    ) => ({
+      files: capturePath
+        ? [steps[0], edit("amber3", 45, 30)]
+        : [
+            {
+              ...corrected,
+              status: "=",
+              diff: { Diff: "" },
+              counts: { Added: 0, Removed: 0 },
+              origins: steps.flatMap((file) => file.origins),
+            },
+          ],
+    }),
+  },
+  async play({ canvas, userEvent }) {
+    await expect(await canvas.findByText("No net change.")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Show changes (2)" }));
+    await expect(await canvas.findByRole("button", { name: "Copy amber3" })).toBeVisible();
+  },
+};
+export const ByTurn: Story = {
+  args: byTurn,
+  async play({ canvas, userEvent }) {
+    const show = await canvas.findByRole("button", { name: /Show changes/ });
+    await expect(canvas.queryByText("amber2")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: /Turn 1/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(show).toHaveAccessibleName("Show changes (2)");
+    await userEvent.click(canvas.getByRole("button", { name: /Turn 1/ }));
+    await waitFor(() =>
+      expect(canvas.queryAllByText("config.ini", { exact: false })).toHaveLength(2),
+    );
+  },
+};
+export const OriginalChanges: Story = {
+  args: byTurn,
+  async play({ canvas, userEvent, canvasElement }) {
+    await userEvent.click(await canvas.findByRole("button", { name: /Show changes/ }));
+    await expect(await canvas.findByRole("button", { name: "Copy amber3" })).toBeVisible();
+    const patches = canvasElement.querySelectorAll("[data-diff-row=add]");
+    await expect(patches[0]).toHaveTextContent("timeout = 45");
+    await expect(patches[1]).toHaveTextContent("timeout = 60");
+  },
+};
+export const AllChanges: Story = {
+  args: byTurn,
+  async play({ canvas, userEvent, canvasElement }) {
+    await userEvent.click(canvas.getByRole("combobox", { name: /Group changes/ }));
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole("option", {
+        name: "All changes",
+      }),
+    );
+    await expect(canvas.queryByText("Turn 2")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: "Show changes (3)" })).toBeVisible();
+    await expect(canvasElement.querySelector("[data-diff-row=remove]")).toHaveTextContent(
+      "timeout = 10",
+    );
   },
 };

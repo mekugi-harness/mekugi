@@ -1,24 +1,19 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
-  import FileCode from "@lucide/svelte/icons/file-code";
   import { preferences } from "./preferences.svelte";
-  import type { Attachment } from "svelte/attachments";
-  import AgentName from "./AgentName.svelte";
-  import AutoPage from "./AutoPage.svelte";
-  import { matchReviewedFile, preferredScrollBehavior, workspacePath } from "./diff";
-  import DiffView from "./DiffView.svelte";
-  import Path from "./Path.svelte";
-  import type { CallerReview, Counts, ReviewedFile, SavedReview } from "./protocol";
+  import { matchReviewedFile } from "./diff";
+  import DiffFiles from "./DiffFiles.svelte";
+  import TurnFiles from "./TurnFiles.svelte";
+  import type { CallerReview, Counts, ReadReview, SavedReview } from "./protocol";
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import * as Select from "./ui/select";
-  import { Skeleton } from "./ui/skeleton";
-  import { caret, emptyBox } from "./ui/styles";
+  import { caretButton } from "./ui/styles";
 
   let {
     review,
+    readReview,
     caller,
     callers,
     overview,
@@ -32,6 +27,7 @@
     focusPath,
     onfocused,
   }: {
+    readReview?: ReadReview;
     review: SavedReview | null;
     caller: string;
     callers: CallerReview[];
@@ -47,13 +43,7 @@
     onfocused?: () => void;
   } = $props();
 
-  const wrap = false;
   const files = $derived(review?.files ?? []);
-  const focusIndex = $derived.by(() => {
-    if (!focusPath) return -1;
-    const match = matchReviewedFile(files, focusPath, review?.workspace ?? "");
-    return match ? files.indexOf(match) : -1;
-  });
   const selectedCaller = $derived(
     caller ? callers.find((choice) => choice.caller === caller) : undefined,
   );
@@ -73,126 +63,37 @@
       counts: choice.counts,
     })),
   ]);
-  // Every file starts expanded by default; an IntersectionObserver preloads
-  // diff views as the reader scrolls near them so large reviews stay snappy.
-  let toggled = $state<Record<string, boolean>>({});
-  let nearViewport = $state<Record<string, boolean>>({});
+
   let scroller = $state<HTMLElement>();
-  const open = (file: ReviewedFile) => toggled[file.key] ?? true;
-  const anyOpen = $derived(files.some((file) => open(file)));
-
-  function setAllOpen(nextOpen: boolean) {
-    const nextState: Record<string, boolean> = {};
-    for (const file of files) nextState[file.key] = nextOpen;
-    toggled = nextState;
+  let allChanges = $state(false);
+  let toggled = $state<Record<string, boolean>>({});
+  let expanded = $state<Record<string, boolean>>({});
+  const turns = $derived(review?.turns ?? []);
+  const grouped = $derived(!allChanges && !!turns.length && !!readReview);
+  const focused = $derived.by(() => {
+    if (!grouped || !focusPath) return;
+    const paths = new Map<string, string>();
+    for (const turn of turns)
+      for (const path of turn.filePaths) if (!paths.has(path)) paths.set(path, turn.turnId);
+    return matchReviewedFile(
+      [...paths].map(([path, id]) => ({ path, id })),
+      focusPath,
+      review?.workspace,
+    )?.id;
+  });
+  const isOpen = (id: string, index: number) => focused === id || (expanded[id] ?? index === 0);
+  const anyOpen = $derived(
+    grouped
+      ? turns.some((turn, index) => isOpen(turn.turnId, index))
+      : files.some((file) => toggled[file.key] ?? true),
+  );
+  function setAllOpen(open: boolean) {
+    if (grouped) expanded = Object.fromEntries(turns.map((turn) => [turn.turnId, open]));
+    else toggled = Object.fromEntries(files.map((file) => [file.key, open]));
   }
-
-  let observer: IntersectionObserver | undefined;
-  const observedNodes = new Map<HTMLElement, string>();
   $effect(() => {
-    const root = scroller ?? null;
-    const io = new IntersectionObserver(
-      (entries) => {
-        let changed = false;
-        const nextNear = { ...nearViewport };
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const target = entry.target as HTMLElement;
-          io.unobserve(target);
-          observedNodes.delete(target);
-          const key = target.dataset.file;
-          if (key && !nextNear[key]) {
-            nextNear[key] = true;
-            changed = true;
-          }
-        }
-        if (changed) nearViewport = nextNear;
-      },
-      { root, rootMargin: "240px 0px" },
-    );
-    observer = io;
-    for (const node of observedNodes.keys()) io.observe(node);
-    return () => {
-      io.disconnect();
-      if (observer === io) observer = undefined;
-    };
-  });
-
-  const observeFile =
-    (key: string): Attachment<HTMLElement> =>
-    (node) => {
-      observedNodes.set(node, key);
-      observer?.observe(node);
-      return () => {
-        observedNodes.delete(node);
-        observer?.unobserve(node);
-      };
-    };
-
-  let focusPageRequest: AbortController | undefined;
-  let focusPageCursor = "";
-  $effect(() => () => focusPageRequest?.abort());
-  $effect(() => {
-    const target = focusPath;
-    const found = focusIndex >= 0;
-    const nextCursor = cursor ?? "";
-    untrack(() => {
-      if (!target || found || (focusPageCursor && focusPageCursor !== nextCursor)) {
-        focusPageRequest?.abort();
-        focusPageRequest = undefined;
-        focusPageCursor = "";
-      }
-    });
-  });
-  $effect(() => {
-    if (!focusPath || focusIndex >= 0 || loading || error) return;
-    if (cursor) {
-      if (focusPageCursor === cursor) return;
-      focusPageCursor = cursor;
-      focusPageRequest = new AbortController();
-      untrack(() => onpage(focusPageRequest!.signal));
-    } else if (review) {
-      onfocused?.();
-    }
-  });
-
-  $effect(() => {
-    const viewport = scroller;
-    if (focusIndex < 0 || !viewport) return;
-    const preceding = files.slice(0, focusIndex + 1);
-    const match = preceding[focusIndex];
-    untrack(() => {
-      toggled[match.key] = true;
-      const ready = { ...nearViewport };
-      for (const file of preceding) ready[file.key] = true;
-      nearViewport = ready;
-    });
-    // Measure the rows up to the target before scrolling. Their remembered
-    // sizes keep the target in place when offscreen deferral resumes.
-    let scrollFrame = 0;
-    let doneFrame = 0;
-    const measureFrame = requestAnimationFrame(() => {
-      scrollFrame = requestAnimationFrame(() => {
-        const summary = [...viewport.querySelectorAll<HTMLElement>("[data-file]")]
-          .find((node) => node.dataset.file === match.key)
-          ?.querySelector("summary");
-        if (summary) {
-          const behavior = preferredScrollBehavior();
-          if (viewport.scrollHeight > viewport.clientHeight) {
-            const top = summary.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-            viewport.scrollBy({ top, behavior });
-          } else {
-            summary.scrollIntoView({ block: "start", behavior });
-          }
-        }
-        doneFrame = requestAnimationFrame(() => onfocused?.());
-      });
-    });
-    return () => {
-      cancelAnimationFrame(measureFrame);
-      cancelAnimationFrame(scrollFrame);
-      cancelAnimationFrame(doneFrame);
-    };
+    if (focused !== undefined) expanded[focused] = true;
+    else if (grouped && focusPath && !loading && !error) onfocused?.();
   });
 </script>
 
@@ -244,7 +145,7 @@
           </Select.Content>
         </Select.Root>
       {/if}
-      {#if files.length > 1}
+      {#if (grouped ? turns.length : files.length) > 1}
         <Button
           variant="quiet"
           shape="icon"
@@ -260,109 +161,93 @@
       {/if}
     </div>
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted tabular-nums">
-      <span
-        >Saved Diff{#if headerCount}
-          · {headerCount} {headerCount === 1 ? "file" : "files"}{/if}</span
-      >
-      {#if net}{@render diffStat(net)}{/if}
+      {#if turns.length && readReview}
+        <Select.Root
+          type="single"
+          value={allChanges ? "all" : "turn"}
+          allowDeselect={false}
+          onValueChange={(choice) => (allChanges = choice === "all")}
+        >
+          <Select.Trigger title="Group changes"
+            >{allChanges ? "All changes" : "By turn"}</Select.Trigger
+          >
+          <Select.Content aria-label="Group changes">
+            <Select.Item value="turn" label="By turn">By turn</Select.Item>
+            <Select.Item value="all" label="All changes">All changes</Select.Item>
+          </Select.Content>
+        </Select.Root>
+      {/if}
+      {#if grouped}
+        <span>{turns.length} {turns.length === 1 ? "turn" : "turns"}</span>
+      {:else}
+        <span
+          >Saved Diff{#if headerCount}
+            · {headerCount} {headerCount === 1 ? "file" : "files"}{/if}</span
+        >
+        {#if net}{@render diffStat(net)}{/if}{/if}
       {#if review?.coverage}<span>{review.coverage}</span>{/if}
     </div>
   </div>
   <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
-    {#if files.length}
-      <ul class="grid grid-cols-1 gap-2">
-        {#each files as file, index (file.key)}
-          {@const eager = index < 2}
-          {@const isOpen = open(file)}
-          {@const ready = eager || nearViewport[file.key]}
-          <li
-            data-file={file.key}
-            class:deferred-file={isOpen && !eager}
-            class:measuring-file={index <= focusIndex}
-            {@attach observeFile(file.key)}
-          >
-            <details
-              class="group/disclosure overflow-hidden rounded-card bg-raised"
-              open={isOpen}
-              ontoggle={(e) => {
-                const now = (e.currentTarget as HTMLDetailsElement).open;
-                if (now !== open(file)) toggled[file.key] = now;
-                if (now && !nearViewport[file.key])
-                  nearViewport = { ...nearViewport, [file.key]: true };
-              }}
+    {#if grouped && readReview}
+      {#if error}<Alert
+          >{error}<Button size="sm" variant="quiet" onclick={onretry}>Retry</Button></Alert
+        >{/if}
+      <ol class="grid grid-cols-1 gap-2">
+        {#each turns as turn, index (JSON.stringify([caller, turn.turnId]))}
+          {@const open = isOpen(turn.turnId, index)}
+          <li>
+            <button
+              type="button"
+              aria-expanded={open}
+              class="flex min-h-11 w-full items-center gap-2 rounded-card px-1 text-left text-small hover:bg-active focus-visible:bg-active {caretButton}"
+              onclick={() => (expanded[turn.turnId] = !open)}
             >
-              <summary
-                class="flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-small transition-colors hover:bg-active/80 {caret}"
+              <span class="shrink-0 whitespace-nowrap font-medium"
+                >{turn.number
+                  ? "Turn " + turn.number
+                  : turn.turnId
+                    ? "Edit group " + (turns.length - index)
+                    : "Unattributed"}</span
               >
-                <FileCode
-                  class="size-4 shrink-0 text-muted"
-                  strokeWidth={1.65}
-                  aria-hidden="true"
-                />
-                {#if file.status}<span class="flex-none font-mono text-code text-muted"
-                    >{file.status}</span
-                  >{/if}
-                <span class="min-w-0 flex-1 truncate text-body"
-                  ><Path path={workspacePath(file.path, review?.workspace ?? "")} /></span
-                >
-                {@render diffStat(file.counts)}
-              </summary>
-              {#if isOpen}
-                <div class="px-2.5 pb-2.5">
-                  {#if file.origins.length}
-                    <ul class="flex flex-wrap gap-x-3 gap-y-1 pt-1.5 text-small text-muted">
-                      {#each file.origins as origin (origin.Change)}
-                        <li class="flex items-center gap-1.5">
-                          {#if origin.Caller}<AgentName
-                              name={origin.Caller}
-                              current=""
-                              quiet
-                            />{/if}
-                          <span>{origin.Source}</span>
-                          <span class="font-mono">{origin.Change}</span>
-                        </li>
-                      {/each}
-                    </ul>
-                  {/if}
-                  {#if ready}
-                    <DiffView file={file.diff} workspace={review?.workspace ?? ""} {wrap} />
-                  {:else}
-                    <div
-                      class="mt-1.5 grid gap-1.5 rounded-card bg-raised p-3"
-                      aria-label="Loading diff"
-                    >
-                      <Skeleton class="h-3.5 w-3/4 bg-active" />
-                      <Skeleton class="h-3.5 w-1/2 bg-active" />
-                      <Skeleton class="h-3.5 w-5/6 bg-active" />
-                    </div>
-                  {/if}
-                </div>
+              <span class="min-w-0 flex-1 truncate text-body" title={turn.prompt || undefined}
+                >{turn.prompt ?? ""}</span
+              >
+              <span class="shrink-0 whitespace-nowrap text-muted"
+                >{turn.filePaths.length} {turn.filePaths.length === 1 ? "file" : "files"}</span
+              >
+              {#if turn.additions !== null && turn.deletions !== null}
+                {@render diffStat({ Added: turn.additions, Removed: turn.deletions })}
               {/if}
-            </details>
+            </button>
+            {#if open}
+              <TurnFiles
+                {turn}
+                {readReview}
+                {scroller}
+                workspace={review?.workspace ?? ""}
+                focusPath={focused === turn.turnId ? focusPath : undefined}
+                {onfocused}
+              />
+            {/if}
           </li>
         {/each}
-      </ul>
-    {:else if loading && !review}
-      <Skeleton class="h-9 bg-active" />
-    {:else if !error}
-      <p class={emptyBox}>No file changes recorded for this thread yet.</p>
+      </ol>
+    {:else}
+      <DiffFiles
+        {files}
+        workspace={review?.workspace ?? ""}
+        {readReview}
+        {scroller}
+        bind:toggled
+        {cursor}
+        {loading}
+        {error}
+        {onpage}
+        {onretry}
+        {focusPath}
+        {onfocused}
+      />
     {/if}
-    {#if error}
-      <Alert>{error}<Button size="sm" variant="quiet" onclick={onretry}>Retry</Button></Alert>
-    {/if}
-    {#if cursor}<AutoPage {cursor} ready={!loading && !error} {onpage} />{/if}
   </div>
 </div>
-
-<style>
-  .deferred-file {
-    content-visibility: auto;
-    /* Reserve the summary height before the browser has measured the file. */
-    contain-intrinsic-block-size: auto 2.25rem;
-  }
-
-  .deferred-file:focus-within,
-  .deferred-file.measuring-file {
-    content-visibility: visible;
-  }
-</style>

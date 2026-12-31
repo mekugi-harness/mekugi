@@ -25,12 +25,37 @@ type Publication struct {
 	initialized bool
 }
 
+// Turn identifies a review scope, newest first. An empty scope selects all edits.
+type Turn struct {
+	ID     string `json:"turnId"`
+	Number int    `json:"number"`
+	Prompt string `json:"prompt"`
+}
+
 // ReviewView joins admitted evidence with its attached workspace and coverage.
 // Publication is immutable; revisions identify source replacement, not paint.
 type ReviewView struct {
 	Publication
+	Turns                        []Turn
 	Workspace, Coverage, Failure string
 	Revision                     uint64
+}
+
+// TurnFiles regroups after selection so that moves from later turns cannot
+// rename earlier files and corrections cannot erase their baselines.
+func TurnFiles(files []File, turn string) []File {
+	if turn == "" {
+		return files
+	}
+	var captures []Chunk
+	for _, file := range files {
+		for _, chunk := range file.Chunks {
+			if chunk.Turn == turn {
+				captures = append(captures, chunk)
+			}
+		}
+	}
+	return GroupCaptures(captures)
 }
 
 // With derives one replacement from supplied captures, preserving stable order

@@ -206,7 +206,7 @@ async (page) => {
   const checkSavedScroll = async (files) => {
     await files.getByText("Already saved", { exact: true }).waitFor();
     await files.evaluate((file) => {
-      const summary = file.querySelector("summary").getBoundingClientRect();
+      const summary = file.querySelector("[data-file-header]").getBoundingClientRect();
       const list = file.parentElement;
       const code = file.querySelector('[data-diff-row=add]').closest(".overflow-x-auto");
       if (summary.left < 0 || summary.right > innerWidth + 1 ||

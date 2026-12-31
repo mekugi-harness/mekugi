@@ -94,7 +94,7 @@ func (c *Pane) PatchDemand(thread string) *presentation.FileRequest {
 		if _, ok := c.loaded[file.Key()]; ok {
 			continue
 		}
-		return &presentation.FileRequest{Thread: thread, Key: file.Key(), Caller: c.view.Caller, Revision: c.publicationRevision}
+		return &presentation.FileRequest{Thread: thread, Turn: c.turn, Key: file.Key(), Caller: c.view.Caller, Revision: c.publicationRevision}
 	}
 	if c.navigation.ChangesTab || (c.navigation.Width(c.lastWidth) == 0 && c.stack == 0 && !c.navigation.Focused) {
 		return nil
@@ -109,7 +109,7 @@ func (c *Pane) PatchDemand(thread string) *presentation.FileRequest {
 			continue
 		}
 		if _, known := c.catalogCounts[file.Key()]; !known {
-			return &presentation.FileRequest{Thread: thread, Key: file.Key(), Caller: c.view.Caller, Revision: c.publicationRevision, CountsOnly: true}
+			return &presentation.FileRequest{Thread: thread, Turn: c.turn, Key: file.Key(), Caller: c.view.Caller, Revision: c.publicationRevision, CountsOnly: true}
 		}
 	}
 	return nil
@@ -119,7 +119,7 @@ func (c *Pane) PatchDemand(thread string) *presentation.FileRequest {
 // Compose the exact capture chain through the same caller-baseline reducer
 // as eager publications; retain patches only for files in the viewport.
 func (c *Pane) ApplyPatch(req presentation.FileRequest, patch presentation.FilePatch, err error) {
-	if c.publicationRevision != req.Revision || req.Caller != c.view.Caller || !c.catalog {
+	if c.publicationRevision != req.Revision || req.Caller != c.view.Caller || req.Turn != c.turn || !c.catalog {
 		return
 	}
 	if c.catalogCounts == nil {

@@ -36,6 +36,7 @@ type CatalogState struct {
 
 type FileRequest struct {
 	Thread, Key, Caller string
+	Turn                string `json:",omitzero"`
 	Revision            uint64
 	CountsOnly          bool `json:",omitzero"`
 }
@@ -70,6 +71,7 @@ type Chunk struct {
 	Stream       string
 	Workspace    string // The capturing workspace; empty when unknown.
 	CaptureOrder uint64
+	Turn         string
 	Review       diffmodel.ReviewFile
 	Highlighted  bool
 	Origin

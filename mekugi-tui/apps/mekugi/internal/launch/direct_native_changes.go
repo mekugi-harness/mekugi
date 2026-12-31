@@ -76,7 +76,13 @@ func mergeDirectChangeOrigin(dst, src directChangeOrigin) directChangeOrigin {
 	return dst
 }
 
+type directChangeTurn struct {
+	changes.Turn
+	ChangeIDs []string `json:"changeIds"`
+}
+
 type directThreadChangesResponse struct {
+	Turns      []directChangeTurn   `json:"turns"`
 	Workspace  string               `json:"workspace"`
 	Incomplete bool                 `json:"incomplete"`
 	Changes    []directChangeOrigin `json:"changes"`
@@ -203,6 +209,7 @@ func (c *directNativeConnection) readChangePages(ctx context.Context, params map
 	originIndex := make(map[string]int)
 	err := c.walkChangePages(ctx, params, func(page directThreadChangesResponse) {
 		response.Workspace = cmp.Or(response.Workspace, page.Workspace)
+		response.Turns = append(response.Turns, page.Turns...)
 		response.Incomplete = response.Incomplete || page.Incomplete
 
 		for _, origin := range page.Changes {
@@ -323,7 +330,7 @@ func (r directThreadChangesResponse) captureChunks(workspace string, callers map
 }
 
 func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
-	resp, err := c.readChangePages(c.ctx, map[string]any{"threadId": threadID, "catalogOnly": true, "perCapture": true,
+	resp, err := c.readChangePages(c.ctx, map[string]any{"threadId": threadID, "catalogOnly": true, "perCapture": true, "includeTurns": true,
 		"includeExternal": true, "includeEphemeral": true, "limit": 4096})
 	c.mu.Lock()
 	if c.closed || c.ctx.Err() != nil || threadID != cmp.Or(c.displayedThread, c.mainThread) {
@@ -347,8 +354,21 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 		if resp.Incomplete {
 			coverage = "Partial capture"
 		}
-		files := changes.GroupCaptures(resp.captureChunks(workspace, callers))
-		if review.Revision != 0 && review.Failure == "" && review.Workspace == workspace && review.Coverage == coverage &&
+		chunks := resp.captureChunks(workspace, callers)
+		turns := make([]changes.Turn, 0, len(resp.Turns))
+		membership := make(map[string]string)
+		for _, group := range resp.Turns {
+			group.ID = cmp.Or(group.ID, "?")
+			turns = append(turns, group.Turn)
+			for _, id := range group.ChangeIDs {
+				membership[id] = group.ID
+			}
+		}
+		for i := range chunks {
+			chunks[i].Turn = membership[chunks[i].Change]
+		}
+		files := changes.GroupCaptures(chunks)
+		if review.Revision != 0 && review.Failure == "" && review.Workspace == workspace && review.Coverage == coverage && slices.Equal(review.Turns, turns) &&
 			slices.EqualFunc(review.Files, files, func(a, b changes.File) bool {
 				return a.Path == b.Path && slices.EqualFunc(a.Chunks, b.Chunks, func(prior, next changes.Chunk) bool {
 					prior.Highlighted = next.Highlighted
@@ -358,6 +378,7 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 			return
 		}
 		review.Failure, review.Coverage = "", coverage
+		review.Turns = turns
 		review.Publication = review.Publication.With(files)
 	}
 	c.mu.Lock()
@@ -366,7 +387,7 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 		return
 	}
 	review.Revision, review.Workspace = rev, workspace
-	c.reviewThread, c.review = threadID, &review
+	c.reviewThread, c.review, c.reviewFiles = threadID, &review, nil
 	c.publishLocked()
 }
 
@@ -376,14 +397,30 @@ func (c *directNativeConnection) readReviewFile(ctx context.Context, req changes
 		c.mu.Unlock()
 		return changes.FilePatch{}, nil
 	}
-	files := c.review.Files
-	ws, callers := c.review.Workspace, maps.Clone(c.threadCallers)
+	review, index := c.review, c.reviewFiles
+	if c.reviewScope != req.Turn {
+		index = nil
+	}
+	ws, callers := review.Workspace, maps.Clone(c.threadCallers)
 	c.mu.Unlock()
-	index := slices.IndexFunc(files, func(f changes.File) bool { return f.Key() == req.Key })
-	if index < 0 {
+	if index == nil {
+		// Match the pane's turn-local move chains, even if another turn
+		// renamed and reused a path. Index only the requested scope.
+		files := changes.TurnFiles(review.Files, req.Turn)
+		index = make(map[string]*changes.File, len(files))
+		for i := range files {
+			index[files[i].Key()] = &files[i]
+		}
+		c.mu.Lock()
+		if c.review == review {
+			c.reviewScope, c.reviewFiles = req.Turn, index
+		}
+		c.mu.Unlock()
+	}
+	if index[req.Key] == nil {
 		return changes.FilePatch{}, nil
 	}
-	member := files[index]
+	member := *index[req.Key]
 	patch, err := c.readMemberPatch(ctx, req, member, ws, callers)
 	if err != nil || !req.CountsOnly {
 		return patch, err
@@ -415,6 +452,13 @@ func (c *directNativeConnection) readMemberPatch(ctx context.Context, req change
 		previous = chunk.Catalog.After
 	}
 	params := map[string]any{"threadId": req.Thread, "paths": slices.Sorted(maps.Keys(pathSet)), "cursor": fmt.Sprintf("%d:0", sequence), "limit": 100, "includeExternal": true, "includeEphemeral": true}
+	if req.Turn != "" {
+		ids := make([]string, 0, len(member.Chunks))
+		for _, chunk := range member.Chunks {
+			ids = append(ids, chunk.Change)
+		}
+		params["changeIds"] = ids
+	}
 	// A continuous history at one path needs only its endpoint patch when
 	// no caller edits are hidden. Intermediate churn is not a display cost.
 	if composed && len(pathSet) == 1 {
