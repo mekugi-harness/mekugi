@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
   import ThreadActions from "./ThreadActions.svelte";
   import AgyMark from "./AgyMark.svelte";
@@ -401,7 +402,7 @@
                       <Icon name="bell" size={13} />
                     </span>
                   {:else if state === "working"}
-                    <span class="text-accent-ink"><Icon name="activity" size={15} /></span>
+                    <LoaderCircle size={15} class="text-positive motion-safe:animate-spin" />
                   {:else if acpRow || nativeBackend(thread).kind === "gemini"}
                     <AgyMark size={15} kind={acpRow?.agentKind ?? "gemini"} class="text-muted" />
                   {:else}

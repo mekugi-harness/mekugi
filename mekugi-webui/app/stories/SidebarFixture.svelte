@@ -16,6 +16,7 @@
     wakeups = {},
     status,
     workspaceList = false,
+    mobileHome = false,
     pinnedIds = [],
     unreadIds = [],
     usage,
@@ -29,6 +30,7 @@
     wakeups?: Record<string, number>;
     status: "ready" | "offline" | "loading" | "failed" | "unconfigured";
     workspaceList?: boolean;
+    mobileHome?: boolean;
     pinnedIds?: string[];
     unreadIds?: string[];
     usage?: SidebarUsageState;
@@ -102,9 +104,14 @@
   });
 </script>
 
-<div bind:this={container} style="width: min(17rem, 100%); height: 100dvh;">
+<div
+  bind:this={container}
+  style:width={mobileHome ? "100%" : "min(17rem, 100%)"}
+  style:height="100dvh"
+>
   <Sidebar
-    onhide={noop}
+    {mobileHome}
+    onhide={mobileHome ? undefined : noop}
     onmachines={noop}
     onswitcher={noop}
     onnotifications={noop}

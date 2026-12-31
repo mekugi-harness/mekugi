@@ -93,7 +93,11 @@ Native-local filesystem/editor actions remain native-terminal-only.
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
-  to all standalone threads. Fresh threads appear only after the first
+  to all standalone threads. On narrow screens, show the sidebar thread
+  cards at home and open the workbench only on selecting Threads.
+  Running rows use the sidebar spinner. Scrolling away from the latest
+  message stops following output, including during a slow swipe.
+  Fresh threads appear only after the first
   turn starts, even when another client creates them. Both scopes and
   the workbench sort by total score, then latest update (falling back
   to start time), descending.

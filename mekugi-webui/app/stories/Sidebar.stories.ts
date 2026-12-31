@@ -50,6 +50,9 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Threads: Story = {};
+export const MobileHome: Story = {
+  args: { mobileHome: true, workspaceList: true, extraMachines: ["Build server"] },
+};
 export const ThreadActions: Story = {
   tags: ["webui-only"],
   args: { actions: true },

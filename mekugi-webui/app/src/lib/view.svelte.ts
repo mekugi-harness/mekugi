@@ -2,10 +2,17 @@ import { EMPTY_SELECTION, parseSelection, selectionHash, type Selection } from "
 import { streams } from "./stream.svelte";
 
 // Connection, logical thread and agent together identify this viewer's selection.
-export const view = $state<Selection & { workspace?: string }>(parseSelection(location.hash));
+export const view = $state<Selection & { workspace?: string; workbench?: boolean }>(
+  parseSelection(location.hash),
+);
 
 function restore(): void {
-  Object.assign(view, { workspace: undefined }, EMPTY_SELECTION, parseSelection(location.hash));
+  Object.assign(
+    view,
+    { workspace: undefined, workbench: false },
+    EMPTY_SELECTION,
+    parseSelection(location.hash),
+  );
 }
 addEventListener("popstate", restore);
 addEventListener("hashchange", restore);
@@ -14,7 +21,13 @@ function go(selection: Selection, replace: boolean): void {
   const url = selectionHash(selection) || location.pathname + location.search;
   if (replace) history.replaceState(null, "", url);
   else history.pushState(null, "", url);
-  Object.assign(view, { workspace: undefined }, EMPTY_SELECTION, selection);
+  Object.assign(view, { workspace: undefined, workbench: false }, EMPTY_SELECTION, selection);
+}
+
+// A phone with only one target doesn't need a machine chooser. Replace
+// the empty route so Back can't loop through an automatic selection.
+export function selectDefaultMachine(machine: string): void {
+  go({ machine }, true);
 }
 
 // Switch both parts of the target in one history entry.

@@ -199,8 +199,10 @@ replaying requests.
 If the connector rejects a token, select **Replace token**.
 
 Open a thread to continue it. Select the machine name above the conversation
-to return to its workbench. **Ctrl+K** (**Cmd+K** on Mac) searches machines,
-threads and actions. On a phone, open the sidebar to switch machines.
+to return to its thread list. On phones, the sidebar cards are the home
+screen. Tap **Threads** to open the full workbench with search and filters.
+A green spinner marks running threads in both lists.
+**Ctrl+K** (**Cmd+K** on Mac) searches machines, threads and actions.
 If a link names an unknown machine, choose a machine explicitly.
 
 **New thread** opens a draft on the last selected machine, even if it is

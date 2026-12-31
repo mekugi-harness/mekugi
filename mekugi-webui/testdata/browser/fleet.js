@@ -159,6 +159,11 @@ async (page) => {
   await thread("Build Linux").waitFor();
   const [review, migration] = threads[0];
   await assertList([migration, ...threads[1], review]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await nav.getByRole("link", { name: /Build Linux/ }).waitFor();
+  await nav.getByRole("link", { name: /Review keyboard/ }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await title("All machines").waitFor();
   await button("New thread", nav).click();
   await page.getByTitle("Execution machine", { exact: true }).filter({ hasText: "Archive" }).waitFor();
   check(await button("Start thread").isDisabled(), "Offline draft allowed submission");
@@ -210,7 +215,13 @@ async (page) => {
   check(await thread("Guardian review").count() === 0, "Live Guardian reviewer appeared");
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    // The viewport can resize before the media-query listener closes the desktop sidebar.
+    if (width === 390) {
+      await nav.getByRole("link", { name: /Review keyboard controls/ }).waitFor();
+      check(!await workbench.count(), "Phone opened the workbench without a tap");
+      // The paused clock keeps the approval over the phone navigation.
+      await button("Dismiss notification", notices).click();
+      await button("Threads on Studio", nav).click();
+    }
     if (width < 900) await button("Show sidebar", workbench).waitFor();
     check(await filters.evaluate((group) => [...group.querySelectorAll("button")].every((b) => {
       const icon = b.querySelector("svg[aria-hidden=true]");
@@ -220,6 +231,10 @@ async (page) => {
     })), "Thread filters lost their icon or touch target at " + width);
     for (const [i, sample] of examples.entries()) {
       const row = thread(sample.name);
+      if (sample.id === "work")
+        check(await row.locator("svg").first().evaluate((svg) =>
+          svg.classList.contains("motion-safe:animate-spin") && svg.classList.contains("text-positive")),
+          "Running thread lost the sidebar spinner");
       check(await row.evaluate((link, expected) => {
         const label = [...link.querySelectorAll("span")].find((el) =>
           el.children.length === 0 && el.textContent === expected[0]);
@@ -414,7 +429,13 @@ async (page) => {
   }));
   await page.clock.runFor(100);
   const note = page.getByText("Review note 10", { exact: true });
-  await note.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  // The clock controls animation frames, not native scroll dispatch. Wait
+  // for the second scroll before advancing the reading-position frame.
+  await note.evaluate((el) => new Promise((resolve) => {
+    const viewport = el.closest(".transcript-scroller");
+    viewport.addEventListener("scroll", () => resolve(), { once: true });
+    el.scrollIntoView({ block: "start" });
+  }));
   await button("Latest").waitFor();
   const noteTop = () => note.evaluate((el) => el.getBoundingClientRect().top);
   await page.clock.runFor(100);
@@ -434,7 +455,9 @@ async (page) => {
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   await page.clock.runFor(100);
-  check(Math.abs(await noteTop() - before) < 1, "Changing Hooks in Settings moved the reading position");
+  const after = await noteTop();
+  check(Math.abs(after - before) < 1,
+    "Changing Hooks in Settings moved the reading position from " + before + " to " + after);
   check(await button("Settings", nav).evaluate((b) => b === document.activeElement),
     "Closing Settings lost the footer trigger");
   await button("Display settings").click();
@@ -474,6 +497,7 @@ async (page) => {
   await button("Close dialog").click();
   await title("No open threads").waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
+  await button("Threads on Archive", nav).click();
   await button("Show sidebar").click();
   check(await machineMenu.evaluate((b) => document.activeElement === b), "Drawer missed current machine");
   const headerFits = await nav.evaluate((element) => {
@@ -494,6 +518,8 @@ async (page) => {
   await nav.waitFor();
   await machineMenu.press("Enter");
   await target("Runner").press("Enter");
+  await nav.getByRole("link", { name: /Build Linux/ }).waitFor();
+  await button("Threads on Runner", nav).click();
   await title("Runner").waitFor();
   await assertList(threads[1]);
   await button("Show sidebar").click();

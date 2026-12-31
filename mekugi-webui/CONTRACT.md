@@ -64,7 +64,9 @@ across coordinated updates while preserving those requirements.
   connections; rotating a token retires active connections and cancels in-flight resource reads.
   Unreadable or failed storage shows a persistent warning while keeping current-page connections
   usable.
-- **Target selection**: `#machine=<id>` opens the machine workbench. Add `&new=1` for the
+- **Target selection**: `#machine=<id>` opens the machine workbench on
+  wide screens and the sidebar cards on narrow screens. Selecting Threads
+  opens the workbench without changing this URL. Add `&new=1` for the
   composer or `&thread=<id>` for a thread (or `&acp=<agent>&session=<id>` / `&acp=<agent>&new=1` for an ACP
   target). A thread takes precedence over `new`. Optional `&message=<text>` is read on scoped
   routes (ignored on bare `#machine=<id>`), and `&new=1` also accepts optional `&from=<threadId>`,

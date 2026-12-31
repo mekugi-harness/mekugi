@@ -30,6 +30,8 @@
 
   let {
     onhide,
+    mobileHome = false,
+    onthreads,
     onmachines,
     onswitcher,
     onnotifications,
@@ -37,7 +39,9 @@
     onnavigate,
     usage,
   }: {
-    onhide: () => void;
+    onhide?: () => void;
+    mobileHome?: boolean;
+    onthreads?: () => void;
     onmachines: (trigger: HTMLElement) => void;
     onswitcher: (trigger: HTMLElement) => void;
     onnotifications: () => void;
@@ -64,7 +68,7 @@
     ),
   );
   const inThreadView = $derived(
-    !!(view.session || view.newThread || view.acpSession || view.newAcp),
+    mobileHome || !!(view.session || view.newThread || view.acpSession || view.newAcp),
   );
   let now = $state(Date.now());
   $effect(() => {
@@ -262,14 +266,16 @@
           tooltip
           onclick={(event) => onswitcher(event.currentTarget)}
         />
-        <Button
-          variant="quiet"
-          icon="sidebar"
-          label="Hide sidebar"
-          aria-keyshortcuts={shortcuts.keys("Sidebar")}
-          tooltip
-          onclick={onhide}
-        />
+        {#if onhide}
+          <Button
+            variant="quiet"
+            icon="sidebar"
+            label="Hide sidebar"
+            aria-keyshortcuts={shortcuts.keys("Sidebar")}
+            tooltip
+            onclick={onhide}
+          />
+        {/if}
       </div>
     </div>
     {#if hub.allMachines || machine?.connection === "open"}
@@ -298,6 +304,7 @@
         title="View all threads on {scope}"
         onclick={() => {
           select(hub.allMachines ? undefined : machine?.id);
+          onthreads?.();
           onnavigate();
         }}
       >
@@ -311,8 +318,8 @@
     onscroll={onSidebarScroll}
   >
     {#if machine || hub.allMachines}
-      {#if machine && inThreadView}
-        {#if hub.allMachines}
+      {#if inThreadView}
+        {#if hub.allMachines || !machine}
           {#if !threads.length}<p class={heading}>No open threads</p>{/if}
         {:else if machine.listError && machine.connection === "open"}
           <button

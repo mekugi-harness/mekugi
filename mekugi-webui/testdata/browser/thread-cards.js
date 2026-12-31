@@ -312,6 +312,29 @@ async (page) => {
   await atUnread(firstUnread.text);
   await latestButton.click();
   await latestButton.waitFor({ state: "hidden" });
+  // A slow phone swipe must detach even before it covers a full line.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scroller = page.locator(".transcript-scroller");
+  await scroller.evaluate((el) => el.scrollTop -= 12);
+  await latestButton.waitFor();
+  await page.setViewportSize({ width: 390, height: 784 });
+  await scroller.evaluate(async (el) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    for (let i = 0; i < 12; i++) {
+      const y = el.getBoundingClientRect().top + 80;
+      const row = document.elementFromPoint(195, y)?.closest("[data-entry-id]");
+      if (!row) throw Error("Empty space in phone transcript");
+      const before = row.getBoundingClientRect().top;
+      el.scrollTop -= 72;
+      await frame();
+      await frame();
+      if (!row.isConnected || Math.abs(row.getBoundingClientRect().top - before - 72) > 1)
+        throw Error("Phone transcript jumped at step " + i);
+    }
+  });
+  await latestButton.click();
+  await latestButton.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1280, height: 800 });
   // A detached thread gets a global result receipt, not transcript events.
   notify("thread/status/changed", { threadId: "Second", status: { type: "idle" } });
   const cli = { id: "cli", name: null, preview: "", cwd: "/src/unused", status: { type: "idle" } };
@@ -349,6 +372,13 @@ async (page) => {
   notify("thread/archived", { threadId: "cli" });
   await action("Second", "Unpin");
   await peer.locator(".navigation-thread[data-pinned]").waitFor({ state: "hidden" });
+  await peer.setViewportSize({ width: 390, height: 844 });
+  await peer.goto(base + "/?cards");
+  await card(peer, "First").waitFor();
+  await peer.getByRole("button", { name: "Threads on Demo" }).click();
+  await peer.getByRole("heading", { name: "Demo", exact: true }).waitFor();
+  await peer.reload();
+  await card(peer, "First").waitFor();
   await peer.close();
   await page.getByRole("button", { name: "New thread", exact: true }).first().click();
   await page.locator("#new-text").waitFor();

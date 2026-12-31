@@ -471,7 +471,12 @@
         for (const entry of resized) {
           const key = observedSegmentKeys.get(entry.target);
           if (!key) continue;
-          const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          // Spacers replace the gaps between messages as well as their boxes.
+          const style = getComputedStyle(entry.target);
+          const h =
+            (entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height) +
+            parseFloat(style.marginTop) +
+            parseFloat(style.marginBottom);
           if (h > 0 && Math.abs((map.get(key) ?? 0) - h) >= 1) {
             map.set(key, h);
             dirty = true;
@@ -898,7 +903,9 @@
     // is excluded from hit testing. Keep the last reading anchor while covered.
     if (viewport.closest("[inert]")) return;
     const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    if (!jumping) pinned = distance < 48;
+    // A slow swipe starts inside the old follow threshold. Detach before a
+    // resize or streaming update can pull the reader back to the bottom.
+    if (!jumping) pinned = distance <= 1;
     if (pinned) {
       cancelScrollMeasure();
       source.scroll = { top: viewport.scrollTop, pinned: true };
@@ -1629,9 +1636,13 @@
   }
 
   /* Keep the sticky heading and the row controls outside containment. */
-  .deferred > :global(article) {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 4rem;
+  /* On touch, measure the mounted window once. Expanding placeholders
+     above the reader mid-swipe shifts the entire visible transcript. */
+  @media (min-width: 900px) and (pointer: fine) {
+    .deferred > :global(article) {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 4rem;
+    }
   }
 
   .deferred:focus-within > :global(article),

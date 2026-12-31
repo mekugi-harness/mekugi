@@ -24,7 +24,7 @@
   import Button from "./lib/ui/Button.svelte";
   import Notice from "./lib/ui/Notice.svelte";
   import * as Tooltip from "./lib/ui/tooltip";
-  import { compose, composeAcp, select, view } from "./lib/view.svelte";
+  import { compose, composeAcp, select, selectDefaultMachine, view } from "./lib/view.svelte";
   import type QuickSwitcherComponent from "./lib/QuickSwitcher.svelte";
   import type SettingsComponent from "./lib/Settings.svelte";
 
@@ -96,11 +96,23 @@
     if (machine) hub.rememberMachine(machine.id);
   });
   const thread = $derived(view.session);
+  $effect(() => {
+    if (!wide && hub.loaded && !view.machine && !location.hash && hub.machines.length === 1)
+      selectDefaultMachine(hub.machines[0].id);
+  });
   let sessionTitle = $state<string>();
   const inThread = $derived(!!(machine && ((view.acpAgent && view.acpSession) || thread)));
   $effect(() => {
     if (!inThread) sessionTitle = undefined;
   });
+  const mobileHome = $derived(
+    !wide &&
+      (machine || hub.allMachines) &&
+      !inThread &&
+      !view.newThread &&
+      !view.newAcp &&
+      !view.workbench,
+  );
   const pageTitle = $derived(
     sessionTitle ? `${sessionTitle} · Mekugi` : machine ? `${machine.label} · Mekugi` : "Mekugi",
   );
@@ -161,7 +173,7 @@
   // Below the breakpoint the sidebar is a modal drawer: it takes focus, the
   // sheet behind it is inert, and Escape or the scrim closes it, returning
   // focus to the button that opened it.
-  const modal = $derived(sidebar && !wide);
+  const modal = $derived(sidebar && !wide && !mobileHome);
   let drawer = $state<HTMLElement>();
   $effect(() => {
     if (modal && drawer)
@@ -197,7 +209,7 @@
         else openSwitcher();
         return;
       }
-      if (action === "Sidebar" && !switcher) {
+      if (action === "Sidebar" && !switcher && !mobileHome) {
         event.preventDefault();
         if (sidebar && (modal || drawer?.contains(document.activeElement))) closeSidebar();
         else sidebar = !sidebar;
@@ -209,24 +221,30 @@
 <svelte:window {onkeydown} onstorage={(event) => browser.onStorage(event)} />
 <svelte:head><title>{pageTitle}</title></svelte:head>
 
+{#snippet navigation()}
+  <Sidebar
+    {mobileHome}
+    onthreads={() => (view.workbench = !wide)}
+    onhide={mobileHome ? undefined : closeSidebar}
+    onmachines={manage}
+    onswitcher={openSwitcher}
+    notifications={browser.enabled}
+    onnotifications={() => browser.toggle(!browser.enabled)}
+    onnavigate={hide}
+  />
+{/snippet}
+
 <KeyboardFocus />
 <Tooltip.Provider delayDuration={300}>
   <div class="relative flex h-dvh bg-surface" inert={switcher}>
-    {#if sidebar}
+    {#if sidebar && !mobileHome}
       <div
         bind:this={drawer}
         class={wide
           ? "min-h-0 w-sidebar flex-none border-r border-rule bg-ground"
           : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground"}
       >
-        <Sidebar
-          onhide={closeSidebar}
-          onmachines={manage}
-          onswitcher={openSwitcher}
-          notifications={browser.enabled}
-          onnotifications={() => browser.toggle(!browser.enabled)}
-          onnavigate={hide}
-        />
+        {@render navigation()}
       </div>
       {#if !wide}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the sidebar's own button also hides it) -->
@@ -239,7 +257,9 @@
       {#if hub.storageError && !settings}<Notice role="alert" class="m-3 flex-none"
           >{hub.storageError}</Notice
         >{/if}
-      {#if machine && view.acpAgent && view.acpSession}
+      {#if mobileHome}
+        {@render navigation()}
+      {:else if machine && view.acpAgent && view.acpSession}
         {#key `${machine.id}:${view.acpAgent}:${view.acpSession}`}
           <ThreadView
             {machine}
