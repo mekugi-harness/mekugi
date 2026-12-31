@@ -76,16 +76,6 @@ pub use mcp::McpServerPermissions;
 pub use mcp::ToolPluginContext;
 pub use server::EffectiveMcpServer;
 
-pub use auth_elicitation::CodexAppsAuthElicitation;
-pub use auth_elicitation::CodexAppsAuthElicitationPlan;
-pub use auth_elicitation::CodexAppsConnectorAuthFailure;
-pub use auth_elicitation::MCP_TOOL_CODEX_APPS_META_KEY;
-pub use auth_elicitation::auth_elicitation_completed_result;
-pub use auth_elicitation::auth_elicitation_id;
-pub use auth_elicitation::build_auth_elicitation;
-pub use auth_elicitation::build_auth_elicitation_plan;
-pub use auth_elicitation::connector_auth_failure_from_tool_result;
-pub use auth_elicitation::is_connector_auth_failure_from_tool_result;
 pub use mcp::codex_apps_mcp_server_config;
 pub use mcp::configured_mcp_servers;
 pub use mcp::effective_mcp_servers;
@@ -124,7 +114,6 @@ pub use mcp::qualified_mcp_tool_name_prefix;
 
 mod auth;
 mod auth_changes;
-pub(crate) mod auth_elicitation;
 mod binding;
 pub(crate) mod binding_clients;
 mod catalog;

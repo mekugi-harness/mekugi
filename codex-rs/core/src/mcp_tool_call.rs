@@ -107,10 +107,8 @@ use tracing::error;
 use tracing::field::Empty;
 use url::Url;
 
-mod account;
 mod telemetry;
 
-use account::McpToolAccountError;
 use telemetry::mcp_call_metric_outcome;
 use telemetry::record_mcp_call_outcome_span_telemetry;
 
@@ -123,16 +121,6 @@ const MCP_RESULT_TELEMETRY_SERVER_USER_FLOW_SPAN_ATTR: &str =
     "codex.mcp.server_user_flow.triggered";
 const MCP_RESULT_TELEMETRY_TARGET_ID_MAX_CHARS: usize = 256;
 const MCP_TOOL_CALL_EVENT_MAX_BYTES: usize = DEFAULT_OUTPUT_BYTES_CAP;
-const APPS_INVOCATION_CONTEXT: &str = "invocation_context";
-
-fn apps_invocation_context(tool: &ToolInfo) -> Option<&JsonValue> {
-    tool.tool
-        .meta
-        .as_ref()?
-        .get("_unused")?
-        .get(APPS_INVOCATION_CONTEXT)
-}
-
 fn parse_mcp_tool_arguments(arguments: &str) -> serde_json::Result<Option<JsonValue>> {
     if arguments.trim().is_empty() {
         Ok(None)
@@ -184,7 +172,6 @@ pub(crate) async fn handle_mcp_tool_call(
     };
 
     let prepared = prepared_call.and_then(|call| {
-        let _ = apps_invocation_context(advertised_tool);
         let metadata = mcp_tool_metadata(
             call.tool_info(),
             call.plugin_id(),
@@ -433,13 +420,7 @@ impl McpToolCallItemMetadata {
             mcp_app_resource_uri: metadata.mcp_app_resource_uri.clone(),
             mcp_app_ui: metadata.mcp_app_ui.clone(),
             app_name: trusted_mcp_app_metadata.and_then(|metadata| metadata.connector_name.clone()),
-            action_name: trusted_mcp_app_metadata
-                .and_then(|metadata| metadata.codex_apps_meta.as_ref())
-                .and_then(|meta| meta.get(MCP_TOOL_RESOURCE_URI_META_KEY))
-                .and_then(serde_json::Value::as_str)
-                .and_then(|resource_uri| resource_uri.trim_matches('/').rsplit('/').next())
-                .filter(|action_name| !action_name.is_empty())
-                .map(str::to_string),
+            action_name: None,
             plugin_id: metadata.plugin_id.clone(),
             read_only_hint: metadata
                 .annotations
@@ -740,16 +721,7 @@ async fn handle_approved_mcp_tool_call(
                 &step_context.settings.model_info.input_modalities,
                 Ok(result),
             )?;
-            Ok(maybe_request_codex_apps_auth_elicitation(
-                sess,
-                turn_context,
-                prepared_call.config().approval_policy.value(),
-                call_id,
-                &invocation.server,
-                Some(metadata),
-                result,
-            )
-            .await)
+            Ok(result)
         }
         .await;
         outcome_guard.complete(&result, request_error_code);
@@ -942,18 +914,6 @@ fn truncate_str_to_char_boundary(value: &str, max_chars: usize) -> &str {
         Some((index, _)) => &value[..index],
         None => value,
     }
-}
-
-async fn maybe_request_codex_apps_auth_elicitation(
-    _sess: &Arc<Session>,
-    _turn_context: &TurnContext,
-    _approval_policy: AskForApproval,
-    _call_id: &str,
-    _server: &str,
-    _metadata: Option<&McpToolApprovalMetadata>,
-    result: CallToolResult,
-) -> CallToolResult {
-    result
 }
 
 async fn augment_mcp_tool_request_meta_with_sandbox_state(
@@ -1177,13 +1137,11 @@ pub(crate) struct McpToolApprovalMetadata {
     link_id: Option<String>,
     connector_name: Option<String>,
     connector_description: Option<String>,
-    connected_account_email: Option<String>,
     plugin_id: Option<String>,
     pub(crate) tool_title: Option<String>,
     tool_description: Option<String>,
     mcp_app_resource_uri: Option<String>,
     mcp_app_ui: Option<McpAppUi>,
-    codex_apps_meta: Option<serde_json::Map<String, serde_json::Value>>,
     openai_file_input_optional_fields: Option<HashMap<String, Vec<String>>>,
 }
 
@@ -1261,7 +1219,6 @@ const MCP_TOOL_ITEM_ID_META_KEY: &str = "itemId";
 const MCP_TOOL_SESSION_ID_META_KEY: &str = "sessionId";
 const MCP_TOOL_WINDOW_ID_META_KEY: &str = "windowId";
 const MCP_TOOL_THREAD_ID_META_KEY: &str = "threadId";
-const MCP_TOOL_CONNECTED_ACCOUNT_EMAIL_META_KEY: &str = "connected_account_email";
 const MCP_TOOL_RESOURCE_URI_META_KEY: &str = "resource_uri";
 
 #[cfg(test)]
@@ -1743,7 +1700,6 @@ pub(crate) async fn request_mcp_tool_user_approval(
                 connector_id: connector_id.clone(),
                 connector_name: connector_name.clone(),
                 connector_description: connector_description.clone(),
-                connected_account_email: connected_account_email.clone(),
                 tool_title: tool_title.clone(),
                 tool_description: tool_description.clone(),
                 ..Default::default()
@@ -1953,14 +1909,12 @@ fn mcp_tool_metadata(
     tool_info: &ToolInfo,
     plugin_id: Option<&str>,
     arguments: Option<&JsonValue>,
-) -> Result<McpToolApprovalMetadata, McpToolAccountError> {
+) -> anyhow::Result<McpToolApprovalMetadata> {
     let _ = arguments;
     let server = tool_info.server_name();
     let tool_info = tool_info.clone();
     let connector_description = None;
-    let codex_apps_meta = None;
     let link_id = None;
-    let connected_account_email = None;
 
     let mcp_app_resource_uri = get_mcp_app_resource_uri(tool_info.tool.meta.as_deref());
     let mcp_app_ui = mcp_app_resource_uri.as_ref().and_then(|resource_uri| {
@@ -1988,13 +1942,11 @@ fn mcp_tool_metadata(
         link_id,
         connector_name: tool_info.connector_name,
         connector_description,
-        connected_account_email,
         plugin_id: plugin_id.map(str::to_string),
         tool_title: tool_info.tool.title,
         tool_description: tool_info.tool.description.map(std::borrow::Cow::into_owned),
         mcp_app_resource_uri,
         mcp_app_ui,
-        codex_apps_meta,
         // Disallow custom MCPs from uploading files via fileParams.
         openai_file_input_optional_fields: openai_file_input_optional_fields_for_server(
             server,
@@ -2452,26 +2404,6 @@ async fn maybe_persist_mcp_tool_approval(
 
     // Keep the config reload's large future out of ordinary MCP calls, which never poll it.
     Box::pin(sess.reload_user_config_layer()).await;
-}
-
-async fn persist_codex_app_tool_approval(
-    config: &Config,
-    connector_id: &str,
-    tool_name: &str,
-) -> anyhow::Result<()> {
-    ConfigEditsBuilder::for_config(config)
-        .with_edits([ConfigEdit::SetPath {
-            segments: vec![
-                "apps".to_string(),
-                connector_id.to_string(),
-                "tools".to_string(),
-                tool_name.to_string(),
-                "approval_mode".to_string(),
-            ],
-            value: value("approve"),
-        }])
-        .apply()
-        .await
 }
 
 #[cfg(test)]

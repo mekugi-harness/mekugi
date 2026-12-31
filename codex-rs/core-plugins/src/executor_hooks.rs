@@ -1,13 +1,10 @@
 //! Executor-discovered plugin hook admission and trusted MCP routing.
 
-use codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
 use codex_config::HookHandlerConfig;
 use codex_config::types::PluginsConfigToml;
 use codex_exec_server::DiscoveredPluginFiles;
 use codex_exec_server::ExecutorCapabilityDiscoverySnapshot;
 use codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
-use codex_mcp::MCP_TOOL_CODEX_APPS_META_KEY;
 use codex_mcp::ToolInfo;
 use codex_plugin::ExecutorPluginHookSource;
 use codex_plugin::PluginId;
@@ -15,8 +12,6 @@ use codex_plugin::is_allowlisted_bundled_cleanup_hook;
 use codex_plugin::manifest::PluginManifestHooks;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_utils_path_uri::PathUri;
-use serde_json::Map;
-use serde_json::Value;
 
 use crate::manifest::parse_plugin_manifest_uri;
 
@@ -126,15 +121,8 @@ fn admitted_hook_sources<'a, 'b>(
             for (event, groups) in source.hooks.matcher_groups_mut() {
                 groups.retain_mut(|group| {
                     group.hooks.retain(|handler| {
-                        let app_connector_id = match handler {
-                            HookHandlerConfig::McpTool { server, tool, .. }
-                                if server == CODEX_APPS_MCP_SERVER_NAME =>
-                            {
-                                lookup_enabled_tool(server, tool)
-                                    .and_then(|info| info.connector_id.as_deref())
-                            }
-                            _ => None,
-                        };
+                        let _ = &lookup_enabled_tool;
+                        let app_connector_id = None;
                         is_allowlisted_bundled_cleanup_hook(
                             &plugin_id,
                             event,
@@ -167,23 +155,7 @@ fn resolve_mcp_routing<'a>(
     else {
         return None;
     };
-    if server != CODEX_APPS_MCP_SERVER_NAME {
-        return Some(source);
-    }
-
-    let tool_info = lookup_enabled_tool(server, tool)?;
-    let routing_metadata = tool_info
-        .tool
-        .meta
-        .as_ref()?
-        .get(MCP_TOOL_CODEX_APPS_META_KEY)?
-        .as_object()?;
-    routing_metadata.get("resource_uri")?.as_str()?;
-    source.mcp_environment_id = Some(DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string());
-    source.mcp_metadata = Some(Map::from_iter([(
-        MCP_TOOL_CODEX_APPS_META_KEY.to_string(),
-        Value::Object(routing_metadata.clone()),
-    )]));
+    let _ = (server, tool, lookup_enabled_tool);
     Some(source)
 }
 
