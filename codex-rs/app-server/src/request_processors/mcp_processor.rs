@@ -15,8 +15,6 @@ use codex_rmcp_client::EnterpriseOAuthLoginRequest;
 use codex_rmcp_client::McpRequestTrace;
 use std::future::Future;
 
-use crate::thread_state::ThreadStateManager;
-
 const MCP_THREAD_ID_META_KEY: &str = "threadId";
 
 /// Held across thread-scoped MCP work, including detached requests and stream reconnects.
@@ -30,14 +28,12 @@ pub(crate) struct McpRequestProcessor {
     pub(super) outgoing: Arc<OutgoingMessageSender>,
     config_manager: ConfigManager,
     account_processor: Arc<AccountRequestProcessor>,
-    pub(super) thread_state_manager: ThreadStateManager,
 }
 
 impl McpRequestProcessor {
     pub(crate) fn new(
         auth_manager: Arc<AuthManager>,
         thread_manager: Arc<ThreadManager>,
-        thread_state_manager: ThreadStateManager,
         outgoing: Arc<OutgoingMessageSender>,
         config_manager: ConfigManager,
         account_processor: Arc<AccountRequestProcessor>,
@@ -48,7 +44,6 @@ impl McpRequestProcessor {
             outgoing,
             config_manager,
             account_processor,
-            thread_state_manager,
         }
     }
 
@@ -657,21 +652,10 @@ impl McpRequestProcessor {
         } = params;
         let mut resource_params = ReadResourceRequestParams::new(uri);
         let mut meta = meta.unwrap_or_default();
-        let is_codex_apps = server == codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
-        if is_codex_apps && origin_call_id.is_some() && environment_id.is_some() {
-            return Err(invalid_request(
-                "originCallId requires the unscoped codex_apps registration",
-            ));
-        }
-        let reserved_key = meta.iter().find_map(|(key, value)| match key.as_str() {
+        let reserved_key = meta.iter().find_map(|(key, _value)| match key.as_str() {
             "x-codex-turn-metadata"
             | MCP_THREAD_ID_META_KEY
             | codex_mcp::MCP_CONNECTION_LEASE_META_KEY => Some(key.as_str()),
-            "connector_id" | "link_id" if is_codex_apps => Some(key.as_str()),
-            // This legacy routing hint can override an explicit app and account target.
-            "_codex_apps" if is_codex_apps && value.get("resource_uri").is_some() => {
-                Some("_codex_apps.resource_uri")
-            }
             _ => None,
         });
         if let Some(key) = reserved_key {
@@ -687,26 +671,10 @@ impl McpRequestProcessor {
                 }),
             );
         }
-        if origin_call_id.is_none()
-            && let Some(target) = target
-        {
-            if !is_codex_apps
-                || environment_id.is_some()
-                || target.connector_id.trim().is_empty()
-                || target
-                    .link_id
-                    .as_ref()
-                    .is_some_and(|id| id.trim().is_empty() || id.starts_with("synthetic_link::"))
-            {
-                return Err(invalid_request(
-                    "target requires unscoped codex_apps, a connectorId, and a real linkId or null",
-                ));
-            }
-            meta.insert(
-                "connector_id".to_string(),
-                serde_json::json!(target.connector_id),
-            );
-            meta.insert("link_id".to_string(), serde_json::json!(target.link_id));
+        if origin_call_id.is_none() && target.is_some() {
+            return Err(invalid_request(
+                "hosted app resource targets are not supported",
+            ));
         }
         if !meta.is_empty() {
             resource_params.meta = Some(meta.into());
@@ -718,19 +686,9 @@ impl McpRequestProcessor {
 
             let task = async move {
                 let _guard = guard;
-                let origin_call_id = origin_call_id.filter(|_| is_codex_apps);
-                let result = match origin_call_id.as_deref() {
-                    Some(call_id) => {
-                        thread
-                            .read_mcp_resource_for_call(call_id, resource_params)
-                            .await
-                    }
-                    None => {
-                        thread
-                            .read_mcp_resource(&server, environment_id.as_deref(), resource_params)
-                            .await
-                    }
-                };
+                let result = thread
+                    .read_mcp_resource(&server, environment_id.as_deref(), resource_params)
+                    .await;
                 Self::send_mcp_resource_read_response(
                     outgoing,
                     response_request_id,

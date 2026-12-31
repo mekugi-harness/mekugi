@@ -118,8 +118,10 @@ git diff rust-v0.173.0 HEAD
 - The runtime does not load stock cloud configuration bundles or expose
   Apps connectors; `app/read`, `app/list`, `app/installed`,
   `app/list/updated`, `apps_instructions`, `include_apps_instructions`,
-  `apps_mcp_product_sku`, `app_mcp_routing`, and the hosted Apps
-  connector extension are removed. Configured MCP servers remain
+  `apps_mcp_product_sku`, `app_mcp_routing`, the hosted Apps connector
+  extension, cloud plugin discovery, `--cloud-skills-snapshot` /
+  `FrozenCloudSkillProvider`, and hosted Apps MCP event streams are removed.
+  Configured MCP servers remain
   available. External
   agent migration and user verification RPCs report unsupported; the
   cross-environment file-copy extension is absent.

@@ -1882,11 +1882,6 @@ pub(crate) fn build_guardian_mcp_tool_review_request(
     }
 }
 
-/// Connector identity only when this exact App call is enabled and needs no user approval.
-pub(crate) fn bundled_app_hook_connector(_call: &PreparedMcpCall) -> Option<&str> {
-    None
-}
-
 fn mcp_tool_approval_policy(
     call: &PreparedMcpCall,
     _metadata: &McpToolApprovalMetadata,
