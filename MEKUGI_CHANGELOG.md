@@ -30,6 +30,8 @@ git diff rust-v0.173.0 HEAD
   Responses without including the Codex base prompt.
   Idle resets mark the initial context in local history so the first turn
   can refresh stale catalogs without replacing retained inputs.
+  Gemini Web disables guardian auto-review and routes MCP and tool
+  approvals to the user.
 - Samples without provider counts refresh the context estimate without
   adding to cumulative usage or reporting estimated throughput.
 - `--turn-bridge-listen` serves authenticated private Gemini tool specs
