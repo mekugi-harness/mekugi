@@ -56,7 +56,6 @@ use crate::McpConfig;
 use crate::McpServerKey;
 use crate::binding::McpBinding;
 use crate::binding::PreparedMcpCall;
-use crate::client_tool_catalog::CodexAppsToolSnapshot;
 use crate::connection_manager::BindingCatalogRevision;
 use crate::connection_manager::McpConnectionSet;
 use crate::connection_manager::PreviousMcpConnections;
@@ -396,12 +395,6 @@ impl McpRuntime {
         self.publish(input, /*reuse_previous*/ !reconnect.claimed)
             .await;
         reconnect.claimed = false;
-    }
-
-    /// Starts fresh connections and returns their complete, refreshed Apps catalog.
-    pub async fn replace_fresh(&self, input: McpRuntimeInput) -> anyhow::Result<Vec<ToolInfo>> {
-        self.publish(input, /*reuse_previous*/ false).await;
-        self.latest_hard_refresh_codex_apps_tools_cache().await
     }
 
     /// Revoke a removed thread's EMA access before releasing the registry lock.
@@ -786,14 +779,6 @@ impl McpRuntime {
             .await
     }
 
-    pub async fn latest_hard_refresh_codex_apps_tools_cache(
-        &self,
-    ) -> anyhow::Result<Vec<ToolInfo>> {
-        self.latest_connections()
-            .refresh_codex_apps_tools_for_discovery()
-            .await
-    }
-
     /// Capture before refreshing Core's MCP projection; retry preparation if refresh invalidates it.
     /// Check again at dispatch so an old binding cannot bypass newer App policy.
     pub fn capture_app_hook_admission(&self) -> impl Fn() -> anyhow::Result<()> + Send + Sync {
@@ -828,53 +813,6 @@ impl McpRuntime {
                 "App hook policy changed before dispatch"
             );
             Ok(())
-        }
-    }
-
-    /// Captures the current Apps client under Core's session permit.
-    /// Await the returned fetch after releasing the permit. A stale result is skipped.
-    pub fn capture_apps_tool_refresh(
-        &self,
-    ) -> impl Future<Output = anyhow::Result<Option<CodexAppsToolSnapshot>>> + Send {
-        let (generation, current) = {
-            let generation = self
-                .catalog_publication
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (*generation, self.current.load_full())
-        };
-        let auth_changes = current.auth_manager.as_ref().map(|manager| {
-            let mut changes = manager.auth_change_state_receiver();
-            // Subscribe before reading auth to catch changes during capture.
-            if !current.auth_matches(manager.auth_cached().as_ref()) {
-                changes.mark_changed();
-            }
-            changes
-        });
-        async move {
-            let validate = || {
-                let publication = self
-                    .catalog_publication
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                // Hold the watch read guard through publication. Auth writers take cache then watch.
-                let auth = auth_changes.as_ref().map(watch::Receiver::borrow);
-                (*publication == generation
-                    && Arc::ptr_eq(&self.current.load(), &current)
-                    && auth_changes
-                        .as_ref()
-                        .is_none_or(|changes| matches!(changes.has_changed(), Ok(false))))
-                .then_some((publication, auth))
-            };
-            let config = current
-                .config
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("MCP runtime is not configured"))?;
-            let snapshot = current
-                .connections
-                .refresh_codex_apps_client_catalog(config, validate)
-                .await?;
-            Ok(snapshot.filter(|_| validate().is_some()))
         }
     }
 
@@ -1194,19 +1132,6 @@ pub struct McpRuntimeContext {
     local_http_client: Arc<dyn HttpClient>,
 }
 
-/// Applies the local HTTP headers helper configured for an MCP server.
-///
-/// Callers retain ownership of selecting the underlying HTTP transport. This
-/// function centralizes the helper-specific policy checks and decoration used
-/// by both MCP runtime startup and standalone OAuth login.
-pub fn apply_http_headers_helper(
-    client: Arc<dyn HttpClient>,
-    config: &codex_config::McpServerConfig,
-    local_process_cwd: PathBuf,
-) -> Result<Arc<dyn HttpClient>, String> {
-    apply_caller_headers_helper(client, config, local_process_cwd, None)
-}
-
 fn apply_caller_headers_helper(
     client: Arc<dyn HttpClient>,
     config: &codex_config::McpServerConfig,
@@ -1364,7 +1289,6 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::McpServerPermissions;
 
     fn stdio_server(environment_id: &str) -> McpServerConfig {
         McpServerConfig {
@@ -1409,108 +1333,6 @@ mod tests {
         let (publish, gate) = McpPublicationGate::pending();
         drop(publish);
         assert!(!gate.wait().await);
-    }
-
-    #[tokio::test]
-    async fn cached_bindings_follow_the_clients_catalog_revision() -> anyhow::Result<()> {
-        let codex_home = tempfile::tempdir()?;
-        let connections =
-            crate::connection_manager::tests::create_test_manager_with_ready_apps_client(
-                "search", /*list_started*/ None, /*release_list*/ None,
-            )
-            .await?;
-        // Complete the fixture's shared startup future before testing stable reuse.
-        connections.list_all_tools().await;
-        let mut config = crate::mcp::tests::test_mcp_config(codex_home.path().to_path_buf());
-        config.server_permissions.insert(
-            crate::McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
-            McpServerPermissions::Thread,
-        );
-        let published = Arc::new(PublishedMcpRuntime {
-            connections: Arc::clone(&connections),
-            config: Some(Arc::new(config)),
-            auth: None,
-            auth_token: None,
-            auth_manager: None,
-            auth_owner: None,
-            auth_generation: Arc::new(()),
-            plugins_available: false,
-            ready_selected_capability_roots: Vec::new(),
-            environment_selections: Arc::default(),
-            ready_environments: HashMap::new(),
-            cached_binding: Mutex::new(None),
-        });
-        let runtime = McpRuntime::empty(/*prefix_mcp_tool_names*/ true);
-        runtime.current.store(Arc::clone(&published));
-        runtime
-            .latest_call_tool_without_attribution(
-                CODEX_APPS_MCP_SERVER_NAME,
-                /*environment_id*/ None,
-                "search",
-                /*arguments*/ None,
-                /*meta*/ None,
-            )
-            .await?;
-        assert!(published.cached_binding.lock().unwrap().is_none());
-        let before = McpRuntime::binding_from_published_runtime(
-            Arc::clone(&published),
-            /*required_servers*/ &[],
-            /*required_plugins*/ &HashSet::new(),
-        )
-        .await
-        .expect("initial binding");
-        let repeated = McpRuntime::binding_from_published_runtime(
-            Arc::clone(&published),
-            /*required_servers*/ &[],
-            /*required_plugins*/ &HashSet::new(),
-        )
-        .await
-        .expect("cached initial binding");
-        assert!(Arc::ptr_eq(&before, &repeated));
-
-        connections.refresh_codex_apps_tools_for_discovery().await?;
-
-        let refreshed = McpRuntime::binding_from_published_runtime(
-            Arc::clone(&published),
-            /*required_servers*/ &[],
-            /*required_plugins*/ &HashSet::new(),
-        )
-        .await
-        .expect("refreshed binding");
-        assert!(!Arc::ptr_eq(&before, &refreshed));
-        let call = refreshed
-            .prepare_call(
-                &crate::McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
-                "search",
-            )
-            .expect("refreshed call");
-        let error = call
-            .call_with_preparation(/*requested_timeout*/ None, || async {
-                Err(anyhow::anyhow!("reached refreshed call preparation"))
-            })
-            .await
-            .expect_err("stop before dispatch");
-        assert!(
-            error
-                .to_string()
-                .contains("reached refreshed call preparation")
-        );
-        let repeated = McpRuntime::binding_from_published_runtime(
-            Arc::clone(&published),
-            /*required_servers*/ &[],
-            /*required_plugins*/ &HashSet::new(),
-        )
-        .await
-        .expect("cached refreshed binding");
-        assert!(Arc::ptr_eq(&refreshed, &repeated));
-        let released = Arc::downgrade(&refreshed);
-        drop(refreshed);
-        drop(repeated);
-        assert!(
-            released.upgrade().is_none(),
-            "the runtime cache must not pin an unused binding"
-        );
-        Ok(())
     }
 
     #[tokio::test]

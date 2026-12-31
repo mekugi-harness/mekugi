@@ -1219,7 +1219,6 @@ const MCP_TOOL_ITEM_ID_META_KEY: &str = "itemId";
 const MCP_TOOL_SESSION_ID_META_KEY: &str = "sessionId";
 const MCP_TOOL_WINDOW_ID_META_KEY: &str = "windowId";
 const MCP_TOOL_THREAD_ID_META_KEY: &str = "threadId";
-const MCP_TOOL_RESOURCE_URI_META_KEY: &str = "resource_uri";
 
 #[cfg(test)]
 async fn custom_mcp_tool_approval_mode(
@@ -1625,7 +1624,7 @@ pub(crate) async fn request_mcp_tool_user_approval(
         connector_id,
         connector_name,
         connector_description,
-        connected_account_email,
+        connected_account_email: _,
         tool_title,
         tool_description,
         approval_policy,

@@ -5,7 +5,6 @@ use std::sync::atomic::Ordering;
 
 use anyhow::Context;
 use anyhow::Result;
-use anyhow::anyhow;
 use codex_config::McpStartupReadiness;
 use futures::future::join_all;
 use tracing::Instrument;
@@ -20,11 +19,9 @@ use crate::binding::PreparedMcpCall;
 use crate::binding::PreparedToolInfo;
 use crate::binding_clients::McpBindingClients;
 use crate::client_tool_catalog::ClientToolCatalogRevision;
-use crate::client_tool_catalog::CodexAppsToolSnapshot;
 use crate::client_tool_catalog::ToolCatalogSnapshot;
 use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::rmcp_client::ManagedClient;
-use crate::rmcp_client::list_tools_for_client_uncached;
 use crate::tools::ToolInfo;
 use crate::tools::normalize_tools_for_model_with_prefix;
 
@@ -628,65 +625,6 @@ impl McpConnectionSet {
         )
     }
 
-    /// Refreshes one exact Apps catalog, preserving the raw inventory for app policy.
-    pub(crate) async fn refresh_codex_apps_client_catalog<G>(
-        &self,
-        config: &crate::McpConfig,
-        validate: impl FnOnce() -> Option<G>,
-    ) -> Result<Option<CodexAppsToolSnapshot>> {
-        let view = self
-            .servers
-            .get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-            .ok_or_else(|| anyhow!("unknown MCP server '{CODEX_APPS_MCP_SERVER_NAME}'"))?;
-        let Some((tools, _)) = self.refresh_codex_apps_tool_catalog(validate).await? else {
-            return Ok(None);
-        };
-        let server_has_permission = config
-            .permission_profile_for_server(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-            .is_some();
-        let model_visible_tool_names = tools
-            .iter()
-            .filter(|tool| {
-                server_has_permission
-                    && view.tool_filter.allows(&tool.tool.name)
-                    && self
-                        .tool_plugin_context
-                        .allows_connector_id(tool.connector_id.as_deref())
-                    && tool_is_model_visible(tool)
-            })
-            .map(|tool| tool.tool.name.to_string())
-            .collect();
-        Ok(Some(CodexAppsToolSnapshot {
-            tools,
-            model_visible_tool_names,
-        }))
-    }
-
-    /// Refreshes Apps tools and returns the prepared shared-cache winner for discovery.
-    pub async fn refresh_codex_apps_tools_for_discovery(&self) -> Result<Vec<ToolInfo>> {
-        let view = self
-            .servers
-            .get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-            .ok_or_else(|| anyhow!("unknown MCP server '{CODEX_APPS_MCP_SERVER_NAME}'"))?;
-        let (_, tools) = self
-            .refresh_codex_apps_tool_catalog(|| Some(()))
-            .await?
-            .context("Apps discovery refresh skipped publication")?;
-        let exposure = self
-            .config
-            .as_ref()
-            .map(|config| config.mcp_server_catalog.exposure())
-            .unwrap_or_default();
-        let tools = view.prepare_tools_for_model(tools, &self.tool_plugin_context, exposure);
-        let tools = normalize_tools_for_model_with_prefix(
-            tools,
-            self.prefix_mcp_tool_names,
-            &self.non_prefixed_mcp_tool_servers,
-            exposure,
-        );
-        Ok(tools)
-    }
-
     pub(crate) async fn apps_tools_from_mcp_client(&self) -> Vec<ToolInfo> {
         let Some(client) = self
             .servers
@@ -699,54 +637,5 @@ impl McpConnectionSet {
             .tool_catalog
             .read(|catalog| catalog.tools.to_vec())
             .await
-    }
-
-    /// Publishes the exact client catalog and returns both raw inventories.
-    async fn refresh_codex_apps_tool_catalog<G>(
-        &self,
-        validate: impl FnOnce() -> Option<G>,
-    ) -> Result<Option<(Vec<ToolInfo>, Vec<ToolInfo>)>> {
-        let view = self
-            .servers
-            .get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-            .ok_or_else(|| anyhow!("unknown MCP server '{CODEX_APPS_MCP_SERVER_NAME}'"))?;
-        let managed_client = view
-            .connection
-            .client()
-            .instrument(tracing::info_span!("mcp.apps.client_ready_wait"))
-            .await
-            .context("failed to get client")?;
-        let Some(tools) = managed_client
-            .tool_catalog
-            .refresh(
-                || async {
-                    let (client_tools, meta) = list_tools_for_client_uncached(
-                        CODEX_APPS_MCP_SERVER_NAME,
-                        /*is_codex_apps_mcp_server*/ true,
-                        &managed_client.client,
-                        view.tool_timeout,
-                        view.catalog_item_limit,
-                        managed_client.server_instructions.as_deref(),
-                    )
-                    .await
-                    .with_context(|| {
-                        format!(
-                            "failed to refresh tools for MCP server '{CODEX_APPS_MCP_SERVER_NAME}'"
-                        )
-                    })?;
-                    Ok((client_tools, meta, ()))
-                },
-                validate,
-                |client_tools, _, ()| client_tools.to_vec(),
-            )
-            .await?
-        else {
-            return Ok(None);
-        };
-        let client_tools = managed_client
-            .tool_catalog
-            .read(|catalog| catalog.tools.to_vec())
-            .await;
-        Ok(Some((client_tools, tools)))
     }
 }

@@ -334,14 +334,6 @@ fn ema_catalog_allows_only_configured_servers_without_widening_policy() {
 }
 
 #[test]
-fn qualified_mcp_tool_name_prefix_sanitizes_server_names_without_lowercasing() {
-    assert_eq!(
-        qualified_mcp_tool_name_prefix("Some-Server"),
-        "mcp__Some_Server__".to_string()
-    );
-}
-
-#[test]
 fn mcp_server_permissions_handle_unattached_and_threadless_servers() {
     let mut config = test_mcp_config(PathBuf::new());
     config.permission_profile = PermissionProfile::Disabled;

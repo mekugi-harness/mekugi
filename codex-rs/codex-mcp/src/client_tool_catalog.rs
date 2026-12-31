@@ -8,7 +8,6 @@
 //! Notifications update discovery without waiting for admitted calls to finish.
 //! Failed refreshes retain the last catalog and share a short retry cooldown.
 
-use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -23,20 +22,10 @@ use tokio::sync::Mutex;
 use tokio::sync::RwLock;
 use tokio::sync::RwLockReadGuard;
 use tokio::time::Instant;
-use tracing::Instrument;
 
 use crate::tools::ToolInfo;
 
 const NOTIFICATION_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
-
-/// The exact Apps catalog returned by an awaited refresh of one published runtime.
-pub struct CodexAppsToolSnapshot {
-    /// Raw installed tools, including tools hidden or disabled for the model.
-    pub tools: Vec<ToolInfo>,
-    /// Raw MCP tool names allowed by the same runtime's generic MCP policy.
-    /// App-specific policy is applied by the caller.
-    pub model_visible_tool_names: HashSet<String>,
-}
 
 pub(crate) struct ClientToolCatalog {
     current: RwLock<CatalogState>,
@@ -158,51 +147,6 @@ impl ClientToolCatalog {
             .is_err()
             .then(|| Instant::now() + NOTIFICATION_REFRESH_COOLDOWN);
         result
-    }
-
-    /// Validate under the caller's publication guard after fetching and draining calls.
-    /// The guard covers both shared-provider publication and this client's revision update.
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "refreshes must remain serialized through fetching and catalog publication"
-    )]
-    pub(crate) async fn refresh<C, R, Fut, G>(
-        &self,
-        fetch: impl FnOnce() -> Fut,
-        validate: impl FnOnce() -> Option<G>,
-        publish: impl FnOnce(&[ToolInfo], Option<Arc<serde_json::Value>>, C) -> R,
-    ) -> Result<Option<R>>
-    where
-        Fut: Future<Output = Result<(Vec<ToolInfo>, Option<Arc<serde_json::Value>>, C)>>,
-    {
-        let _refresh = self
-            .refresh_lock
-            .lock()
-            .instrument(tracing::info_span!("mcp.catalog.refresh_lock_wait"))
-            .await;
-        let (tools, meta, context) = fetch()
-            .instrument(tracing::info_span!("mcp.catalog.fetch"))
-            .await?;
-        let _calls = self
-            .calls
-            .write()
-            .instrument(tracing::info_span!("mcp.catalog.active_calls_wait"))
-            .await;
-        let mut current = self
-            .current
-            .write()
-            .instrument(tracing::info_span!("mcp.catalog.publication_lock_wait"))
-            .await;
-        let Some(_validity) = validate() else {
-            return Ok(None);
-        };
-        let _publication = tracing::info_span!("mcp.catalog.publish").entered();
-        let result = publish(&tools, meta.clone(), context);
-        current.tools = tools.into();
-        current.meta = meta;
-        current.revision += 1;
-        current.last_refresh_revision = current.revision;
-        Ok(Some(result))
     }
 
     /// Reject stale calls before preparation. Explicit refreshes wait for the permit;
