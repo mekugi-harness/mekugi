@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=82b44368f35cfa22):
-        - namespace/functions; hash=f2d25c9244a7c038
+00:additional_tools/developer (1; hash=54abf2e634d188ce):
+        - namespace/functions; hash=2fc063a1774474c4
           - custom/exec
           - function/wait
           - function/new_context
@@ -58,7 +58,6 @@ Settings:
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 08:message/user:
     Continue after disabling the cwd tool.
 -- request 3 (turn) --
@@ -77,7 +76,6 @@ Settings:
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 11:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -103,7 +101,6 @@ Settings:
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__cwd`: Return the current working directory of this test server process.
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 15:message/developer:
     <tools>
     Added deferred tool namespaces:

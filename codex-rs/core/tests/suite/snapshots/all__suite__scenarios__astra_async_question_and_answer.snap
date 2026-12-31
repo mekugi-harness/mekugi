@@ -6,8 +6,8 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=03a1644f9a9aa23c):
-        - namespace/functions; hash=a319ad014dfaf074
+00:additional_tools/developer (1; hash=4fc5cc8d4342c434):
+        - namespace/functions; hash=3d63217c63c3a850
           - custom/exec
           - function/wait
           - function/new_context

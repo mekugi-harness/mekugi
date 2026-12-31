@@ -6,8 +6,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=1e037e961d5211f1):
-        - namespace/functions; hash=c8fa4ffd0d1102cf
+00:additional_tools/developer (1; hash=479e4c62a98f6af5):
+        - namespace/functions; hash=36a57da761b6461f
           - custom/exec
           - function/wait
           - function/new_context
@@ -65,8 +65,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 2 (after request 4: settings changed (model))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=1e037e961d5211f1):
-        - namespace/functions; hash=c8fa4ffd0d1102cf
+00:additional_tools/developer (1; hash=479e4c62a98f6af5):
+        - namespace/functions; hash=36a57da761b6461f
           - custom/exec
           - function/wait
           - function/new_context
@@ -141,7 +141,6 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 18:message/developer:
     - Tool: tools.mcp__echo_service__echo
 19:message/developer:
@@ -173,7 +172,6 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 22:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -213,8 +211,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 3 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=1e037e961d5211f1):
-        - namespace/functions; hash=c8fa4ffd0d1102cf
+00:additional_tools/developer (1; hash=479e4c62a98f6af5):
+        - namespace/functions; hash=36a57da761b6461f
           - custom/exec
           - function/wait
           - function/new_context
@@ -287,7 +285,6 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 18:message/developer:
     - Tool: tools.mcp__echo_service__echo
 19:message/developer:
@@ -318,7 +315,6 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 22:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -362,8 +358,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 4 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=1e037e961d5211f1):
-        - namespace/functions; hash=c8fa4ffd0d1102cf
+00:additional_tools/developer (1; hash=479e4c62a98f6af5):
+        - namespace/functions; hash=36a57da761b6461f
           - custom/exec
           - function/wait
           - function/new_context
@@ -436,7 +432,6 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 18:message/developer:
     - Tool: tools.mcp__echo_service__echo
 19:message/developer:
@@ -467,7 +462,6 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 22:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -517,8 +511,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 5 (after request 12: input diverged at item 00)
 -- request 13 (turn) --
-00:additional_tools/developer (1; hash=08c336eb05a08c34):
-        - namespace/functions; hash=ab997677e2fabb6a
+00:additional_tools/developer (1; hash=7cc5253fadc305bc):
+        - namespace/functions; hash=b4e7637e4f1c4f62
           - custom/exec
           - function/wait
           - function/new_context

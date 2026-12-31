@@ -6,8 +6,8 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=e9d07ee7fbffa071):
-        - namespace/functions; hash=d5bec49520eaddd5
+00:additional_tools/developer (1; hash=2065d904db95ba51):
+        - namespace/functions; hash=5ee2812b26df0e8d
           - custom/exec
           - function/wait
           - function/new_context

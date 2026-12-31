@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d229886ee34dc141):
-        - namespace/functions; hash=5748df569283fe6b
+00:additional_tools/developer (1; hash=7d8abd2b30441d06):
+        - namespace/functions; hash=d0ce50e9bd913bb2
           - custom/exec
           - function/wait
           - function/new_context

@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=010fed396c3c8806):
-        - namespace/functions; hash=47d64e917d3abc00
+00:additional_tools/developer (1; hash=c033c54df3f1e90a):
+        - namespace/functions; hash=b4f192527b0c39b4
           - custom/exec
           - function/wait
           - function/new_context
@@ -99,7 +99,6 @@ Settings:
     - `tools.mcp__notes__sandbox_meta`: Return the MCP request metadata received by this test server. This tool is part of plugin `notes`.
     - `tools.mcp__notes__sync`: Synchronize concurrent test calls and optionally delay before or after the barrier. This tool is part of plugin `notes`.
     - `tools.mcp__notes__sync_readonly`: Synchronize concurrent test calls and optionally delay before or after the barrier. This tool is part of plugin `notes`.
-    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 11:message/developer[2]:
     [01] <skills_instructions>
         ## Skills

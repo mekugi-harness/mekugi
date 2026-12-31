@@ -133,6 +133,9 @@ Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in 
 ### `send_message_to_user_async`
 Message the user mid-turn.
 
+### `tools.title(title: string): Promise<string>`
+Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
+
 ### `view_image`
 View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.
 
@@ -184,7 +187,6 @@ declare const tools: { wait_command(args: {
 - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
 - `tools.collaboration__spawn_agent`: No picker-visible model overrides are currently loaded.
 - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant agents. Messages sent to you and new user input also end the wait. Omit yield_time_ms to w...
-- `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
 
 {
   "format": {
