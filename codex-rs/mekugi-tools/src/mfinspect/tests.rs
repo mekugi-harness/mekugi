@@ -191,17 +191,14 @@ fn unsupported_multipath_partial_failure_and_rejected_flags() {
     assert!(out.stderr.starts_with("mfinspect: "));
     assert!(out.stderr.contains("path does not exist"));
 
-    // Rejected flags
-    let out = execute(&s(&["--preview-bytes=10", &go_file.to_string_lossy()]));
-    assert_eq!(out.exit_code, 1);
-    assert!(
-        out.stderr
-            .contains("mfinspect: mfinspect does not accept source preview flags")
-    );
-
-    let out = execute(&s(&["--max-tokens", "100", &go_file.to_string_lossy()]));
-    assert_eq!(out.exit_code, 1);
-    assert!(out.stderr.starts_with("mfinspect: "));
+    let out = execute(&s(&[
+        "-r",
+        "--preview-bytes=10",
+        &go_file.to_string_lossy(),
+    ]));
+    assert_eq!(out.exit_code, 0);
+    assert!(out.stdout.contains("2-2 function F"));
+    assert_eq!(out.stderr, "");
 
     // -- allows option-like paths
     let out = execute(&s(&["--", "--max-tokens=0"]));

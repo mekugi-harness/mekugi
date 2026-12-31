@@ -142,8 +142,8 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
             idx += 1;
             continue;
         }
-        if !ended && (arg == "--max-tokens" || arg.starts_with("--max-tokens=")) {
-            return Err("unknown option \"--max-tokens\"".to_string());
+        if !ended && arg.starts_with('-') {
+            continue;
         }
         operands.push(arg);
     }

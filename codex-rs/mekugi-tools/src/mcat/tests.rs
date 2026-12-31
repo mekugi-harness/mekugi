@@ -161,10 +161,10 @@ fn strict_range_validation_and_disambiguation() {
     assert_eq!(out.exit_code, 0);
     assert_eq!(out.stdout, "literal\n");
 
-    // --max-tokens rejected as unknown option; allowed after --
-    let out = execute(&s(&["--max-tokens", "100", &path]));
-    assert_eq!(out.exit_code, 1);
-    assert!(out.stderr.contains("unknown option"));
+    let out = execute(&s(&["-r", &path, "--extra=yes", "1:2"]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "one\ntwo\n");
+    assert_eq!(out.stderr, "");
 
     let out = execute(&s(&["--", "--max-tokens=0"]));
     assert_eq!(out.exit_code, 1);

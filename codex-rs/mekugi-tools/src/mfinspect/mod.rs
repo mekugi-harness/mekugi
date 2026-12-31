@@ -295,15 +295,6 @@ Outline source structure as START-END KIND NAME.
         };
     }
     let mut as_json = false;
-    for arg in args {
-        if arg == "--" {
-            break;
-        }
-        if arg == "--json" {
-            as_json = true;
-        }
-    }
-
     let mut ended = false;
     let mut paths: Vec<&str> = Vec::new();
 
@@ -312,50 +303,9 @@ Outline source structure as START-END KIND NAME.
             ended = true;
             continue;
         }
-        if !ended && arg == "--json" {
-            continue;
-        }
-        if !ended && arg.starts_with("--preview-bytes") {
-            return ToolOutput {
-                stdout: String::new(),
-                stderr: encode_failure(
-                    as_json,
-                    None,
-                    &InspectFailure {
-                        code: "usage",
-                        message: "mfinspect does not accept source preview flags".to_string(),
-                    },
-                ),
-                exit_code: 1,
-            };
-        }
-        if !ended && (arg == "--max-tokens" || arg.starts_with("--max-tokens=")) {
-            return ToolOutput {
-                stdout: String::new(),
-                stderr: encode_failure(
-                    as_json,
-                    None,
-                    &InspectFailure {
-                        code: "usage",
-                        message: "unknown option \"--max-tokens\"".to_string(),
-                    },
-                ),
-                exit_code: 1,
-            };
-        }
         if !ended && arg.starts_with('-') {
-            return ToolOutput {
-                stdout: String::new(),
-                stderr: encode_failure(
-                    as_json,
-                    None,
-                    &InspectFailure {
-                        code: "usage",
-                        message: format!("unknown option {arg:?}"),
-                    },
-                ),
-                exit_code: 1,
-            };
+            as_json |= arg == "--json";
+            continue;
         }
         paths.push(arg.as_str());
     }
