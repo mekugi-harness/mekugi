@@ -709,7 +709,9 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 		t.Fatalf("missing agent metadata: %+v", ag)
 	}
 
-	// Verify AgyDefaultConfig helper fields.
+	// Verify AgyDefaultConfig helper fields (isolated HOME tests ACP fallback).
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	def := AgyDefaultConfig("/tmp/ws", "https://mcp.example/mcp", "tok-123")
 	if def.ID != "agy" || def.Label != "Antigravity" || def.Kind != "agy" || def.Command != "agy" {
 		t.Fatalf("unexpected AgyDefaultConfig identity: %+v", def)

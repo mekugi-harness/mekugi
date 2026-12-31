@@ -61,10 +61,10 @@ async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
         root.clone(),
         None,
     );
-    let session = super::McpSessionState::new(root.clone(), None);
+    let session = super::McpSessionState::new(root.clone(), false, None);
     let subdir = root.join("override");
     std::fs::create_dir(&subdir).unwrap();
-    let other = super::McpSessionState::new(root, None);
+    let other = super::McpSessionState::new(root, false, None);
     let code = format!(
         "// {}\nconst n = ;\nawait fs.writeFile('result', String(n));\ntext('abcdef'.repeat(n));",
         "x".repeat(1500)
@@ -72,6 +72,7 @@ async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
     let (start, failed) = super::handle_exec_tool(
         &state,
         &session,
+        None,
         &json!({
             "code": code, "workdir": "override", "yield_time_ms": 0, "max_output_tokens": 32
         }),
@@ -88,9 +89,10 @@ async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
         .lines()
         .next()
         .unwrap();
-    let (result, failed) = super::handle_wait_tool(&state, &session, &json!({"cell_id":cell}))
-        .await
-        .unwrap();
+    let (result, failed) =
+        super::handle_wait_tool(&state, &session, None, &json!({"cell_id":cell}))
+            .await
+            .unwrap();
     assert!(failed);
     let diagnostic = result[0]["text"].as_str().unwrap();
     assert_eq!(diagnostic.matches("Recover: ").count(), 1, "{diagnostic}");
@@ -104,17 +106,17 @@ async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
     let edit = format!("{pragma}\n@@ 2\n-const n = ;\n+const n = 1000;");
     let args = json!({"code": edit, "yield_time_ms": 10000});
     assert!(
-        super::handle_exec_tool(&state, &other, &args)
+        super::handle_exec_tool(&state, &other, None, &args)
             .await
             .is_err()
     );
     let invalid = json!({"code": format!("{pragma}\n@@ 1\n-const n = ;\n+const n = 10;")});
     assert!(
-        super::handle_exec_tool(&state, &session, &invalid)
+        super::handle_exec_tool(&state, &session, None, &invalid)
             .await
             .is_err()
     );
-    let (fixed, failed) = super::handle_exec_tool(&state, &session, &args)
+    let (fixed, failed) = super::handle_exec_tool(&state, &session, None, &args)
         .await
         .unwrap();
     let text = fixed[0]["text"].as_str().unwrap();
@@ -130,11 +132,11 @@ async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
     let mut redirected = args.clone();
     redirected["workdir"] = json!(".");
     assert!(
-        super::handle_exec_tool(&state, &session, &redirected)
+        super::handle_exec_tool(&state, &session, None, &redirected)
             .await
             .is_err()
     );
-    let (duplicate, failed) = super::handle_exec_tool(&state, &session, &args)
+    let (duplicate, failed) = super::handle_exec_tool(&state, &session, None, &args)
         .await
         .unwrap();
     assert!(!failed && duplicate[0]["text"].as_str().unwrap().contains("cell ID"));
@@ -159,9 +161,10 @@ async fn stale_recovery_cannot_discard_state_on_a_reconnected_host() -> anyhow::
         root.clone(),
         None,
     );
-    let session = super::McpSessionState::new(root, None);
-    let exec =
-        async |code: &str| super::handle_exec_tool(&state, &session, &json!({"code": code})).await;
+    let session = super::McpSessionState::new(root, false, None);
+    let exec = async |code: &str| {
+        super::handle_exec_tool(&state, &session, None, &json!({"code": code})).await
+    };
     let source = format!("// {}\nconst n = ;\ntext(n);", "x".repeat(1500));
     let (failure, failed) = exec(&source).await.unwrap();
     assert!(failed);
@@ -1298,6 +1301,139 @@ async fn schedule_wakeup_works_over_mcp() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bad_wake_body["result"]["isError"], true);
 
+    shutdown_all_sessions(&state).await;
+    shutdown.cancel();
+    let _ = server_task.await;
+}
+
+#[test]
+fn resolve_max_yield_time_ms_defaults_and_clamps() {
+    assert_eq!(
+        super::resolve_max_yield_time_ms(None),
+        super::MAX_YIELD_TIME_MS
+    );
+    assert_eq!(
+        super::resolve_max_yield_time_ms(Some(0)),
+        super::MAX_YIELD_TIME_MS
+    );
+    assert_eq!(super::resolve_max_yield_time_ms(Some(240_000)), 240_000);
+    assert_eq!(
+        super::resolve_max_yield_time_ms(Some(999_999)),
+        super::MAX_CONFIGURABLE_YIELD_TIME_MS
+    );
+}
+
+#[tokio::test]
+async fn sse_roots_list_updates_session_workdir_and_session_owner_binds() {
+    let default_dir = TempDir::new().unwrap();
+    let session_dir = TempDir::new().unwrap();
+    let fig_dir = TempDir::new().unwrap();
+    let provider = Arc::new(ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
+        std::path::PathBuf::from("/bin/true"),
+    ));
+    let state = super::create_server_state_with_max_yield(
+        provider,
+        fig_dir.path().to_path_buf(),
+        default_dir.path().to_path_buf(),
+        Some("tok".to_string()),
+        Some(300_000),
+    );
+    assert_eq!(state.max_yield_time_ms, 300_000);
+    let exec_desc = state.mcp_tools_list["tools"][0]["description"]
+        .as_str()
+        .unwrap();
+    assert!(exec_desc.contains("max 300000 ms"));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let app = build_router(Arc::clone(&state));
+    let server_task = tokio::spawn(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+            .into_future(),
+    );
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+    let mcp_url = format!("{base}/mcp");
+
+    let (status, sid, _) = post_mcp(
+        &client,
+        &mcp_url,
+        "tok",
+        None,
+        None,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let sid = sid.expect("mcp-session-id");
+
+    // Open SSE GET stream; server immediately queues a roots/list request.
+    let mut sse_resp = client
+        .get(&mcp_url)
+        .bearer_auth("tok")
+        .header(super::HEADER_MCP_SESSION_ID, &sid)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let chunk = tokio::time::timeout(std::time::Duration::from_secs(3), sse_resp.chunk())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let sse_text = String::from_utf8_lossy(&chunk);
+    assert!(
+        sse_text.contains("\"method\":\"roots/list\""),
+        "got {sse_text}"
+    );
+
+    // Client responds to roots/list with router cwd + session cwd.
+    let default_uri = url::Url::from_directory_path(default_dir.path())
+        .unwrap()
+        .to_string();
+    let session_uri = url::Url::from_directory_path(session_dir.path())
+        .unwrap()
+        .to_string();
+    let resp = client
+        .post(&mcp_url)
+        .bearer_auth("tok")
+        .header(super::HEADER_MCP_SESSION_ID, &sid)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": "roots-1",
+            "result": {
+                "roots": [
+                    { "uri": default_uri },
+                    { "uri": session_uri },
+                ]
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+    let session = state.sessions.lock().await.get(&sid).cloned().unwrap();
+    assert_eq!(*session.workdir.read().await, session_dir.path());
+
+    // Bind ACP session owner via POST /sessions/{sid}/owner.
+    let bind_resp = client
+        .post(format!("{base}/sessions/{sid}/owner"))
+        .bearer_auth("tok")
+        .json(&json!({ "acpSessionId": "acp-sess-42" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bind_resp.status(), StatusCode::OK);
+    assert_eq!(
+        session.acp_session_id.lock().await.as_deref(),
+        Some("acp-sess-42")
+    );
+
+    drop(sse_resp);
     shutdown_all_sessions(&state).await;
     shutdown.cancel();
     let _ = server_task.await;

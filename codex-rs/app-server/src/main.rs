@@ -130,6 +130,10 @@ struct AppServerArgs {
     #[arg(long = "code-mode-mcp-workdir", value_name = "DIR", hide = true)]
     code_mode_mcp_workdir: Option<PathBuf>,
 
+    /// Maximum per-call `exec`/`wait` yield window in milliseconds for `--code-mode-mcp`.
+    #[arg(long = "code-mode-mcp-max-yield-ms", value_name = "MS", hide = true)]
+    code_mode_mcp_max_yield_ms: Option<u64>,
+
     /// Print standalone `<environment_facts>` XML for `--cwd` (or current dir) and exit.
     #[arg(long = "environment-facts", hide = true)]
     environment_facts: bool,
@@ -179,6 +183,7 @@ fn main() -> anyhow::Result<()> {
             code_mode_mcp_listen,
             code_mode_mcp_figure_dir,
             code_mode_mcp_workdir,
+            code_mode_mcp_max_yield_ms,
             environment_facts,
             environment_context,
             cwd,
@@ -243,6 +248,7 @@ fn main() -> anyhow::Result<()> {
                 default_workdir,
                 token,
                 host_program: None,
+                max_yield_time_ms: code_mode_mcp_max_yield_ms,
             })
             .await;
         }

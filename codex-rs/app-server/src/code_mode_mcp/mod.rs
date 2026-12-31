@@ -14,7 +14,9 @@ use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -67,6 +69,7 @@ use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
 use crate::code_mode_mcp::pty::PtyManager;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
 use crate::code_mode_mcp::receipts::load_receipt;
+use crate::code_mode_mcp::receipts::receipt_key;
 use crate::code_mode_mcp::receipts::record_exec_command;
 use crate::code_mode_mcp::receipts::record_fs_op;
 use crate::code_mode_mcp::receipts::record_view_image;
@@ -79,10 +82,21 @@ const CODE_MODE_HOST_BIN_ENV: &str = "MEKUGI_CODE_MODE_HOST_BIN";
 const HEADER_MCP_SESSION_ID: &str = "mcp-session-id";
 const HEADER_MEKUGI_WORKDIR: &str = "x-mekugi-workdir";
 const HEADER_MEKUGI_ACP_SESSION: &str = "x-mekugi-acp-session";
-// Keep server-side exec/wait yield waits comfortably below typical 3m0s MCP client timeouts.
+// Keep default server-side exec/wait yield waits comfortably below typical 3m0s MCP client timeouts.
 const MAX_YIELD_TIME_MS: u64 = 120_000;
+const MAX_CONFIGURABLE_YIELD_TIME_MS: u64 = 300_000;
 const MAX_MCP_SESSIONS: usize = 64;
+const MAX_RECEIPT_SESSIONS: usize = 4096;
+const SSE_CHANNEL_CAPACITY: usize = 16;
+const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+
+fn resolve_max_yield_time_ms(configured: Option<u64>) -> u64 {
+    configured
+        .filter(|&ms| ms > 0)
+        .unwrap_or(MAX_YIELD_TIME_MS)
+        .min(MAX_CONFIGURABLE_YIELD_TIME_MS)
+}
 
 /// Configuration for the built-in Code Mode MCP server.
 #[derive(Debug, Clone)]
@@ -92,24 +106,31 @@ pub struct CodeModeMcpConfig {
     pub default_workdir: PathBuf,
     pub token: Option<String>,
     pub host_program: Option<PathBuf>,
+    pub max_yield_time_ms: Option<u64>,
 }
 
 struct McpSessionState {
     workdir: tokio::sync::RwLock<PathBuf>,
+    workdir_locked: AtomicBool,
     acp_session_id: Mutex<Option<String>>,
     code_mode: Mutex<Option<Arc<McpSession<McpSessionDelegate>>>>,
     pty: Arc<PtyManager>,
+    sse_tx: Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
+    next_server_req_id: AtomicU64,
     next_wakeup_id: AtomicU64,
     last_used: Mutex<Instant>,
 }
 
 impl McpSessionState {
-    fn new(workdir: PathBuf, acp_session_id: Option<String>) -> Self {
+    fn new(workdir: PathBuf, workdir_locked: bool, acp_session_id: Option<String>) -> Self {
         Self {
             workdir: tokio::sync::RwLock::new(workdir),
+            workdir_locked: AtomicBool::new(workdir_locked),
             acp_session_id: Mutex::new(acp_session_id),
             code_mode: Mutex::new(None),
             pty: Arc::new(PtyManager::new()),
+            sse_tx: Mutex::new(None),
+            next_server_req_id: AtomicU64::new(1),
             next_wakeup_id: AtomicU64::new(1),
             last_used: Mutex::new(Instant::now()),
         }
@@ -119,7 +140,27 @@ impl McpSessionState {
         *self.last_used.lock().await = Instant::now();
     }
 
+    async fn enqueue_roots_list(&self) {
+        if self.workdir_locked.load(Ordering::Relaxed) {
+            return;
+        }
+        let tx = self.sse_tx.lock().await.clone();
+        let Some(tx) = tx else {
+            return;
+        };
+        let req_id = self.next_server_req_id.fetch_add(1, Ordering::Relaxed);
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": format!("roots-{req_id}"),
+            "method": "roots/list",
+            "params": {},
+        })
+        .to_string();
+        let _ = tx.try_send(payload);
+    }
+
     async fn shutdown(&self) {
+        let _ = self.sse_tx.lock().await.take();
         self.pty.shutdown_all().await;
         let cm = self.code_mode.lock().await.take();
         if let Some(cm) = cm {
@@ -133,9 +174,11 @@ struct ServerState {
     figure_dir: PathBuf,
     default_workdir: PathBuf,
     token: Option<String>,
+    max_yield_time_ms: u64,
     mcp_tools_list: Value,
     nested_tools: Vec<ToolDefinition>,
     sessions: Mutex<HashMap<String, Arc<McpSessionState>>>,
+    receipt_sessions: Mutex<HashMap<String, String>>,
 }
 
 struct McpSessionDelegate {
@@ -314,9 +357,18 @@ fn resolve_host_program(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 
 fn build_router(state: Arc<ServerState>) -> Router {
     Router::new()
-        .route("/mcp", post(handle_mcp_post).delete(handle_mcp_delete))
+        .route(
+            "/mcp",
+            get(handle_mcp_get)
+                .post(handle_mcp_post)
+                .delete(handle_mcp_delete),
+        )
         .route("/health", get(handle_health))
         .route("/receipts/lookup", post(handle_receipt_lookup))
+        .route(
+            "/sessions/{mcp_session_id}/owner",
+            post(handle_session_owner),
+        )
         .route("/processes", get(handle_processes_list))
         .route(
             "/processes/{mcp_session_id}/{process_id}/stop",
@@ -337,12 +389,19 @@ struct ExecArgs<'a> {
     max_output_tokens: Option<usize>,
 }
 
-/// Both MCP discovery and the embedded agy agent consume this catalog.
-/// The caller supplies host-specific or portable shell helper guidance.
-pub fn code_mode_mcp_catalog(shell_guidance: &str) -> (Vec<Value>, Vec<ToolDefinition>) {
+/// The bundled agy launcher requests the maximum yield window. Its static
+/// profile supplies portable shell guidance separately from host discovery.
+pub fn agy_code_mode_mcp_catalog() -> (Vec<Value>, Vec<ToolDefinition>) {
+    code_mode_mcp_catalog("", MAX_CONFIGURABLE_YIELD_TIME_MS)
+}
+
+fn code_mode_mcp_catalog(
+    shell_guidance: &str,
+    max_yield_time_ms: u64,
+) -> (Vec<Value>, Vec<ToolDefinition>) {
     let exec_mcp = json!({
         "name": codex_code_mode::PUBLIC_TOOL_NAME,
-        "description": format!("Execute an async JS module in Mekugi Code Mode. Cell wait defaults to {DEFAULT_EXEC_YIELD_TIME_MS} ms (max {MAX_YIELD_TIME_MS} ms per exec/wait), output to {DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL} tokens."),
+        "description": format!("Execute an async JS module in Mekugi Code Mode. Cell wait defaults to {DEFAULT_EXEC_YIELD_TIME_MS} ms (max {max_yield_time_ms} ms per exec/wait), output to {DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL} tokens."),
         "inputSchema": codex_tools::code_mode_mcp_contract::schema::<ExecArgs>(),
     });
     let tools = vec![
@@ -354,25 +413,39 @@ pub fn code_mode_mcp_catalog(shell_guidance: &str) -> (Vec<Value>, Vec<ToolDefin
     (tools, nested_tool_definitions(shell_guidance))
 }
 
+#[cfg(test)]
 fn create_server_state(
     provider: Arc<dyn CodeModeSessionProvider>,
     figure_dir: PathBuf,
     default_workdir: PathBuf,
     token: Option<String>,
 ) -> Arc<ServerState> {
+    create_server_state_with_max_yield(provider, figure_dir, default_workdir, token, None)
+}
+
+fn create_server_state_with_max_yield(
+    provider: Arc<dyn CodeModeSessionProvider>,
+    figure_dir: PathBuf,
+    default_workdir: PathBuf,
+    token: Option<String>,
+    max_yield_time_ms: Option<u64>,
+) -> Arc<ServerState> {
+    let max_yield_time_ms = resolve_max_yield_time_ms(max_yield_time_ms);
     let guidance = std::env::var_os("PATH")
         .map(|path| codex_tools::code_mode_mcp_contract::mcp_shell_guidance(&path))
         .unwrap_or_default();
-    let (tools, nested_tools) = code_mode_mcp_catalog(&guidance);
+    let (tools, nested_tools) = code_mode_mcp_catalog(&guidance, max_yield_time_ms);
     let mcp_tools_list = json!({ "tools": tools });
     Arc::new(ServerState {
         provider,
         figure_dir,
         default_workdir,
         token: token.filter(|t| !t.is_empty()),
+        max_yield_time_ms,
         mcp_tools_list,
         nested_tools,
         sessions: Mutex::new(HashMap::new()),
+        receipt_sessions: Mutex::new(HashMap::new()),
     })
 }
 
@@ -390,11 +463,12 @@ pub async fn run_code_mode_mcp(config: CodeModeMcpConfig) -> anyhow::Result<()> 
     std::fs::create_dir_all(&config.figure_dir)
         .with_context(|| format!("create figure dir {}", config.figure_dir.display()))?;
 
-    let state = create_server_state(
+    let state = create_server_state_with_max_yield(
         provider,
         config.figure_dir.clone(),
         config.default_workdir,
         config.token,
+        config.max_yield_time_ms,
     );
 
     let listener = TcpListener::bind(&config.listen)
@@ -519,6 +593,7 @@ async fn handle_receipt_lookup(
     if req.code.is_empty() || req.output.is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let key = receipt_key(&req.code, &req.output);
     let figure_dir = state.figure_dir.clone();
     let loaded =
         tokio::task::spawn_blocking(move || load_receipt(&figure_dir, &req.code, &req.output))
@@ -526,17 +601,56 @@ async fn handle_receipt_lookup(
             .ok()
             .flatten();
     match loaded {
-        Some(raw) => (
-            StatusCode::OK,
-            [(
-                axum::http::header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json; charset=utf-8"),
-            )],
-            raw,
-        )
-            .into_response(),
+        Some(raw) => {
+            let mcp_session_id = state.receipt_sessions.lock().await.get(&key).cloned();
+            let body = if let Some(sid) = mcp_session_id
+                && let Ok(mut parsed) = serde_json::from_str::<Value>(&raw)
+                && let Some(obj) = parsed.as_object_mut()
+            {
+                obj.insert("mcpSessionId".to_string(), Value::String(sid));
+                serde_json::to_string(&parsed).unwrap_or(raw)
+            } else {
+                raw
+            };
+            (
+                StatusCode::OK,
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json; charset=utf-8"),
+                )],
+                body,
+            )
+                .into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+#[derive(Deserialize)]
+struct SessionOwnerRequest {
+    #[serde(rename = "acpSessionId")]
+    acp_session_id: String,
+}
+
+async fn handle_session_owner(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    AxumPath(mcp_session_id): AxumPath<String>,
+    axum::Json(req): axum::Json<SessionOwnerRequest>,
+) -> Response {
+    if !check_auth(&headers, state.token.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let acp_session_id = req.acp_session_id.trim();
+    if acp_session_id.is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let session = state.sessions.lock().await.get(&mcp_session_id).cloned();
+    let Some(session) = session else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    *session.acp_session_id.lock().await = Some(acp_session_id.to_string());
+    (StatusCode::OK, axum::Json(json!({ "bound": true }))).into_response()
 }
 
 async fn handle_processes_list(
@@ -608,13 +722,92 @@ async fn handle_mcp_delete(State(state): State<Arc<ServerState>>, headers: Heade
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn handle_mcp_get(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> Response {
+    if !check_auth(&headers, state.token.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(sid) = header_string(&headers, HEADER_MCP_SESSION_ID) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let session = state.sessions.lock().await.get(&sid).cloned();
+    let Some(session) = session else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(SSE_CHANNEL_CAPACITY);
+    *session.sse_tx.lock().await = Some(tx);
+    session.enqueue_roots_list().await;
+
+    let mut keepalive = tokio::time::interval(SSE_KEEPALIVE_INTERVAL);
+    keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    keepalive.reset();
+    let stream = futures::stream::unfold((rx, keepalive), |(mut rx, mut keepalive)| async move {
+        tokio::select! {
+            msg = rx.recv() => {
+                let msg = msg?;
+                let frame = format!("event: message\ndata: {msg}\n\n");
+                Some((Ok::<String, std::convert::Infallible>(frame), (rx, keepalive)))
+            }
+            _ = keepalive.tick() => {
+                Some((Ok::<String, std::convert::Infallible>(": keepalive\n\n".to_string()), (rx, keepalive)))
+            }
+        }
+    });
+    let mut resp = Response::new(axum::body::Body::from_stream(stream));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    resp
+}
+
+fn select_session_root(roots: &[Value], default_workdir: &std::path::Path) -> Option<PathBuf> {
+    let paths: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|entry| entry.get("uri").and_then(Value::as_str))
+        .filter_map(|uri| url::Url::parse(uri).ok())
+        .filter(|parsed| parsed.scheme() == "file")
+        .filter_map(|parsed| parsed.to_file_path().ok())
+        .collect();
+    paths
+        .iter()
+        .rev()
+        .find(|path| path.as_path() != default_workdir)
+        .or_else(|| paths.last())
+        .cloned()
+}
+
+async fn apply_roots_result(state: &ServerState, sid: &str, result: &Value) {
+    let Some(roots) = result.get("roots").and_then(Value::as_array) else {
+        return;
+    };
+    let Some(next_workdir) = select_session_root(roots, &state.default_workdir) else {
+        return;
+    };
+    let session = state.sessions.lock().await.get(sid).cloned();
+    let Some(session) = session else {
+        return;
+    };
+    if session.workdir_locked.load(Ordering::Relaxed) {
+        return;
+    }
+    *session.workdir.write().await = next_workdir;
+}
+
 #[derive(Debug, Deserialize)]
-struct JsonRpcRequest {
+struct JsonRpcMessage {
     #[serde(default)]
     id: Option<Value>,
-    method: String,
+    #[serde(default)]
+    method: Option<String>,
     #[serde(default)]
     params: Value,
+    #[serde(default)]
+    result: Option<Value>,
 }
 
 async fn handle_mcp_post(
@@ -626,7 +819,7 @@ async fn handle_mcp_post(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    let req: JsonRpcRequest = match serde_json::from_slice(&body) {
+    let req: JsonRpcMessage = match serde_json::from_slice(&body) {
         Ok(parsed) => parsed,
         Err(err) => {
             return jsonrpc_response(
@@ -636,8 +829,24 @@ async fn handle_mcp_post(
         }
     };
 
+    let mut session_id = header_string(&headers, HEADER_MCP_SESSION_ID);
+
+    // Client JSON-RPC responses (e.g. to server-initiated roots/list) have no method.
+    let Some(method) = req.method else {
+        if let (Some(sid), Some(result)) = (session_id.as_deref(), req.result.as_ref()) {
+            apply_roots_result(&state, sid, result).await;
+        }
+        return StatusCode::ACCEPTED.into_response();
+    };
+
     // Notifications (no id) get 202 Accepted per MCP Streamable HTTP spec.
     if req.id.is_none() {
+        if method == "notifications/roots/list_changed"
+            && let Some(sid) = session_id.as_deref()
+            && let Some(session) = state.sessions.lock().await.get(sid).cloned()
+        {
+            session.enqueue_roots_list().await;
+        }
         return StatusCode::ACCEPTED.into_response();
     }
     let id = req.id;
@@ -657,16 +866,20 @@ async fn handle_mcp_post(
         header_string(&headers, HEADER_MEKUGI_WORKDIR).map(PathBuf::from)
     };
     let acp_session_override = header_string(&headers, HEADER_MEKUGI_ACP_SESSION);
-    let mut session_id = header_string(&headers, HEADER_MCP_SESSION_ID);
 
-    match req.method.as_str() {
+    match method.as_str() {
         "initialize" => {
             let new_sid = uuid::Uuid::now_v7().to_string();
+            let workdir_locked = workdir_override.is_some();
             let workdir = workdir_override.unwrap_or_else(|| state.default_workdir.clone());
             insert_session_bounded(
                 &state,
                 new_sid.clone(),
-                Arc::new(McpSessionState::new(workdir, acp_session_override)),
+                Arc::new(McpSessionState::new(
+                    workdir,
+                    workdir_locked,
+                    acp_session_override,
+                )),
             )
             .await;
             let requested_version = req
@@ -712,9 +925,10 @@ async fn handle_mcp_post(
                 .cloned()
                 .unwrap_or_else(|| json!({}));
 
+            let sid_ref = session_id.as_deref();
             let call_res = match tool_name {
-                "exec" => handle_exec_tool(&state, &session, &arguments).await,
-                "wait" => handle_wait_tool(&state, &session, &arguments).await,
+                "exec" => handle_exec_tool(&state, &session, sid_ref, &arguments).await,
+                "wait" => handle_wait_tool(&state, &session, sid_ref, &arguments).await,
                 "title" => code_mode_mcp_contract::validate_title_args(arguments).map(|title| {
                     let receipt = json!({"mekugiTitle": title}).to_string();
                     (vec![json!({ "type": "text", "text": receipt })], false)
@@ -798,8 +1012,13 @@ async fn get_or_create_session(
         .clone()
         .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
     *session_id = Some(sid.clone());
+    let workdir_locked = workdir_override.is_some();
     let workdir = workdir_override.unwrap_or_else(|| state.default_workdir.clone());
-    let created = Arc::new(McpSessionState::new(workdir, acp_session_override));
+    let created = Arc::new(McpSessionState::new(
+        workdir,
+        workdir_locked,
+        acp_session_override,
+    ));
     insert_session_bounded(state, sid, Arc::clone(&created)).await;
     created
 }
@@ -835,6 +1054,7 @@ async fn ensure_code_mode_session(
 async fn handle_exec_tool(
     state: &ServerState,
     session: &McpSessionState,
+    mcp_session_id: Option<&str>,
     args: &Value,
 ) -> Result<(Vec<Value>, bool), String> {
     let args =
@@ -867,7 +1087,7 @@ async fn handle_exec_tool(
             .args
             .yield_time_ms
             .unwrap_or(DEFAULT_EXEC_YIELD_TIME_MS)
-            .min(MAX_YIELD_TIME_MS),
+            .min(state.max_yield_time_ms),
     );
     attempt
         .args
@@ -886,8 +1106,9 @@ async fn handle_exec_tool(
         .await?;
     let elapsed = started.elapsed();
     Ok(format_runtime_response(
-        &state.figure_dir,
+        state,
         session,
+        mcp_session_id,
         &cm_session,
         session_workdir,
         response,
@@ -900,6 +1121,7 @@ async fn handle_exec_tool(
 async fn handle_wait_tool(
     state: &ServerState,
     session: &McpSessionState,
+    mcp_session_id: Option<&str>,
     args: &Value,
 ) -> Result<(Vec<Value>, bool), String> {
     let cell_id = args
@@ -914,7 +1136,7 @@ async fn handle_wait_tool(
         .get("yield_time_ms")
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_WAIT_YIELD_TIME_MS)
-        .min(MAX_YIELD_TIME_MS);
+        .min(state.max_yield_time_ms);
     let max_output_tokens = args
         .get("max_tokens")
         .or_else(|| args.get("max_output_tokens"))
@@ -937,8 +1159,9 @@ async fn handle_wait_tool(
         .as_ref()
         .map(|d| (wait_key.as_str(), d.workdir.as_path(), &d.recorder));
     Ok(format_runtime_response(
-        &state.figure_dir,
+        state,
         session,
+        mcp_session_id,
         &cm_session,
         session_workdir,
         response,
@@ -989,15 +1212,31 @@ async fn prepare_cd<'a>(
 }
 
 #[tracing::instrument(skip_all)]
+async fn record_receipt_session(state: &ServerState, key: String, mcp_session_id: &str) {
+    if key.is_empty() || mcp_session_id.is_empty() {
+        return;
+    }
+    let mut guard = state.receipt_sessions.lock().await;
+    if guard.len() >= MAX_RECEIPT_SESSIONS && !guard.contains_key(&key) {
+        if let Some(evict_key) = guard.keys().next().cloned() {
+            guard.remove(&evict_key);
+        }
+    }
+    guard.insert(key, mcp_session_id.to_string());
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn format_runtime_response(
-    figure_dir: &std::path::Path,
+    state: &ServerState,
     session: &McpSessionState,
+    mcp_session_id: Option<&str>,
     cm: &McpSession<McpSessionDelegate>,
     workdir: tokio::sync::RwLockReadGuard<'_, PathBuf>,
     response: RuntimeResponse,
     elapsed: Duration,
     receipt_ctx: Option<(&str, &std::path::Path, &ReceiptRecorder)>,
 ) -> (Vec<Value>, bool) {
+    let figure_dir = &state.figure_dir;
     // Refusal is part of the completed cell's output, not a transport error.
     let pending = match &response {
         RuntimeResponse::Result {
@@ -1134,16 +1373,23 @@ async fn format_runtime_response(
                 save_receipt(&dir, &code_owned, &out_owned, receipt_items)
             })
             .await;
-            if let Err(err) = save_res.map_err(|e| e.to_string()).and_then(|r| r) {
-                out.truncate(receipt_start);
-                tracing::warn!("failed to persist code-mode receipt: {err}");
-                if change.take().is_some() {
-                    out.truncate(before_cd);
-                    out.push_str(&format!("\ncd receipt delivery failed: {err}"));
-                    failed = true;
-                } else if messaging || has_figures {
-                    out.push_str(&format!("\nReceipt delivery failed: {err}"));
-                    failed = true;
+            match save_res.map_err(|e| e.to_string()).and_then(|r| r) {
+                Ok(key) => {
+                    if let Some(sid) = mcp_session_id {
+                        record_receipt_session(state, key, sid).await;
+                    }
+                }
+                Err(err) => {
+                    out.truncate(receipt_start);
+                    tracing::warn!("failed to persist code-mode receipt: {err}");
+                    if change.take().is_some() {
+                        out.truncate(before_cd);
+                        out.push_str(&format!("\ncd receipt delivery failed: {err}"));
+                        failed = true;
+                    } else if messaging || has_figures {
+                        out.push_str(&format!("\nReceipt delivery failed: {err}"));
+                        failed = true;
+                    }
                 }
             }
         }
@@ -1154,6 +1400,7 @@ async fn format_runtime_response(
     if let Some((mut guard, next)) = change {
         cm.recovery.clear();
         *guard = next;
+        session.workdir_locked.store(true, Ordering::Relaxed);
     }
     (content, failed)
 }

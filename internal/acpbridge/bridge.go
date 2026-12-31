@@ -220,6 +220,7 @@ type Bridge struct {
 	wakeups          map[sessionKey][]SessionWakeup
 	sessionOverrides map[sessionKey]sessionOverride
 	sessionMCPOwners map[sessionKey]string
+	boundMCPSessions map[string]string
 	wakeupNotify     chan struct{}
 	pendingPerms     map[string]*pendingPermission
 	permSeq          atomic.Int64
@@ -251,6 +252,7 @@ func New(cfg Config) (*Bridge, error) {
 		wakeups:             make(map[sessionKey][]SessionWakeup),
 		sessionOverrides:    make(map[sessionKey]sessionOverride),
 		sessionMCPOwners:    make(map[sessionKey]string),
+		boundMCPSessions:    make(map[string]string),
 		wakeupNotify:        make(chan struct{}, 1),
 		pendingPerms:        make(map[string]*pendingPermission),
 	}
@@ -1238,6 +1240,9 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 			if sideEffect.receiptCode != "" && sideEffect.receiptOutput != "" {
 				if rec, found := b.fetchCodeModeReceipt(b.ctx, sideEffect.receiptCode, sideEffect.receiptOutput); found {
 					receipt = rec
+					if rec.MCPSessionID != "" && key.sessionID != "" {
+						b.bindMCPSessionOwner(b.ctx, key.sessionID, rec.MCPSessionID)
+					}
 				}
 			}
 			if len(sideEffect.reconcileConfigOpts) > 0 {

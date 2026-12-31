@@ -22,7 +22,7 @@ reported file with `read_file`.
 
 ## `exec`
 
-Execute an async JS module in Mekugi Code Mode. Cell wait defaults to 10000 ms (max 120000 ms per exec/wait), output to 10000 tokens.
+Execute an async JS module in Mekugi Code Mode. Cell wait defaults to 10000 ms (max 300000 ms per exec/wait), output to 10000 tokens.
 
 ```ts
 exec(args: {

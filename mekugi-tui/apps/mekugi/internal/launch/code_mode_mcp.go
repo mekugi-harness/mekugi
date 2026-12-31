@@ -79,6 +79,7 @@ func startBuiltinCodeModeMCP(figureDir, workdir string) (string, string, func() 
 	args := []string{
 		"--code-mode-mcp",
 		"--code-mode-mcp-listen", "127.0.0.1:0",
+		"--code-mode-mcp-max-yield-ms", "300000",
 	}
 	if strings.TrimSpace(figureDir) != "" {
 		args = append(args, "--code-mode-mcp-figure-dir", figureDir)

@@ -1,7 +1,9 @@
 package acpbridge
 
 import (
+	json "encoding/json/v2"
 	"os"
+	"slices"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -135,5 +137,68 @@ func TestLoadConfigAgentEnv(t *testing.T) {
 	}
 	if len(cfg.Agents) != 1 || cfg.Agents[0].Env["HTTPS_PROXY"] != "http://127.0.0.1:8888" {
 		t.Fatalf("unexpected agent env: %+v", cfg.Agents)
+	}
+}
+
+func TestEnsureAgyGeminiOverlayDir(t *testing.T) {
+	home := t.TempDir()
+	state := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", state)
+
+	srcGemini := filepath.Join(home, ".gemini")
+	srcConfig := filepath.Join(srcGemini, "config")
+	if err := os.MkdirAll(filepath.Join(srcGemini, "antigravity-cli"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(srcConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcConfig, "hooks.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcConfig, "mcp_config.json"), []byte(`{"mcpServers":{"other":{"url":"http://localhost:9999/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	def := AgyDefaultConfig("/tmp/ws", "http://127.0.0.1:43210/mcp", "tok-xyz")
+	if len(def.MCPServers) != 0 {
+		t.Fatalf("expected empty ACP MCPServers when overlay succeeds, got %+v", def.MCPServers)
+	}
+	idx := slices.Index(def.Args, "--gemini-dir")
+	if idx < 0 || idx+1 >= len(def.Args) {
+		t.Fatalf("expected --gemini-dir in args, got %v", def.Args)
+	}
+	overlay := def.Args[idx+1]
+
+	// Verify symlinks preserve auth/state and sibling config files.
+	if target, err := os.Readlink(filepath.Join(overlay, "antigravity-cli")); err != nil || target != filepath.Join(srcGemini, "antigravity-cli") {
+		t.Fatalf("unexpected antigravity-cli symlink: target=%q err=%v", target, err)
+	}
+	if target, err := os.Readlink(filepath.Join(overlay, "config", "hooks.json")); err != nil || target != filepath.Join(srcConfig, "hooks.json") {
+		t.Fatalf("unexpected hooks.json symlink: target=%q err=%v", target, err)
+	}
+
+	// Verify merged mcp_config.json preserves other servers and sets timeoutSeconds=-1.
+	raw, err := os.ReadFile(filepath.Join(overlay, "config", "mcp_config.json"))
+	if err != nil {
+		t.Fatalf("read overlay mcp_config.json: %v", err)
+	}
+	var parsed struct {
+		MCPServers map[string]struct {
+			URL            string            `json:"url"`
+			Headers        map[string]string `json:"headers"`
+			TimeoutSeconds int               `json:"timeoutSeconds"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal overlay mcp_config.json: %v", err)
+	}
+	if parsed.MCPServers["other"].URL != "http://localhost:9999/mcp" {
+		t.Fatalf("existing server lost: %+v", parsed.MCPServers)
+	}
+	cm := parsed.MCPServers["mekugi-code-mode"]
+	if cm.URL != "http://127.0.0.1:43210/mcp" || cm.TimeoutSeconds != -1 || cm.Headers["Authorization"] != "Bearer tok-xyz" {
+		t.Fatalf("unexpected mekugi-code-mode entry: %+v", cm)
 	}
 }

@@ -273,3 +273,46 @@ func TestClassifyAgyTailActivityCanceledAndSuppressed(t *testing.T) {
 		t.Fatalf("newer generic = (%v, %q), want (true, Thinking)", working, act)
 	}
 }
+
+func TestBindMCPSessionOwnerAndDedupe(t *testing.T) {
+	var calls int
+	var gotPath, gotAuth, gotOwner string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		var body struct {
+			ACPSessionID string `json:"acpSessionId"`
+		}
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
+			t.Errorf("unmarshal body: %v", err)
+		}
+		gotOwner = body.ACPSessionID
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	b, err := New(Config{
+		FigureUpstreamURL:   srv.URL + "/mcp",
+		FigureUpstreamToken: "secret-tok",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	b.bindMCPSessionOwner(t.Context(), "acp-sess-1", "mcp-sess-9")
+	b.bindMCPSessionOwner(t.Context(), "acp-sess-1", "mcp-sess-9")
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (deduped)", calls)
+	}
+	if gotPath != "/sessions/mcp-sess-9/owner" {
+		t.Fatalf("path = %q, want /sessions/mcp-sess-9/owner", gotPath)
+	}
+	if gotAuth != "Bearer secret-tok" {
+		t.Fatalf("auth = %q, want Bearer secret-tok", gotAuth)
+	}
+	if gotOwner != "acp-sess-1" {
+		t.Fatalf("owner = %q, want acp-sess-1", gotOwner)
+	}
+}

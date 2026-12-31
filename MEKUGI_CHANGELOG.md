@@ -66,9 +66,13 @@ git diff rust-v0.173.0 HEAD
   not require a separate Codex executable.
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
-  `schedule_wakeup`, `title`). Async questions, messages and `cd(path)` are
-  nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
-  sibling `codex-code-mode-host` for bundled ACP sessions. The hidden
+  `schedule_wakeup`, `title`), with `--code-mode-mcp-max-yield-ms` to raise
+  the per-call yield cap above the 120s default (up to 300s), `GET /mcp` SSE
+  `roots/list` session-workdir tracking, and `POST /sessions/{id}/owner` plus
+  `mcpSessionId` receipt metadata for out-of-band ACP session attribution.
+  Async questions, messages and `cd(path)` are nested in `exec`, alongside
+  `fs`, `utils` and `ui`. The server uses its sibling `codex-code-mode-host`
+  for bundled ACP sessions. The hidden
   `--environment-context` probe renders the local workspace, shell,
   date, timezone and host/Git facts without a native turn. The standalone
   `--environment-facts` probe remains available. The MCP server derives
