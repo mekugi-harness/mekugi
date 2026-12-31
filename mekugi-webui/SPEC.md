@@ -37,7 +37,7 @@
 - Show “Hook running” above the composer while a hook is running in the
   active turn, including after the final reply. Requests for input or
   approval take priority.
-- Offer follow-up actions on the latest completed reply while idle.
+- Offer follow-up actions on the latest completed or interrupted reply while idle.
   Mekugi, Antigravity and Gemini accept a trailing `follow_up_actions`
   frame with one to three plain `action` labels. Gemini also accepts
   `ElicitationsGroup` with separate labels and queries.

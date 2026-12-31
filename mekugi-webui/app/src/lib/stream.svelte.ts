@@ -1301,7 +1301,8 @@ export function buildFeed(
       lastMessage--;
     }
     let offerIndex = -1;
-    if (turn.status === "completed") {
+    const offersFollowUps = turn.status === "completed" || turn.status === "interrupted";
+    if (offersFollowUps) {
       let scanHookIdx = 0;
       let afterHookBlock = false;
       for (let i = 0; i < turn.items.length; i++) {
@@ -1346,7 +1347,7 @@ export function buildFeed(
         !item.delivery &&
         (!item.phase || item.phase === "final_answer") &&
         !live
-          ? turn.status === "completed"
+          ? offersFollowUps
             ? i === offerIndex
               ? "completed"
               : "historical"
@@ -1381,9 +1382,9 @@ export function buildFeed(
         if (entry) {
           if (entry.text && replyStatus === "completed") {
             Object.assign(entry, replyContent(entry.text, replyProvider));
-          } else if (entry.text && replyStatus === "historical") {
-            // An async answer can extend the same turn after a final reply.
-            // Keep its prose, but never reactivate a superseded offer.
+          } else if (entry.text && (replyStatus === "historical" || replyStatus === "failed")) {
+            // An async answer can extend the same turn after a final reply, and a
+            // failed reply must not expose raw follow-up XML. Keep prose only.
             entry.text = replyContent(entry.text, replyProvider).text;
           } else if (entry.text && replyStatus === "inProgress") {
             entry.text = streamingProse(entry.text, modelProvider === GEMINI_WEB);
@@ -1969,7 +1970,16 @@ export class Stream {
   });
   get latestFollowUp(): Entry | undefined {
     const offer = this.main.latestFollowUp;
-    if (!this.#echoes.length && offer?.turnId === this.latestCompletedTurnId) return offer;
+    const latest = this.#turns.at(-1);
+    if (
+      !this.#echoes.length &&
+      offer &&
+      latest &&
+      offer.turnId === latest.id &&
+      (latest.status === "completed" || latest.status === "interrupted")
+    ) {
+      return offer;
+    }
   }
   hasEarlier = $derived.by(() => this.#hiddenEntries > 0 || !!this.#turnsBackwardsCursor);
   loadingEarlier = $state(false);

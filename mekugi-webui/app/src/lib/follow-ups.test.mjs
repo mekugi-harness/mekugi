@@ -105,12 +105,19 @@ test("native Gemini offers ride the same feed through streaming and replay", () 
   ]);
 });
 
-test("only the last eligible assistant reply in a completed turn projects actions", () => {
+test("only the last eligible assistant reply in a completed or interrupted turn projects actions", () => {
   const item = { type: "agentMessage", id: "a", text: "Done\n" + frame };
   assert.equal(project([item]).text, "Done");
+
+  const interrupted = project([item], "interrupted");
+  assert.equal(interrupted.text, "Done");
+  assert.equal(interrupted.followUps?.actions.length, 2);
+
+  const failed = project([item], "failed");
+  assert.equal(failed.text, "Done");
+  assert.equal(failed.followUps, undefined);
+
   for (const entry of [
-    project([item], "interrupted"),
-    project([item], "failed"),
     project([item], "inProgress"),
     project([{ ...item, phase: "partial_answer" }]),
     project([{ ...item, phase: "commentary" }]),
@@ -118,6 +125,22 @@ test("only the last eligible assistant reply in a completed turn projects action
     project([item, { ...item, id: "b", text: "New reply" }]),
   ])
     assert.equal(entry.followUps, undefined);
+});
+
+test("manually interrupting a streamed reply turns a valid follow-up trailer into actions", () => {
+  const item = { type: "agentMessage", id: "a", text: "Done\n" + frame };
+  const turn = { id: "t", status: "inProgress", items: [item] };
+  const feed = (live) =>
+    buildFeed([turn], "chat", new Set(live ? ["a"] : []), [], { modelProvider: "gemini-web" });
+  assert.equal(feed(true).entries[1].text, "Done");
+  assert.equal(feed(true).latestFollowUp, undefined);
+  turn.status = "interrupted";
+  const stopped = feed(false);
+  assert.equal(stopped.entries[1].text, "Done");
+  assert.deepEqual(stopped.latestFollowUp?.followUps?.actions, [
+    { label: "Deploy to staging", query: "Deploy to staging" },
+    { label: "Review logs & metrics", query: "Review logs & metrics" },
+  ]);
 });
 
 test("answering a question in the same turn retires actions without exposing XML", () => {
