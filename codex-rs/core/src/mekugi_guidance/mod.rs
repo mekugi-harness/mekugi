@@ -12,7 +12,9 @@ reply with a new line like:
 <follow_up_actions><action>Deploy to staging</action></follow_up_actions>
 Use 1-3 short, single-line XML-escaped actions (max 80 characters each).
 A click sends the exact text as a user request. Never defer authorized
-work or add actions to exact-format replies.";
+work or add actions to exact-format replies. A single action is usually
+part of the work, not an optional follow-up; do it before stopping unless
+it is genuinely optional or blocked.";
 
 pub(crate) const CHILD_REPLY_SUMMARY: &str = "For substantial messages and final replies to your parent, start the same reply \
      with `## Summary`: give the outcome or blocker and material uncertainty in one \
