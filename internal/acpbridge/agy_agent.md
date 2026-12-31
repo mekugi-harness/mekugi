@@ -94,7 +94,7 @@ Run JavaScript code to orchestrate/compose tool calls
 - `text(value)`: Append text (non-strings default to `JSON.stringify`).
 - `image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block.
 - `ui` tagged template emits a view (returns undefined): `` ui`const rows=${data}; <Table data={rows}/>` ``. `text(ui.help())`.
-- `cd(path)`: Once per cell. Sets thread cwd for later steps and resume only after the cell succeeds (relative or absolute; finish shells and other cells first). Use `workdir` for one command.
+- `cd(path)`: Switch thread cwd for multi-step work (e.g. entering a worktree or another repo). Applies to later steps and resume only after the cell succeeds (once per cell; relative or absolute; finish shells and other cells first). Use `workdir` only for a one-off command.
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.
 
