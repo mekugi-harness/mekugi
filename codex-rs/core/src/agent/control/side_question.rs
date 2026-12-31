@@ -25,6 +25,13 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 impl super::LocalAgentRuntime {
+    pub(crate) async fn ensure_side_question_supported(&self, target: ThreadId) -> CodexResult<()> {
+        self.ensure_agent_known(target)?;
+        let thread = self.upgrade()?.get_thread(target).await?;
+        let provider = thread.config_snapshot().await.model_provider_id;
+        crate::thread_capabilities::ensure_side_thread_supported(&provider)
+    }
+
     /// The caller authenticates local or foreign access before invoking this seam.
     /// This never loads a retained thread, sends primary input or acquires sources.
     pub(crate) async fn answer_recipient_side_question(
@@ -71,6 +78,8 @@ impl super::LocalAgentRuntime {
     ) -> CodexResult<String> {
         self.ensure_agent_known(target)?;
         let thread = self.upgrade()?.get_thread(target).await?;
+        let provider = thread.config_snapshot().await.model_provider_id;
+        crate::thread_capabilities::ensure_side_thread_supported(&provider)?;
         let history = thread
             .session
             .progress_history_snapshot(&cancellation)
@@ -109,6 +118,7 @@ async fn answer_side_question(
     if cancellation.is_cancelled() {
         return Err(CodexErr::TurnAborted);
     }
+    crate::thread_capabilities::ensure_side_thread_supported(&context.config.model_provider_id)?;
     let runtime = &target.services.local_agent_runtime;
     let guard = runtime
         .admit_start()?

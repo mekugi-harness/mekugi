@@ -741,7 +741,8 @@ impl ThreadRequestProcessor {
             .await
             .map_err(|_| invalid_request("thread/sample requires a loaded source"))?;
         let config = parent.config().await;
-        if codex_core::gemini::capabilities(&config.model_provider_id).is_some_and(|cap| !cap.fork)
+        if codex_core::thread_capabilities::for_provider(&config.model_provider_id)
+            .is_some_and(|cap| !cap.fork || !cap.side_thread)
         {
             return Err(invalid_request("Gemini Web cannot fork a sample thread."));
         }
@@ -5973,9 +5974,11 @@ impl ThreadRequestProcessor {
                 /*include_history*/ false,
             )
             .await?;
-        if codex_core::gemini::capabilities(&source_thread.model_provider)
+        if codex_core::thread_capabilities::for_provider(&source_thread.model_provider)
             .is_some_and(|cap| !cap.fork || (attach_to_source && !cap.side_thread))
-            || model_provider.as_deref() == Some(codex_model_provider_info::GEMINI_WEB_PROVIDER_ID)
+            || model_provider.as_deref().is_some_and(|provider| {
+                !codex_core::thread_capabilities::supports_side_thread(provider)
+            })
         {
             return Err(invalid_request(
                 "Gemini Web cannot fork or attach a side thread.",

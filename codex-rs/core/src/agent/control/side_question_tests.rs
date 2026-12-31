@@ -306,3 +306,31 @@ async fn preparation_downgrades_ultra_reasoning_effort_to_max() {
         Some(codex_protocol::openai_models::ReasoningEffort::Max),
     );
 }
+
+#[tokio::test]
+async fn side_question_rejects_side_thread_ineligible_provider_early() {
+    let (target, context, _events) =
+        crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+            codex_login::CodexAuth::from_api_key("Test API Key"),
+            Vec::new(),
+            |config| {
+                config.model_provider_id =
+                    codex_model_provider_info::GEMINI_WEB_PROVIDER_ID.to_owned();
+            },
+        )
+        .await;
+    let error = answer_side_question(
+        target,
+        context,
+        "status?".to_owned(),
+        None,
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("side-thread-ineligible provider must reject early");
+    assert!(
+        matches!(error, CodexErr::InvalidRequest(ref message) if message.contains("Side threads are not supported")),
+        "unexpected error: {error:?}",
+    );
+}

@@ -4134,3 +4134,49 @@ async fn interrupted_fork_snapshot_uses_persisted_mid_turn_history_without_live_
         1,
     );
 }
+
+#[tokio::test]
+async fn start_and_fork_reject_side_thread_for_ineligible_provider_early() {
+    let temp_dir = tempdir().expect("tempdir");
+    let mut config = test_config().await;
+    config.codex_home = temp_dir.path().join("codex-home").abs();
+    config.cwd = config.codex_home.abs();
+    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
+    config.model_provider_id = codex_model_provider_info::GEMINI_WEB_PROVIDER_ID.to_owned();
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+
+    let mut attached = StartThreadOptions::new(config.clone());
+    attached.attached_thread = true;
+    let start_err = manager
+        .start_thread(attached)
+        .await
+        .expect_err("attached side thread start must reject early");
+    assert!(
+        matches!(
+            start_err.details(),
+            CodexErrorDetails::InvalidRequest(msg) if msg.contains("Side threads are not supported")
+        ),
+        "unexpected start error: {start_err:?}",
+    );
+
+    let mut side_fork = StartThreadOptions::new(config);
+    side_fork.thread_source = Some(codex_protocol::protocol::ThreadSource::Feature(
+        "mekugi_btw".to_owned(),
+    ));
+    let fork_err = manager
+        .fork_thread_from_history(usize::MAX, side_fork, InitialHistory::New)
+        .await
+        .expect_err("side fork must reject early");
+    assert!(
+        matches!(
+            fork_err.details(),
+            CodexErrorDetails::InvalidRequest(msg) if msg.contains("Side threads are not supported")
+        ),
+        "unexpected fork error: {fork_err:?}",
+    );
+}

@@ -295,9 +295,19 @@ impl ForeignAgent {
         }).await
     }
 
+    pub(crate) async fn ensure_side_thread_supported(&self) -> CodexResult<()> {
+        self.while_live(async {
+            let provider = self.target.config_snapshot().await.model_provider_id;
+            crate::thread_capabilities::ensure_side_thread_supported(&provider)
+        })
+        .await
+    }
+
     pub(crate) async fn answer(&self, question: &str) -> CodexResult<String> {
         let runtime = &self.target.session.services.local_agent_runtime;
         self.while_live(async {
+            let provider = self.target.config_snapshot().await.model_provider_id;
+            crate::thread_capabilities::ensure_side_thread_supported(&provider)?;
             let question = runtime
                 .acquire_recipient_message(self.id(), question, &self.cancellation)
                 .await?;

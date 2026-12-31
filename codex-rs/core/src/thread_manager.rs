@@ -1984,6 +1984,20 @@ impl ThreadManager {
         } else {
             None
         };
+        if side_fork.is_some() || options.attached_thread {
+            crate::thread_capabilities::ensure_side_thread_supported(
+                &options.config.model_provider_id,
+            )?;
+            if let Some(parent) = &family_source {
+                let parent_provider = parent.config_snapshot().await.model_provider_id;
+                crate::thread_capabilities::ensure_side_thread_supported(&parent_provider)?;
+            } else if let Some(source) = source_thread_id
+                && let Ok(parent) = self.get_thread(source).await
+            {
+                let parent_provider = parent.config_snapshot().await.model_provider_id;
+                crate::thread_capabilities::ensure_side_thread_supported(&parent_provider)?;
+            }
+        }
         if let Some(parent) = &family_source {
             options.prompt_cache_key = parent
                 .session
@@ -2761,6 +2775,14 @@ impl ThreadManagerState {
         } else {
             (auth_manager, inherited_runtime_auth)
         };
+        if attached_thread
+            || thread_source
+                .as_ref()
+                .and_then(SideFork::from_source)
+                .is_some()
+        {
+            crate::thread_capabilities::ensure_side_thread_supported(&config.model_provider_id)?;
+        }
         if prevent_daybreak_program_propagation_enrollment {
             thread_extension_init.insert(crate::agent::helper_daybreak::PreventRootEnrollment);
         }

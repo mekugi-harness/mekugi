@@ -65,6 +65,14 @@ impl Handler {
             let target = recipient.id();
             analytics.set_receiver(target);
             let text = if args.btw {
+                if let Err(error) = recipient.ensure_side_thread_supported().await {
+                    runtime.record_feature_use(
+                        invocation.session.thread_id,
+                        invocation.call_id.clone(),
+                        FeatureUseEvent::SideQuestionRejected,
+                    );
+                    return Err(collab_v2_agent_error(target, error));
+                }
                 runtime.record_feature_use(
                     invocation.session.thread_id,
                     invocation.call_id.clone(),
@@ -122,6 +130,10 @@ impl Handler {
                     resolve_agent_target(&invocation.session, &invocation.turn, &args.target)
                         .await?;
                 analytics.set_receiver(target);
+                runtime
+                    .ensure_side_question_supported(target)
+                    .await
+                    .map_err(|error| collab_v2_agent_error(target, error))?;
                 let question = runtime
                     .acquire_recipient_message(target, &question, &invocation.cancellation_token)
                     .await
