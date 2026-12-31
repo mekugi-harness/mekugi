@@ -9,6 +9,7 @@ use crate::context::ContextualUserFragment;
 use crate::context::InternalContextSource;
 use crate::context::InternalModelContextFragment;
 use crate::context_manager::is_instruction_turn_boundary;
+use crate::context_manager::is_user_turn_boundary;
 use crate::context_manager::sampled_through;
 use crate::session::session::Session;
 use codex_api::ApiError;
@@ -49,6 +50,9 @@ type Events = mpsc::Sender<std::result::Result<ResponseEvent, ApiError>>;
 
 #[derive(Default)]
 pub(crate) struct Uploads(pub Mutex<Vec<(String, Arc<str>)>>);
+
+#[derive(Default)]
+struct UndeliveredNotices(Mutex<Vec<ResponseItem>>);
 
 pub(crate) struct Yielded(pub String, pub String);
 
@@ -175,8 +179,16 @@ impl Transport {
             let mut reply = previous
                 .reply
                 .ok_or_else(|| CodexErr::Fatal("Missing native Devbox result.".into()))?;
-            append_midturn_notices(&mut reply.text, input);
+            let mut notices = take_undelivered_notices(&self.session);
+            notices.extend(
+                input
+                    .into_iter()
+                    .filter(|item| is_request_input_item(item))
+                    .cloned(),
+            );
+            append_midturn_notices(&mut reply.text, &notices);
             if let Err(err) = previous.responder.respond(reply).await {
+                stash_undelivered_notices(&self.session, notices);
                 if matches!(
                     err.kind(),
                     ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::TimedOut
@@ -208,22 +220,31 @@ impl Transport {
                     )
                 })
                 .unwrap_or_default();
+            let carried = take_undelivered_notices(&self.session);
             // Pass the real request items, not the top-level model instructions,
             // tool definitions, copied prompts or a transcript reconstructed from disk.
             input.retain(|item| is_request_input_item(item));
-            Worker::start(json!({
+            let merged_input = merge_undelivered_notices(&carried, &input);
+            match Worker::start(json!({
                 "op": "stream",
                 "accountId": self.binding.account_id,
                 "cursor": self.binding.cursor,
                 "model": model,
-                "input": input,
+                "input": merged_input,
                 "files": files,
                 "media": {
                     "dir": crate::exec_env::session_tmp_path(self.session.session_id()),
                     "limit": codex_utils_image::RetainedImages::LIMIT,
                 },
             }))
-            .await?
+            .await
+            {
+                Ok(worker) => worker,
+                Err(err) => {
+                    stash_undelivered_notices(&self.session, carried);
+                    return Err(err);
+                }
+            }
         };
         let (tx, rx_event) = mpsc::channel(64);
         let mut stream = Step {
@@ -666,6 +687,61 @@ fn retain_unsampled_items(
     }
 }
 
+fn take_undelivered_notices(session: &Session) -> Vec<ResponseItem> {
+    session
+        .services
+        .thread_extension_data
+        .remove::<UndeliveredNotices>()
+        .map(|stored| {
+            std::mem::take(
+                &mut *stored
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        })
+        .unwrap_or_default()
+}
+
+fn stash_undelivered_notices(session: &Session, notices: Vec<ResponseItem>) {
+    if notices.is_empty() {
+        return;
+    }
+    session
+        .services
+        .thread_extension_data
+        .get_or_init(UndeliveredNotices::default)
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .extend(notices);
+}
+
+pub(super) fn clear_undelivered_notices(session: &Session) {
+    let _ = session
+        .services
+        .thread_extension_data
+        .remove::<UndeliveredNotices>();
+}
+
+fn merge_undelivered_notices<'a>(
+    carried: &'a [ResponseItem],
+    input: &[&'a ResponseItem],
+) -> Vec<&'a ResponseItem> {
+    if carried.is_empty() {
+        return input.to_vec();
+    }
+    let insert_at = input
+        .iter()
+        .position(|item| is_user_turn_boundary(item))
+        .unwrap_or(input.len());
+    let mut merged = Vec::with_capacity(carried.len() + input.len());
+    merged.extend_from_slice(&input[..insert_at]);
+    merged.extend(carried.iter());
+    merged.extend_from_slice(&input[insert_at..]);
+    merged
+}
+
 fn is_request_input_item(item: &ResponseItem) -> bool {
     matches!(
         item,
@@ -1028,6 +1104,44 @@ mod tests {
             reply,
             "Script completed\nOutput:\nok\n\nAgent message from /root/worker to /root:\nCoordination check\n\nCaptured diff"
         );
+    }
+
+    #[test]
+    fn merge_undelivered_notices_inserts_before_user_turn_boundary() {
+        let guidance = text_message("developer", "<follow_up_actions>", 1, Some(0)).item;
+        let devbox = ResponseItem::Message {
+            id: None,
+            role: "user".into(),
+            content: vec![ContentItem::InputText {
+                text:
+                    "<codex_internal_context source=\"devbox\">\nticket\n</codex_internal_context>"
+                        .into(),
+            }],
+            status: None,
+            encrypted_content: None,
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        };
+        let prompt = text_message("user", "next turn", 2, Some(1)).item;
+        let carried = vec![
+            agent_message(
+                "/root/worker",
+                "/root",
+                "missed during disconnect",
+                1,
+                Some(0),
+                None,
+            )
+            .item,
+        ];
+        let input = vec![&guidance, &devbox, &prompt];
+
+        let merged = merge_undelivered_notices(&carried, &input);
+        assert_eq!(merged.len(), 4);
+        assert!(matches!(merged[0], ResponseItem::Message { role, .. } if role == "developer"));
+        assert!(matches!(merged[1], ResponseItem::Message { role, .. } if role == "user"));
+        assert!(matches!(merged[2], ResponseItem::AgentMessage { .. }));
+        assert!(matches!(merged[3], ResponseItem::Message { role, .. } if role == "user"));
     }
 
     #[test]

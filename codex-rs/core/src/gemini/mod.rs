@@ -196,6 +196,7 @@ fn state_error(err: anyhow::Error) -> CodexErr {
 /// history and the checkpointed selection of reload sources.
 #[tracing::instrument(skip_all)]
 pub(crate) async fn rollover(session: &Session) -> Result<()> {
+    stream::clear_undelivered_notices(session);
     let Some(db) = session.state_db() else {
         return Ok(());
     };

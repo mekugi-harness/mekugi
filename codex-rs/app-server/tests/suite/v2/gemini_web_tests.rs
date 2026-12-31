@@ -1797,3 +1797,102 @@ async fn inter_session_agent_message_is_delivered_in_gemini_web_request_input() 
     assert_eq!(agent_msg["content"][0]["text"], body);
     Ok(())
 }
+
+#[tokio::test]
+async fn devbox_disconnect_preserves_midturn_notices_for_next_exchange() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("exit-during-tool"), "")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": home,
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = started["thread"]["id"]
+        .as_str()
+        .context("thread id")?
+        .to_string();
+    let _turn = rpc(
+        &mut app,
+        "turn/start",
+        json!({
+            "threadId": thread,
+            "input": [{"type": "text", "text": "worker exits mid-tool"}],
+        }),
+    )
+    .await?;
+    let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let ticket = ticket(&captured(home)?)?;
+
+    let mut running = Box::pin(
+        Call::Exec {
+            request: fresh_request(),
+            input: r#"const result = await tools.exec_command({
+            cmd: "until test -f release; do sleep 0.02; done; echo finished",
+            timeout_ms: 15000
+        })
+        text(result.output)"#
+                .into(),
+        }
+        .invoke(ticket),
+    );
+    tokio::select! {
+        result = &mut running => anyhow::bail!("command did not block: {result:?}"),
+        started = timeout(LIMIT, async {
+            while notification(&mut app, "item/started").await?["item"]["type"] != "commandExecution" {}
+            Ok::<_, anyhow::Error>(())
+        }) => started??,
+    }
+    timeout(LIMIT, async {
+        while !home.join("worker-exited").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+
+    // Inject a mid-turn agent_message while suspended, then disconnect the
+    // Devbox caller so responder.respond() hits BrokenPipe.
+    let body = "Mid-turn mail during Devbox disconnect.";
+    let _ = rpc(
+        &mut app,
+        "thread/inject_items",
+        json!({
+            "threadId": thread,
+            "items": [{
+                "type": "agent_message",
+                "author": "/root/worker",
+                "recipient": "/root",
+                "content": [{"type": "input_text", "text": body}],
+            }],
+        }),
+    )
+    .await?;
+    drop(running);
+    std::fs::write(home.join("release"), "")?;
+
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+
+    // Start a fresh turn; the stashed mid-turn notice must be carried forward
+    // even though sampled_through already advanced when turn 1 completed.
+    std::fs::remove_file(home.join("exit-during-tool"))?;
+    send(&mut app, &thread, "follow-up after disconnect").await?;
+
+    let req = captured(home)?;
+    let input = req["input"].as_array().context("request input array")?;
+    let agent_msg = input
+        .iter()
+        .find(|item| item["type"] == "agent_message")
+        .context("expected stashed agent_message in follow-up Gemini Web request")?;
+    assert_eq!(agent_msg["author"], "/root/worker");
+    assert_eq!(agent_msg["recipient"], "/root");
+    assert_eq!(agent_msg["content"][0]["type"], "input_text");
+    assert_eq!(agent_msg["content"][0]["text"], body);
+    Ok(())
+}
