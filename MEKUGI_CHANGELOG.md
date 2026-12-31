@@ -184,6 +184,12 @@ git diff rust-v0.173.0 HEAD
   Task admission consumes the alarm once, not on turn completion.
   Scheduling and automatic start produce retained function output items
   with the deadline or actual wake time and optional label.
+- Code Mode accepts `exec_command(cmd, options?)` and
+  `view_image(path, options?)`. Thread titles, mid-turn messages and
+  agent inspection or interruption take a string. Context remaining
+  takes no arguments. Existing single-object calls still work. Extra
+  arguments and duplicate primary fields now fail before dispatch.
+  Host function payloads and MCP schemas remain objects.
 - Unified exec streams startup output after the command-start event.
   JavaScript `exec_command` waits for exit, supports a hard `timeout_ms`
   and can hand off to the background automatically or by request.
@@ -483,7 +489,7 @@ git diff rust-v0.173.0 HEAD
 - A thread-scoped `account/rateLimits/read` uses the thread's Codex account
   and returns no quota on custom or overridden routes. Live Codex quota
   updates include the source thread ID and are not emitted for those routes.
-- Persistent main threads expose `tools.title({title})` in Code Mode.
+- Persistent main threads expose `tools.title(title)` in Code Mode.
   It renames the current thread via the same store and notification as
   `thread/name/set`. Successful tool calls emit a v2 `titleChange`
   item with a nullable previous title and the new title.
