@@ -4136,10 +4136,9 @@ async fn start_and_fork_reject_side_thread_for_ineligible_provider_early() {
 
     let mut attached = StartThreadOptions::new(config.clone());
     attached.attached_thread = true;
-    let start_err = manager
-        .start_thread(attached)
-        .await
-        .expect_err("attached side thread start must reject early");
+    let Err(start_err) = manager.start_thread(attached).await else {
+        panic!("attached side thread start must reject early");
+    };
     assert!(
         matches!(
             start_err.details(),
@@ -4152,10 +4151,12 @@ async fn start_and_fork_reject_side_thread_for_ineligible_provider_early() {
     side_fork.thread_source = Some(codex_protocol::protocol::ThreadSource::Feature(
         "mekugi_btw".to_owned(),
     ));
-    let fork_err = manager
+    let Err(fork_err) = manager
         .fork_thread_from_history(usize::MAX, side_fork, InitialHistory::New)
         .await
-        .expect_err("side fork must reject early");
+    else {
+        panic!("side fork must reject early");
+    };
     assert!(
         matches!(
             fork_err.details(),
