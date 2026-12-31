@@ -128,7 +128,7 @@ Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in 
 Message the user mid-turn.
 
 ### `tools.title(title: string): Promise<string>`
-Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
+Name the thread once before starting work when the task is clear (3-6 words for the overall topic). Threads have no default title. Rename only for an unrelated task, not follow-ups, steers, or phases.
 
 ### `view_image`
 View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.

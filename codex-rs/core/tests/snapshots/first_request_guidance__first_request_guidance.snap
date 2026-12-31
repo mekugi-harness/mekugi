@@ -259,7 +259,7 @@ declare const tools: { get_context_remaining(): Promise<{
 Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in <question_answers>: {id,choice,note?} (1-based), {id,other}, or {id,skipped:true}. Batch independent questions. Wait for prerequisite answers before asking dependent questions. Continue independent work meanwhile.
 
 ### `tools.title(title: string): Promise<string>`
-Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
+Name the thread once before starting work when the task is clear (3-6 words for the overall topic). Threads have no default title. Rename only for an unrelated task, not follow-ups, steers, or phases.
 
 ### `view_image`
 View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.
