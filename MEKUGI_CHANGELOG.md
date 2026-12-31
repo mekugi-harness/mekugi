@@ -70,18 +70,18 @@ git diff rust-v0.173.0 HEAD
   the per-call yield cap above the 120s default (up to 300s), `GET /mcp` SSE
   `roots/list` session-workdir tracking, and `POST /sessions/{id}/owner` plus
   `mcpSessionId` receipt metadata for out-of-band ACP session attribution.
-  Nested `exec_command` and `wait_command` drop `yield_time_ms` and pause
-  the cell deadline while waiting (up to the configured yield cap).
+  Nested `exec_command` and `wait_command` pause the cell deadline.
+  The configured yield cap bounds the initial foreground wait.
   Async questions, messages and `cd(path)` are nested in `exec`, alongside
   `fs`, `utils` and `ui`. The server uses its sibling `codex-code-mode-host`
   for bundled ACP sessions. The hidden
   `--environment-context` probe renders the local workspace, shell,
   date, timezone and host/Git facts without a native turn. The standalone
   `--environment-facts` probe remains available. The MCP server derives
-  shell tools from the native handlers. ACP supports `argv` and initial
-  pipe input, not input to a running session. Its `wait_command` shares
-  native session selection but collects results once, accepts `yield_time_ms`
-  and reports pending session IDs on yield. It persists
+  shell tools from the native handlers and runs them through unified
+  exec. Use `cmd`, not separate `argv`, `env` or `stdin` fields. Neither
+  shell tool accepts `yield_time_ms`. Waits return native results and
+  support explicit rereads within the MCP session. The server persists
   structured execution receipts in `<figure_dir>/receipts/`. Frozen views
   travel in those receipts, not separate files or Markdown links. The
   helper does not expose a figure download route. Async

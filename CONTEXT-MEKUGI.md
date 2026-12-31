@@ -37,8 +37,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   shared MCP sessions, async validation and host file operations
   (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),
   ACP Code Mode tools and receipts (`app-server/src/code_mode_mcp`),
-  native shell specs (`core/src/tools/code_mode_mcp_contract.rs`) and
-  their ACP projection (`app-server/src/code_mode_mcp/pty.rs`),
+  native shell catalog (`core/src/tools/code_mode_mcp_contract.rs`) and
+  standalone MCP launch context (`core/src/unified_exec/mcp.rs`),
   agy profile generation (`app-server/src/agy_agent_tests.rs`,
   `internal/acpbridge/mekugi_agent.md.tmpl`, `just write-agy-agent`),
   executor filesystem observations and effects (`exec-server`),
