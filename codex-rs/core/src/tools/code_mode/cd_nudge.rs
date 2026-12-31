@@ -1,5 +1,5 @@
-//! One-shot runtime hint nudging models toward `cd(path)` when working in
-//! another directory (a newly added git worktree or repeated explicit `workdir`).
+//! Once-per-context runtime hint nudging models toward `cd(path)` when working
+//! in another directory (a newly added git worktree or repeated explicit `workdir`).
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -9,10 +9,22 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 struct CellCwdObservation {
-    saw_exec_command: bool,
     saw_default_cwd: bool,
     explicit_workdirs: HashSet<PathBuf>,
     added_worktree: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CdNudgeCandidateKind {
+    Worktree,
+    ExplicitWorkdir,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CdNudgeCandidate {
+    pub(super) dir: PathBuf,
+    pub(super) current_cwd: PathBuf,
+    pub(super) kind: CdNudgeCandidateKind,
 }
 
 #[derive(Default)]
@@ -28,12 +40,9 @@ impl CdNudgeTracker {
         &mut self,
         cell_id: &str,
         explicit_workdir: Option<PathBuf>,
-        cmd: &str,
-        cmd_cwd: &Path,
-        succeeded: bool,
+        added_worktree: Option<PathBuf>,
     ) {
         let entry = self.cells.entry(cell_id.to_string()).or_default();
-        entry.saw_exec_command = true;
         match explicit_workdir {
             Some(dir) => {
                 entry.explicit_workdirs.insert(normalize_path(&dir));
@@ -42,7 +51,7 @@ impl CdNudgeTracker {
                 entry.saw_default_cwd = true;
             }
         }
-        if succeeded && let Some(target) = parse_git_worktree_add_target(cmd, cmd_cwd) {
+        if let Some(target) = added_worktree {
             entry.added_worktree = Some(normalize_path(&target));
         }
     }
@@ -55,18 +64,17 @@ impl CdNudgeTracker {
         self.last_workdir = None;
     }
 
-    pub(super) fn finish_cell(
+    /// Evaluates a finished cell without performing filesystem I/O.
+    /// The caller must verify `candidate.dir` is a readable directory under the
+    /// environment's sandbox policy before calling `commit_candidate`.
+    pub(super) fn take_candidate(
         &mut self,
         cell_id: &str,
         requested_cd: bool,
         current_cwd: Option<&Path>,
         context_window_id: &str,
-    ) -> Option<String> {
-        if self.context_window_id.as_deref() != Some(context_window_id) {
-            self.context_window_id = Some(context_window_id.to_string());
-            self.last_workdir = None;
-            self.nudged_dirs.clear();
-        }
+    ) -> Option<CdNudgeCandidate> {
+        self.sync_window(context_window_id);
         let observation = self.cells.remove(cell_id);
         if requested_cd {
             self.last_workdir = None;
@@ -77,36 +85,68 @@ impl CdNudgeTracker {
 
         if let Some(worktree) = observation.added_worktree
             && worktree != current_cwd
-            && worktree.is_dir()
         {
             self.last_workdir = None;
-            if self.nudged_dirs.insert(worktree.clone()) {
-                return Some(format_cd_hint(&worktree, &current_cwd));
+            if self.nudged_dirs.contains(&worktree) {
+                return None;
             }
-            return None;
-        }
-
-        if !observation.saw_exec_command {
-            return None;
+            return Some(CdNudgeCandidate {
+                dir: worktree,
+                current_cwd,
+                kind: CdNudgeCandidateKind::Worktree,
+            });
         }
 
         if !observation.saw_default_cwd && observation.explicit_workdirs.len() == 1 {
             let dir = observation.explicit_workdirs.into_iter().next()?;
-            if dir != current_cwd && dir.is_dir() {
-                if self.last_workdir.as_ref() == Some(&dir) {
+            if dir != current_cwd {
+                if self.nudged_dirs.contains(&dir) {
                     self.last_workdir = None;
-                    if self.nudged_dirs.insert(dir.clone()) {
-                        return Some(format_cd_hint(&dir, &current_cwd));
-                    }
                     return None;
                 }
-                self.last_workdir = Some(dir);
-                return None;
+                return Some(CdNudgeCandidate {
+                    dir,
+                    current_cwd,
+                    kind: CdNudgeCandidateKind::ExplicitWorkdir,
+                });
             }
         }
 
         self.last_workdir = None;
         None
+    }
+
+    /// Commits a candidate after the caller verified `is_readable_dir` through
+    /// the environment filesystem.
+    pub(super) fn commit_candidate(
+        &mut self,
+        candidate: CdNudgeCandidate,
+        is_readable_dir: bool,
+        context_window_id: &str,
+    ) -> Option<String> {
+        self.sync_window(context_window_id);
+        if !is_readable_dir {
+            self.last_workdir = None;
+            return None;
+        }
+        if candidate.kind == CdNudgeCandidateKind::ExplicitWorkdir
+            && self.last_workdir.as_ref() != Some(&candidate.dir)
+        {
+            self.last_workdir = Some(candidate.dir);
+            return None;
+        }
+        self.last_workdir = None;
+        self.nudged_dirs
+            .insert(candidate.dir.clone())
+            .then(|| format_cd_hint(&candidate.dir, &candidate.current_cwd))
+    }
+
+    fn sync_window(&mut self, context_window_id: &str) {
+        if self.context_window_id.as_deref() != Some(context_window_id) {
+            self.context_window_id = Some(context_window_id.to_string());
+            self.last_workdir = None;
+            self.nudged_dirs.clear();
+        }
     }
 }
 
@@ -144,9 +184,14 @@ fn normalize_path(path: &Path) -> PathBuf {
     normalized
 }
 
-fn parse_git_worktree_add_target(cmd: &str, cmd_cwd: &Path) -> Option<PathBuf> {
+pub(super) fn parse_git_worktree_add_target(cmd: &str, cmd_cwd: &Path) -> Option<PathBuf> {
+    // Cheap prefilter: skip splitting/shlex for commands that cannot invoke
+    // `git worktree add`.
+    if !cmd.contains("worktree") {
+        return None;
+    }
     let mut last_target = None;
-    for segment in split_shell_segments(cmd) {
+    for segment in split_unconditional_shell_segments(cmd) {
         if let Some(target) = parse_segment_worktree_add(segment, cmd_cwd) {
             last_target = Some(target);
         }
@@ -154,7 +199,10 @@ fn parse_git_worktree_add_target(cmd: &str, cmd_cwd: &Path) -> Option<PathBuf> {
     last_target
 }
 
-fn split_shell_segments(cmd: &str) -> Vec<&str> {
+/// Splits a shell command into segments that run unconditionally when the
+/// command exits 0 (`;`, `\n`, `&&`). Short-circuited `||` fallback branches
+/// are excluded so an unexecuted fallback cannot report a worktree target.
+fn split_unconditional_shell_segments(cmd: &str) -> Vec<&str> {
     let mut segments = Vec::new();
     let bytes = cmd.as_bytes();
     let mut start = 0;
@@ -162,6 +210,7 @@ fn split_shell_segments(cmd: &str) -> Vec<&str> {
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut skip_or_branch = false;
 
     while i < bytes.len() {
         let b = bytes[i];
@@ -200,24 +249,32 @@ fn split_shell_segments(cmd: &str) -> Vec<&str> {
                 i += 1;
             }
             b';' | b'\n' => {
-                segments.push(&cmd[start..i]);
+                if !skip_or_branch {
+                    segments.push(&cmd[start..i]);
+                }
+                skip_or_branch = false;
                 i += 1;
                 start = i;
             }
             b'&' if bytes.get(i + 1) == Some(&b'&') => {
-                segments.push(&cmd[start..i]);
+                if !skip_or_branch {
+                    segments.push(&cmd[start..i]);
+                }
                 i += 2;
                 start = i;
             }
             b'|' if bytes.get(i + 1) == Some(&b'|') => {
-                segments.push(&cmd[start..i]);
+                if !skip_or_branch {
+                    segments.push(&cmd[start..i]);
+                }
+                skip_or_branch = true;
                 i += 2;
                 start = i;
             }
             _ => i += 1,
         }
     }
-    if start < cmd.len() {
+    if !skip_or_branch && start < cmd.len() {
         segments.push(&cmd[start..]);
     }
     segments

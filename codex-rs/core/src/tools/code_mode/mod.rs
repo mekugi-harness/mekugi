@@ -115,6 +115,36 @@ impl ExecContext {
 // Don't retain executor handles or permission settings between steps.
 type RecoveryWorkspace = Vec<(String, PathUri, Vec<PathUri>)>;
 
+async fn is_readable_directory(
+    step: &StepContext,
+    env: &crate::session::turn_context::TurnEnvironment,
+    dir: &Path,
+) -> bool {
+    let Ok(abs) = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(dir) else {
+        return false;
+    };
+    let path_uri = PathUri::from_abs_path(&abs);
+    let additional_permissions = step.turn.granted_permissions(&env.selection.environment_id);
+    let policy = crate::tools::policy_transforms::effective_file_system_sandbox_policy(
+        &env.permission_profile().file_system_sandbox_policy(),
+        additional_permissions.as_ref(),
+    );
+    let requires_sandbox = !policy.has_full_disk_read_access()
+        || policy
+            .entries
+            .iter()
+            .any(|entry| entry.access == codex_protocol::permissions::FileSystemAccessMode::Deny);
+    let sandbox = requires_sandbox.then(|| env.sandbox_context(additional_permissions));
+    let fs = env.environment().get_filesystem();
+    fs.get_metadata(
+        &path_uri,
+        codex_exec_server::GetMetadataOptions::default(),
+        sandbox.as_ref(),
+    )
+    .await
+    .is_ok_and(|meta| meta.is_directory)
+}
+
 fn recovery_workspace(step: &StepContext) -> RecoveryWorkspace {
     step.environments
         .turn_environments()
@@ -192,8 +222,11 @@ impl CodeModeService {
         cmd_cwd: &Path,
         succeeded: bool,
     ) {
+        let added_worktree = succeeded
+            .then(|| cd_nudge::parse_git_worktree_add_target(cmd, cmd_cwd))
+            .flatten();
         if let Ok(mut tracker) = self.cd_nudge.lock() {
-            tracker.record_exec_command(cell_id, explicit_workdir, cmd, cmd_cwd, succeeded);
+            tracker.record_exec_command(cell_id, explicit_workdir, added_worktree);
         }
     }
 
@@ -203,38 +236,42 @@ impl CodeModeService {
         }
     }
 
-    pub(super) fn finish_cell_cd_nudge(
+    pub(super) async fn finish_cell_cd_nudge(
         &self,
         cell_id: &CellId,
         response: &RuntimeResponse,
         step: &StepContext,
         context_window_id: &str,
     ) -> Option<String> {
+        let (candidate, env) = {
+            let mut tracker = self.cd_nudge.lock().ok()?;
+            match response {
+                RuntimeResponse::Yielded { .. } => return None,
+                RuntimeResponse::Terminated { .. } => {
+                    tracker.discard_cell(cell_id.as_str());
+                    return None;
+                }
+                RuntimeResponse::Result {
+                    requested_cwd,
+                    error_text,
+                    ..
+                } => {
+                    let requested_cd = requested_cwd.is_some() && error_text.is_none();
+                    let env = step.environments.single_local_environment();
+                    let current_cwd = env.and_then(|env| env.cwd().to_abs_path().ok());
+                    let candidate = tracker.take_candidate(
+                        cell_id.as_str(),
+                        requested_cd,
+                        current_cwd.as_deref(),
+                        context_window_id,
+                    )?;
+                    (candidate, env?.clone())
+                }
+            }
+        };
+        let is_readable_dir = is_readable_directory(step, &env, &candidate.dir).await;
         let mut tracker = self.cd_nudge.lock().ok()?;
-        match response {
-            RuntimeResponse::Yielded { .. } => None,
-            RuntimeResponse::Terminated { .. } => {
-                tracker.discard_cell(cell_id.as_str());
-                None
-            }
-            RuntimeResponse::Result {
-                requested_cwd,
-                error_text,
-                ..
-            } => {
-                let requested_cd = requested_cwd.is_some() && error_text.is_none();
-                let current_cwd = step
-                    .environments
-                    .single_local_environment()
-                    .and_then(|env| env.cwd().to_abs_path().ok());
-                tracker.finish_cell(
-                    cell_id.as_str(),
-                    requested_cd,
-                    current_cwd.as_deref(),
-                    context_window_id,
-                )
-            }
-        }
+        tracker.commit_candidate(candidate, is_readable_dir, context_window_id)
     }
 
     /// Prewarming alone creates no state. An executed cell can leave store() values behind.

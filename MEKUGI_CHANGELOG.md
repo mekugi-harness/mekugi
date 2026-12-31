@@ -178,10 +178,11 @@ git diff rust-v0.173.0 HEAD
   transcript subscription. Its nullable `instructionSources` contains
   the loaded paths on workspace changes, or an empty list to clear them.
   Completed switches also emit and retain a `projectSwitch` (`from`, `to`)
-  transcript item. Code Mode also appends a once-per-context hint toward
-  `cd(path)` after a successful `git worktree add` or repeated explicit
-  `workdir` calls without `cd()`, and places `Shared MCP Types` after
-  enabled tools.
+  transcript item. Code Mode also appends a once-per-directory,
+  once-per-context hint toward `cd(path)` after a successful
+  `git worktree add` or consecutive shell cells with the same explicit
+  `workdir` without `cd()`, and places `Shared MCP Types` after enabled
+  tools.
 - Code Mode omits the stock clock tool and its deferral flag. Automatic
   time reminders and deadlines are independent of tool availability.
 - The managed daemon adds `schedule_wakeup` to persistent root threads.

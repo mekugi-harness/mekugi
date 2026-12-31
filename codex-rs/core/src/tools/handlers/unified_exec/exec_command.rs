@@ -194,7 +194,6 @@ impl ExecCommandHandler {
             .workdir
             .as_deref()
             .is_some_and(|workdir| !workdir.is_empty());
-        let raw_cmd = parsed.args.cmd.clone();
         maybe_emit_implicit_skill_invocation(
             &session,
             &step_context,
@@ -246,7 +245,7 @@ impl ExecCommandHandler {
                     session.services.code_mode_service.record_exec_command_cwd(
                         cell_id.as_str(),
                         explicit_workdir.then(|| cmd_cwd.to_path_buf()),
-                        &raw_cmd,
+                        &hook_command,
                         cmd_cwd.as_path(),
                         response.exit_code == Some(0),
                     );
