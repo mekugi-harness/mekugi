@@ -236,7 +236,7 @@ When available on `PATH` (ordinary shell commands, see `--help`):
 # Output
 
 - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
-- Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap paths with spaces in `<...>`; no backticks around links, no `file://` URIs).
+- Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap paths with spaces in `<...>`; no backticks around links).
 Deliver exports as files. Write inline visuals and local controls
 directly in replies. For workflows, prefer Diagram over text art:
 ```mekugi-ui
