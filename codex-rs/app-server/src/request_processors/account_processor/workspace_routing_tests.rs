@@ -260,18 +260,31 @@ fn unrestricted_discovery_uses_effective_custom_backend() {
 
 #[tokio::test]
 async fn discovery_errors_surface_sanitized_transport_cause_without_exposing_urls() {
-    let status_error = codex_backend_client::RequestError::UnexpectedStatus {
-        method: "GET".to_string(),
-        url: "https://chatgpt.com/backend-api/wham/accounts/check".to_string(),
-        status: http::StatusCode::SERVICE_UNAVAILABLE,
-        content_type: "text/plain".to_string(),
-        body: "secret-backend-body".to_string(),
-        identity_error_code: None,
-    };
-    assert_eq!(
-        classify_discovery_error(&status_error, /*unauthorized*/ false),
-        WorkspaceRoutingError::DiscoveryFailed
-    );
+    for (status, body, expected) in [
+        (
+            http::StatusCode::SERVICE_UNAVAILABLE,
+            "secret-backend-body",
+            "workspace routing discovery failed: HTTP 503 Service Unavailable",
+        ),
+        (
+            http::StatusCode::FORBIDDEN,
+            "<p>Unable to load site</p> [IP:192.0.2.1 | Ray ID:ray-id]",
+            "workspace routing discovery failed: Access blocked by ChatGPT. This usually happens when connecting from a restricted region (status 403 Forbidden)",
+        ),
+    ] {
+        let status_error = codex_backend_client::RequestError::UnexpectedStatus {
+            method: "GET".to_string(),
+            url: "https://chatgpt.com/backend-api/wham/accounts/check".to_string(),
+            status,
+            content_type: "text/html".to_string(),
+            body: body.to_string(),
+            identity_error_code: None,
+        };
+        assert_eq!(
+            classify_discovery_error(&status_error, /*unauthorized*/ false).to_string(),
+            expected
+        );
+    }
 
     let policy_error = codex_backend_client::RequestError::Policy(NetworkPolicyDenied::Destination);
     assert_eq!(

@@ -15,6 +15,7 @@ use codex_protocol::error::ProviderRejection;
 use codex_protocol::error::RetryLimitReachedError;
 use codex_protocol::error::UnexpectedResponseError;
 use codex_protocol::error::UsageLimitReachedError;
+use codex_protocol::error::access_blocked_message;
 use codex_protocol::protocol::MisalignmentErrorDetails;
 use http::HeaderMap;
 use serde_json::Value;
@@ -86,7 +87,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
         }
         ApiError::FlexUnavailable => CodexErr::new(CodexErrorDetails::FlexUnavailable),
         ApiError::Api { status, message } => {
-            let user_message = api_error_user_message(status, &message);
+            let user_message = access_blocked_message(status, &message);
             CodexErr::UnexpectedStatus(UnexpectedResponseError {
                 status,
                 body: message,
@@ -276,7 +277,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
                 } else {
                     let response = UnexpectedResponseError {
                         status,
-                        user_message: api_error_user_message(status, &body_text),
+                        user_message: access_blocked_message(status, &body_text),
                         body: body_text,
                         url,
                         cf_ray: extract_header(headers.as_ref(), CF_RAY_HEADER),
@@ -342,8 +343,6 @@ const BIO_POLICY_FALLBACK_MESSAGE: &str = "This content was flagged for possible
 const MISALIGNMENT_POLICY_VIOLATION_ERROR_CODE: &str = "misalignment_policy_violation";
 const MISALIGNMENT_POLICY_VIOLATION_FALLBACK_MESSAGE: &str =
     "This request was blocked due to a misalignment policy violation.";
-const CLOUDFLARE_BLOCKED_MESSAGE: &str =
-    "Access blocked by Cloudflare. This usually happens when connecting from a restricted region";
 
 #[cfg(test)]
 #[path = "api_bridge_tests.rs"]
@@ -351,17 +350,6 @@ mod tests;
 
 fn extract_request_tracking_id(headers: Option<&HeaderMap>) -> Option<String> {
     extract_request_id(headers).or_else(|| extract_header(headers, CF_RAY_HEADER))
-}
-
-fn api_error_user_message(status: http::StatusCode, body: &str) -> Option<String> {
-    if status == http::StatusCode::FORBIDDEN
-        && body.contains("Cloudflare")
-        && body.contains("blocked")
-    {
-        Some(format!("{CLOUDFLARE_BLOCKED_MESSAGE} (status {status})"))
-    } else {
-        None
-    }
 }
 
 fn extract_request_id(headers: Option<&HeaderMap>) -> Option<String> {
