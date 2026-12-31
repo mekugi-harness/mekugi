@@ -5019,7 +5019,7 @@ impl Session {
                 replacement_history: Some(replacement_history),
                 guardian_history: state.history.guardian_history_checkpoint(),
                 retained_context: Some(state.history.retained_context().clone()),
-                mcp_resource_origins: self.services.mcp_runtime.resource_origin_checkpoint(),
+                mcp_resource_origins: None,
                 window_number: Some(metadata.window_number),
                 first_window_id: Some(metadata.window_ids.first_window_id),
                 previous_window_id: metadata.window_ids.previous_window_id,

@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use crate::McpServerKey;
 use crate::auth::McpAuthProvider;
-use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::runtime::McpRuntimeContext;
 use codex_config::AppToolApproval;
 use codex_config::McpServerAuth;
@@ -91,11 +90,9 @@ impl EffectiveMcpServer {
     /// enterprise-managed credentials need that chat's authentication state.
     pub(crate) fn can_discover_local_stdio(
         &self,
-        server_name: &str,
         runtime_auth_provider: Option<&McpAuthProvider>,
     ) -> bool {
-        server_name != CODEX_APPS_MCP_SERVER_NAME
-            && self.config.is_local_environment()
+        self.config.is_local_environment()
             && runtime_auth_provider.is_none()
             && !matches!(self.config.auth, McpServerAuth::EmaAuth)
             && self

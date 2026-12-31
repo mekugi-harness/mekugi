@@ -20,7 +20,6 @@ use crate::binding::PreparedToolInfo;
 use crate::binding_clients::McpBindingClients;
 use crate::client_tool_catalog::ClientToolCatalogRevision;
 use crate::client_tool_catalog::ToolCatalogSnapshot;
-use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::rmcp_client::ManagedClient;
 use crate::tools::ToolInfo;
 use crate::tools::normalize_tools_for_model_with_prefix;
@@ -151,8 +150,7 @@ impl McpConnectionSet {
                 continue;
             }
             let Some(client) = view.connection.client.ready_client() else {
-                if !view.connection.client.is_codex_apps_mcp_server
-                    && self.required_servers.binary_search(server_name).is_err()
+                if self.required_servers.binary_search(server_name).is_err()
                     && matches!(view.connection.client.client.peek(), Some(Err(_)))
                 {
                     continue;
@@ -161,7 +159,6 @@ impl McpConnectionSet {
             };
             if client.client.is_closed().await
                 || (view.refresh_tool_list
-                    && !view.connection.client.is_codex_apps_mcp_server
                     && !client
                         .tool_catalog
                         .notifications_current(&client.client.tool_list_revision()))
@@ -310,7 +307,7 @@ impl McpConnectionSet {
                         && self
                             .plugin_id_for_server(server_name)
                             .is_some_and(|plugin_id| required_plugins.contains(plugin_id)))
-                    || (server_name.name() == CODEX_APPS_MCP_SERVER_NAME && !has_cached_tools);
+;
                 if !must_wait_for_startup && has_cached_tools {
                     trace!(server_name = %server_name, "using cached MCP catalog without waiting for startup");
                     return (server_name, view, cached_tools);
@@ -369,9 +366,7 @@ impl McpConnectionSet {
             // A transient Apps startup failure must not remove functions already discovered
             // by the model. Keep retrying even when the cached catalog supplies this step.
             view.connection.client.reconnect_failed_startup().await;
-            let accepts_cached_catalog = view.startup_readiness == McpStartupReadiness::Catalog
-                || (view.connection.client.is_codex_apps_mcp_server
-                    && !view.connection.client.cancel_token.is_cancelled());
+            let accepts_cached_catalog = view.startup_readiness == McpStartupReadiness::Catalog;
             let cached_tools = if startup_pending
                 || (accepts_cached_catalog && view.connection.client.ready_client().is_none())
             {
@@ -558,44 +553,6 @@ impl McpConnectionSet {
     }
 
     #[instrument(level = "trace", skip_all)]
-    pub(crate) async fn prepare_app_hook_call(
-        self: &Arc<Self>,
-        config: Arc<crate::McpConfig>,
-        tool: &str,
-    ) -> Result<PreparedMcpCall> {
-        let server = McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME);
-        self.validate_tool_call(&server, tool)?;
-        let view = self
-            .servers
-            .get(&server)
-            .context("Apps runtime is unavailable")?;
-        let mut client = view
-            .connection
-            .client()
-            .await
-            .context("Could not start Apps server")?;
-        view.refresh_notified_catalog(CODEX_APPS_MCP_SERVER_NAME, &client)
-            .await;
-        client.tool_timeout = view.tool_timeout;
-        let snapshot = client.tool_catalog.read(Arc::new).await;
-        let mut matches = snapshot.tools.iter().filter(|info| info.tool.name == tool);
-        let info = matches.next().context("App hook tool is unavailable")?;
-        anyhow::ensure!(matches.next().is_none(), "App hook tool name is ambiguous");
-        let exposure = config.mcp_server_catalog.exposure();
-        let tools =
-            view.prepare_tools_for_model(vec![info.clone()], &self.tool_plugin_context, exposure);
-        let info = normalize_tools_for_model_with_prefix(
-            tools,
-            self.prefix_mcp_tool_names,
-            &self.non_prefixed_mcp_tool_servers,
-            exposure,
-        )
-        .pop()
-        .context("App hook tool is unavailable")?;
-        self.prepare_call(info, Arc::new(client), config, snapshot)
-            .context("App hook tool is unavailable")
-    }
-
     fn prepare_call(
         self: &Arc<Self>,
         tool_info: impl Into<PreparedToolInfo>,
@@ -623,19 +580,5 @@ impl McpConnectionSet {
             plugin_id,
             selected_plugin_server,
         )
-    }
-
-    pub(crate) async fn apps_tools_from_mcp_client(&self) -> Vec<ToolInfo> {
-        let Some(client) = self
-            .servers
-            .get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-            .and_then(|view| view.connection.client.ready_client())
-        else {
-            return Vec::new();
-        };
-        client
-            .tool_catalog
-            .read(|catalog| catalog.tools.to_vec())
-            .await
     }
 }

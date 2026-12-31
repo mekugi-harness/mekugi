@@ -143,7 +143,6 @@ pub(crate) async fn handle_mcp_tool_call(
     mcp_tool: Option<&McpToolContext>,
     conversation_history: Option<Arc<dyn ConversationHistorySnapshot>>,
     hook_tool_name: HookToolName,
-    source: &crate::tools::context::ToolCallSource,
     arguments: String,
     observe_server_result: impl FnOnce(&PreparedMcpCall, &CallToolResult),
 ) -> Result<CompletedMcpToolCall, FunctionCallError> {
@@ -276,7 +275,6 @@ pub(crate) async fn handle_mcp_tool_call(
                     conversation_history,
                     metadata,
                     item_metadata,
-                    source,
                     observe_server_result,
                     McpToolApprovalApplication::Apply {
                         decision,
@@ -380,7 +378,6 @@ pub(crate) async fn handle_mcp_tool_call(
         conversation_history,
         metadata,
         item_metadata,
-        source,
         observe_server_result,
         McpToolApprovalApplication::NotRequired,
     )
@@ -472,7 +469,6 @@ async fn handle_approved_mcp_tool_call(
     conversation_history: Option<Arc<dyn ConversationHistorySnapshot>>,
     metadata: &McpToolApprovalMetadata,
     item_metadata: McpToolCallItemMetadata,
-    source: &crate::tools::context::ToolCallSource,
     observe_server_result: impl FnOnce(&PreparedMcpCall, &CallToolResult),
     approval_application: McpToolApprovalApplication,
 ) -> Result<CompletedMcpToolCall, FunctionCallError> {
@@ -595,7 +591,6 @@ async fn handle_approved_mcp_tool_call(
                             &server,
                             call_id,
                             Some(metadata),
-                            prepared_call.is_host_owned_apps(),
                         );
                         if let Some(recipient) = sess
                             .services
@@ -698,15 +693,6 @@ async fn handle_approved_mcp_tool_call(
             );
             let mut result = result?;
             observe_server_result(&prepared_call, &result);
-            crate::tools::record_confirmed_code_mode_send(
-                sess,
-                &turn_context.sub_id,
-                call_id,
-                source,
-                &prepared_call,
-                &tool_input,
-                &result,
-            );
             // Capture trusted server metadata before result callbacks or model-facing rewrites.
             process_mcp_tool_result(
                 sess,
@@ -1275,7 +1261,6 @@ fn build_mcp_tool_call_request_meta(
     server: &str,
     call_id: &str,
     metadata: Option<&McpToolApprovalMetadata>,
-    is_host_owned_apps: bool,
 ) -> Option<serde_json::Value> {
     let mut request_meta = serde_json::Map::new();
     request_meta.insert(
@@ -1299,7 +1284,7 @@ fn build_mcp_tool_call_request_meta(
         );
     }
 
-    let _ = (server, is_host_owned_apps);
+    let _ = server;
     if let Some(plugin_id) = metadata.and_then(|metadata| metadata.plugin_id.as_ref()) {
         request_meta.insert(
             MCP_TOOL_PLUGIN_ID_META_KEY.to_string(),
@@ -1630,7 +1615,6 @@ pub(crate) async fn request_mcp_tool_user_approval(
         connector_id,
         connector_name,
         connector_description,
-        connected_account_email: _,
         tool_title,
         tool_description,
         approval_policy,

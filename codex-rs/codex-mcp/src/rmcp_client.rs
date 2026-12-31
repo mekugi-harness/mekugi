@@ -34,10 +34,6 @@ use std::time::Duration;
 use crate::McpServerKey;
 use crate::auth::McpAuthProvider;
 use crate::client_tool_catalog::ClientToolCatalog;
-use crate::codex_apps::normalize_codex_apps_callable_name;
-use crate::codex_apps::normalize_codex_apps_callable_namespace;
-use crate::codex_apps::normalize_codex_apps_tool_title;
-use crate::codex_apps::prepare_openai_file_params_for_model;
 use crate::connection_pool::ConnectionKey;
 use crate::connection_pool::ConnectionSharing;
 use crate::connection_pool::ConnectionSlot;
@@ -45,7 +41,6 @@ use crate::connection_pool::LEASE_CAPABILITY;
 use crate::connection_pool::SharingNegotiation;
 use crate::elicitation::ElicitationRequestManager;
 use crate::executor_environment_http_client::ExecutorEnvironmentHttpClient;
-use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::mcp::ToolPluginContext;
 use crate::openai_docs_source_attribution::maybe_with_openai_docs_source_attribution;
 use crate::pagination::collect_paginated_with_limit;
@@ -71,9 +66,6 @@ use codex_login::AuthChangeState;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::McpServerInfo;
 use codex_protocol::protocol::Event;
-use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::McpStartupStatus;
-use codex_protocol::protocol::McpStartupUpdateEvent;
 use codex_rmcp_client::EmaAuthFailure;
 use codex_rmcp_client::EmaTokenSourceError;
 use codex_rmcp_client::ExecutorStdioServerLauncher;
@@ -84,7 +76,6 @@ use codex_rmcp_client::RmcpClient;
 use codex_rmcp_client::StdioServerLauncher;
 use codex_rmcp_client::StreamableHttpBearerToken;
 use codex_rmcp_client::StreamableHttpRedirectMode;
-use codex_rmcp_client::ToolWithConnectorId;
 use codex_rmcp_client::is_authentication_required_error;
 use futures::future::BoxFuture;
 use futures::future::FutureExt;
@@ -96,7 +87,6 @@ use rmcp::model::InitializeRequestParams;
 use rmcp::model::ProtocolVersion;
 use rmcp::model::Tool as RmcpTool;
 use tokio::sync::watch;
-use tokio::time::Instant as TokioInstant;
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 use tracing::warn;
@@ -112,9 +102,6 @@ const MAX_PLUGIN_PROVENANCE_BYTES: usize = 1_024;
 pub(crate) const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(crate) const CODEX_APPS_RECONNECT_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
-const CODEX_APPS_RECONNECT_MAX_BACKOFF: Duration = Duration::from_secs(30);
-
 const UNTRUSTED_CONNECTOR_META_KEYS: &[&str] = &[
     "connector_id",
     "connector_name",
@@ -126,143 +113,6 @@ const UNTRUSTED_CONNECTOR_META_KEYS: &[&str] = &[
 pub(crate) type ManagedClientFuture =
     Shared<BoxFuture<'static, Result<ManagedClient, StartupOutcomeError>>>;
 type StartupShutdown = Shared<BoxFuture<'static, Result<(), String>>>;
-
-#[derive(Default)]
-struct CodexAppsStartupReconnectState {
-    current_client: Option<ManagedClient>,
-    last_error: Option<StartupOutcomeError>,
-    reconnect_in_flight: Option<ManagedClientFuture>,
-    consecutive_failures: u32,
-    retry_not_before: Option<TokioInstant>,
-}
-
-#[derive(Clone)]
-struct CodexAppsStartupStatusContext {
-    submit_id: String,
-    server_key: McpServerKey,
-    tx_event: Sender<Event>,
-}
-
-pub(crate) struct CodexAppsStartupReconnect {
-    factory: Arc<dyn Fn() -> ManagedClientFuture + Send + Sync>,
-    state: StdMutex<CodexAppsStartupReconnectState>,
-    startup_status_context: Option<CodexAppsStartupStatusContext>,
-}
-
-impl CodexAppsStartupReconnect {
-    pub(crate) fn new(factory: Arc<dyn Fn() -> ManagedClientFuture + Send + Sync>) -> Self {
-        Self {
-            factory,
-            state: StdMutex::new(CodexAppsStartupReconnectState::default()),
-            startup_status_context: None,
-        }
-    }
-
-    fn with_startup_status_context(
-        mut self,
-        submit_id: String,
-        server_key: McpServerKey,
-        tx_event: Option<Sender<Event>>,
-    ) -> Self {
-        self.startup_status_context = tx_event.map(|tx_event| CodexAppsStartupStatusContext {
-            submit_id,
-            server_key,
-            tx_event,
-        });
-        self
-    }
-
-    fn current_client(&self) -> Option<ManagedClient> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .current_client
-            .clone()
-    }
-
-    pub(crate) fn reconnect_in_background(self: &Arc<Self>) -> Option<ManagedClientFuture> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(attempt) = &state.reconnect_in_flight {
-            return Some(attempt.clone());
-        }
-        if state.current_client.is_some()
-            || state
-                .retry_not_before
-                .is_some_and(|retry_not_before| TokioInstant::now() < retry_not_before)
-        {
-            return None;
-        }
-
-        let reconnect = Arc::clone(self);
-        let attempt = async move {
-            let result = (reconnect.factory)().await;
-            let startup_status_context = reconnect.startup_status_context.clone();
-            let recovered = {
-                let mut state = reconnect
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.reconnect_in_flight = None;
-                match &result {
-                    Ok(client) => {
-                        state.current_client = Some(client.clone());
-                        state.last_error = None;
-                        state.consecutive_failures = 0;
-                        state.retry_not_before = None;
-                        true
-                    }
-                    Err(error) => {
-                        state.last_error = Some(error.clone());
-                        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-                        let retry_after = codex_apps_reconnect_backoff(state.consecutive_failures);
-                        state.retry_not_before = Some(TokioInstant::now() + retry_after);
-                        warn!(
-                            error = %error,
-                            retry_after_ms = retry_after.as_millis(),
-                            "Apps MCP startup reconnect failed; continuing with cached tools"
-                        );
-                        false
-                    }
-                }
-            };
-
-            if recovered && let Some(context) = startup_status_context {
-                let _ = context
-                    .tx_event
-                    .send(Event {
-                        id: context.submit_id,
-                        msg: EventMsg::McpStartupUpdate(McpStartupUpdateEvent {
-                            server: context.server_key.name().to_owned(),
-                            environment_id: context
-                                .server_key
-                                .scoped_environment_id()
-                                .map(str::to_owned),
-                            status: McpStartupStatus::Ready,
-                        }),
-                    })
-                    .await;
-            }
-            result
-        }
-        .boxed()
-        .shared();
-        state.reconnect_in_flight = Some(attempt.clone());
-        drop(state);
-        // Keep recovery running if the invocation waiting for it is cancelled.
-        tokio::spawn(attempt.clone());
-        Some(attempt)
-    }
-}
-
-fn codex_apps_reconnect_backoff(consecutive_failures: u32) -> Duration {
-    let exponent = consecutive_failures.saturating_sub(1).min(5);
-    CODEX_APPS_RECONNECT_INITIAL_BACKOFF
-        .saturating_mul(1 << exponent)
-        .min(CODEX_APPS_RECONNECT_MAX_BACKOFF)
-}
 
 #[derive(Clone)]
 struct ManagedClientStartup {
@@ -322,7 +172,6 @@ impl ManagedClientStartup {
             server_capabilities,
         } = self.clone();
         let server_name = server_key.name().to_owned();
-        let is_codex_apps_mcp_server = server_name == CODEX_APPS_MCP_SERVER_NAME;
         let startup_timeout = server
             .config()
             .startup_timeout_sec
@@ -376,7 +225,6 @@ impl ManagedClientStartup {
                         server_key: server_key.clone(),
                         sharing_declined,
                         publish_apps,
-                        is_codex_apps_mcp_server,
                         startup_timeout,
                         tx_event,
                         elicitation_requests,
@@ -439,13 +287,11 @@ impl ManagedClientStartup {
 pub(crate) struct AsyncManagedClient {
     pub(crate) ema_authority: Option<codex_rmcp_client::EmaRequestAuthority>,
     pub(crate) client: ManagedClientFuture,
-    pub(crate) is_codex_apps_mcp_server: bool,
     pub(crate) cached_server_info: Option<McpServerInfo>,
     /// Retained after initialization even if subsequent tool discovery fails.
     pub(crate) server_capabilities: Arc<StdMutex<Option<serde_json::Value>>>,
     pub(crate) tool_catalog_cache_context: Option<McpToolCatalogCacheContext>,
     pub(crate) startup_complete: Arc<AtomicBool>,
-    pub(crate) startup_reconnect: Option<Arc<CodexAppsStartupReconnect>>,
     pub(crate) connection_slot: Option<Arc<ConnectionSlot>>,
     pub(crate) cancel_token: CancellationToken,
 }
@@ -479,8 +325,6 @@ impl AsyncManagedClient {
         connection_pool: Option<(crate::McpConnectionPool, ConnectionKey)>,
         publish_apps: Option<watch::Sender<Option<std::sync::Weak<RmcpClient>>>>,
     ) -> Self {
-        let server_name = server_key.name().to_owned();
-        let is_codex_apps_mcp_server = server_name == CODEX_APPS_MCP_SERVER_NAME;
         let reconnect_server_key = server_key.clone();
         let reconnect_tx_event = tx_event.clone();
         let cached_server_info = None;
@@ -574,56 +418,30 @@ impl AsyncManagedClient {
         } else {
             (startup.start(/*sharing_declined*/ None, publish_apps), None)
         };
-        let startup_reconnect = is_codex_apps_mcp_server.then(|| {
-            let startup = Arc::clone(&startup);
-            Arc::new(
-                CodexAppsStartupReconnect::new(Arc::new(move || {
-                    startup.start(/*sharing_declined*/ None, /*publish_apps*/ None)
-                }))
-                .with_startup_status_context(
-                    startup_submit_id,
-                    reconnect_server_key,
-                    reconnect_tx_event,
-                ),
-            )
-        });
+        let _ = (startup_submit_id, reconnect_server_key, reconnect_tx_event);
         Self {
             client,
             ema_authority,
-            is_codex_apps_mcp_server,
             cached_server_info,
             server_capabilities,
             tool_catalog_cache_context: advertised_catalog,
             startup_complete,
-            startup_reconnect,
             connection_slot,
             cancel_token,
         }
     }
 
     pub(crate) async fn client(&self) -> Result<ManagedClient, StartupOutcomeError> {
-        if let Some(client) = self
-            .startup_reconnect
-            .as_ref()
-            .and_then(|reconnect| reconnect.current_client())
-        {
-            return Ok(client);
-        }
         self.client.clone().await
     }
 
     /// Returns the current ready client, including its tool catalog and metadata,
     /// without waiting for startup or initiating a reconnection.
     pub(crate) fn ready_client(&self) -> Option<ManagedClient> {
-        self.startup_reconnect
-            .as_ref()
-            .and_then(|reconnect| reconnect.current_client())
-            .or_else(|| {
-                self.client
-                    .peek()
-                    .and_then(|result| result.as_ref().ok())
-                    .cloned()
-            })
+        self.client
+            .peek()
+            .and_then(|result| result.as_ref().ok())
+            .cloned()
     }
 
     pub(crate) fn ready_transport(&self) -> Option<Arc<RmcpClient>> {
@@ -657,17 +475,7 @@ impl AsyncManagedClient {
         .shared();
     }
 
-    pub(crate) async fn reconnect_failed_startup(&self) {
-        let Some(startup_reconnect) = self.startup_reconnect.as_ref() else {
-            return;
-        };
-        if !self.startup_complete.load(Ordering::Acquire) {
-            return;
-        }
-        if matches!(self.client().await, Err(StartupOutcomeError::Failed { .. })) {
-            let _ = startup_reconnect.reconnect_in_background();
-        }
-    }
+    pub(crate) async fn reconnect_failed_startup(&self) {}
 
     pub(crate) async fn shutdown(&self) {
         self.cancel_token.cancel();
@@ -725,7 +533,6 @@ impl AsyncManagedClient {
         } else {
             match self.client().await {
                 Ok(client) => Ok(client.listed_catalog().await),
-                Err(error) if self.is_codex_apps_mcp_server => self.cached_catalog().ok_or(error),
                 Err(error) => Err(error),
             }
         }
@@ -788,7 +595,6 @@ impl From<anyhow::Error> for StartupOutcomeError {
 #[instrument(level = "trace", skip_all, fields(server_name = %server_name))]
 pub(crate) async fn list_tools_for_client_uncached(
     server_name: &str,
-    is_codex_apps_mcp_server: bool,
     client: &Arc<RmcpClient>,
     timeout: Option<Duration>,
     catalog_item_limit: usize,
@@ -800,23 +606,7 @@ pub(crate) async fn list_tools_for_client_uncached(
         let meta = &meta;
         let first_page = params.as_ref().is_none_or(|params| params.cursor.is_none());
         async move {
-            let (tools, next_cursor, response_meta) = if is_codex_apps_mcp_server {
-                let response = client
-                    .list_tools_with_connector_ids(params, timeout)
-                    .await?;
-                let tools = response
-                    .tools
-                    .into_iter()
-                    .map(|tool| {
-                        codex_apps_tool_info_from_listed_tool(
-                            server_name,
-                            server_instructions,
-                            tool,
-                        )
-                    })
-                    .collect();
-                (tools, response.next_cursor, response.meta)
-            } else {
+            let (tools, next_cursor, response_meta) = {
                 let response = client.list_tools(params, timeout).await?;
                 let tools = response
                     .tools
@@ -851,28 +641,6 @@ pub(crate) async fn list_tools_for_client_uncached(
     Ok((tools, meta))
 }
 
-/// Filters disabled connectors, presents declared Codex Apps file parameters to the model as
-/// local-path inputs, and adds plugin names to each tool. Plugin membership is resolved by
-/// connector ID, falling back to the MCP server when absent.
-pub(crate) fn prepare_codex_apps_tools_for_model(
-    mut tools: Vec<ToolInfo>,
-    tool_plugin_context: &ToolPluginContext,
-) -> Vec<ToolInfo> {
-    tools.retain(|tool| tool_plugin_context.allows_connector_id(tool.connector_id.as_deref()));
-    for tool in &mut tools {
-        prepare_openai_file_params_for_model(tool);
-        let plugin_names = match tool.connector_id.as_deref() {
-            Some(connector_id) => {
-                tool_plugin_context.plugin_display_names_for_connector_id(connector_id)
-            }
-            None => tool_plugin_context.plugin_display_names_for_server(tool.server_key()),
-        };
-        add_plugin_provenance_to_tool(tool, plugin_names);
-    }
-    tools
-}
-
-/// Stores plugin names on the tool and appends a model-visible plugin membership note.
 fn add_plugin_provenance_to_tool(tool: &mut ToolInfo, plugin_names: &[String]) {
     tool.plugin_display_names = plugin_names.to_vec();
     if plugin_names.is_empty() {
@@ -942,52 +710,6 @@ pub(crate) fn prepare_regular_mcp_tools_for_model(
 
 /// Converts a Codex Apps tool by preserving connector fields, removing connector prefixes from
 /// model-visible names and titles, and using the connector description for its tool namespace.
-fn codex_apps_tool_info_from_listed_tool(
-    server_name: &str,
-    server_instructions: Option<&str>,
-    tool: ToolWithConnectorId,
-) -> ToolInfo {
-    let mut tool_def = tool.tool;
-    let connector_id = tool.connector_id;
-    let connector_name = tool.connector_name;
-    let connector_description = tool.connector_description;
-    let callable_name = normalize_codex_apps_callable_name(
-        &tool_def.name,
-        connector_id.as_deref(),
-        connector_name.as_deref(),
-    );
-    let callable_namespace =
-        normalize_codex_apps_callable_namespace(server_name, connector_name.as_deref());
-    if let Some(title) = tool_def.title.as_deref() {
-        let normalized_title = normalize_codex_apps_tool_title(connector_name.as_deref(), title);
-        if tool_def.title.as_deref() != Some(normalized_title.as_str()) {
-            tool_def.title = Some(normalized_title);
-        }
-    }
-    let has_connector_metadata =
-        connector_id.is_some() || connector_name.is_some() || connector_description.is_some();
-    let namespace_description = if has_connector_metadata {
-        connector_description
-    } else {
-        server_instructions.map(str::to_string)
-    };
-    ToolInfo {
-        server_key: McpServerKey::unscoped(server_name),
-        supports_parallel_tool_calls: false,
-        server_origin: None,
-        callable_name,
-        callable_namespace,
-        namespace_description,
-        tool: tool_def,
-        openai_file_input_optional_fields: HashMap::new(),
-        connector_id,
-        connector_name,
-        plugin_display_names: Vec::new(),
-    }
-}
-
-/// Converts a regular MCP tool by removing reserved connector metadata, keeping its raw tool name,
-/// and using the MCP server name and instructions for the model-visible namespace.
 fn regular_mcp_tool_info_from_listed_tool(
     server_name: &str,
     server_instructions: Option<&str>,
@@ -1082,7 +804,6 @@ async fn start_server_task(
         server_key,
         sharing_declined,
         publish_apps,
-        is_codex_apps_mcp_server,
         startup_timeout,
         tx_event,
         elicitation_requests,
@@ -1181,7 +902,6 @@ async fn start_server_task(
     }
     let (client_tools, meta) = list_tools_for_client_uncached(
         &server_name,
-        is_codex_apps_mcp_server,
         &client,
         Some(startup_timeout),
         catalog_item_limit,
@@ -1272,7 +992,6 @@ struct StartServerTaskParams {
     publish_apps: Option<watch::Sender<Option<std::sync::Weak<RmcpClient>>>>,
     sharing_declined: Option<CancellationToken>,
     server_capabilities: Arc<StdMutex<Option<serde_json::Value>>>,
-    is_codex_apps_mcp_server: bool,
     startup_timeout: Duration,
     tx_event: Option<Sender<Event>>,
     elicitation_requests: ElicitationRequestManager,

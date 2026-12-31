@@ -39,17 +39,13 @@ use crate::connection_pool::ConnectionKey;
 use crate::connection_pool::ConnectionSharing;
 use crate::elicitation::ElicitationRequestManager;
 use crate::elicitation::ElicitationRequestRouter;
-use crate::event_stream::EventStreamConnectionSettings;
-use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::mcp::ToolPluginContext;
-use crate::pagination::MAX_CODEX_APPS_TOOL_CATALOG_ITEMS;
 use crate::pagination::MAX_MCP_CATALOG_ITEMS;
 use crate::rmcp_client::AsyncManagedClient;
 use crate::rmcp_client::DEFAULT_STARTUP_TIMEOUT;
 use crate::rmcp_client::DEFAULT_TOOL_TIMEOUT;
 use crate::rmcp_client::ManagedClient;
 use crate::rmcp_client::StartupOutcomeError;
-use crate::rmcp_client::prepare_codex_apps_tools_for_model;
 use crate::rmcp_client::prepare_regular_mcp_tools_for_model;
 use crate::runtime::McpPublicationGate;
 use crate::runtime::McpRuntimeInput;
@@ -100,8 +96,6 @@ pub(crate) struct McpServerConnection {
     startup_timeout: Duration,
     startup_trigger: Option<watch::Sender<bool>>,
     // Only the initial host-owned Apps attempt publishes here. A retry uses normal readiness.
-    initialized_apps:
-        Option<watch::Receiver<Option<std::sync::Weak<codex_rmcp_client::RmcpClient>>>>,
     _diagnostics_guard: GaugeGuard,
 }
 
@@ -199,18 +193,7 @@ impl McpServerConnection {
     }
 
     async fn client_for_call(&self) -> Result<ManagedClient, StartupOutcomeError> {
-        let result = self.client().await;
-        if matches!(result, Err(StartupOutcomeError::Failed { .. }))
-            && !self.client.cancel_token.is_cancelled()
-            && let Some(reconnect) = &self.client.startup_reconnect
-        {
-            if let Some(attempt) = reconnect.reconnect_in_background() {
-                return attempt.await;
-            }
-            // Recovery may have finished between reading the client and joining it.
-            return self.client().await;
-        }
-        result
+        self.client().await
     }
 
     async fn shutdown(&self) {
@@ -270,18 +253,17 @@ impl McpServerView {
     }
 
     fn accepts_cached_tools(&self, tools: &[ToolInfo]) -> bool {
-        self.connection.client.is_codex_apps_mcp_server
-            || match self.startup_readiness {
-                McpStartupReadiness::Connection => !tools.is_empty(),
-                McpStartupReadiness::Catalog => tools.iter().any(|tool| {
-                    self.tool_filter.allows(&tool.tool.name)
-                        && (self.connection.startup_is_dormant() || tool_is_model_visible(tool))
-                }),
-            }
+        match self.startup_readiness {
+            McpStartupReadiness::Connection => !tools.is_empty(),
+            McpStartupReadiness::Catalog => tools.iter().any(|tool| {
+                self.tool_filter.allows(&tool.tool.name)
+                    && (self.connection.startup_is_dormant() || tool_is_model_visible(tool))
+            }),
+        }
     }
 
     async fn refresh_notified_catalog(&self, server_name: &str, client: &ManagedClient) {
-        if !self.refresh_tool_list || self.connection.client.is_codex_apps_mcp_server {
+        if !self.refresh_tool_list {
             return;
         }
         let timeout = self.refresh_timeout;
@@ -290,7 +272,6 @@ impl McpServerView {
             .refresh_after_notifications(&client.client.tool_list_revision(), timeout, || async {
                 let relist = crate::rmcp_client::list_tools_for_client_uncached(
                     server_name,
-                    /*is_codex_apps_mcp_server*/ false,
                     &client.client,
                     Some(timeout),
                     self.catalog_item_limit,
@@ -355,11 +336,7 @@ impl McpServerView {
                 tool
             })
             .collect();
-        if self.connection.client.is_codex_apps_mcp_server {
-            prepare_codex_apps_tools_for_model(tools, tool_plugin_context)
-        } else {
-            prepare_regular_mcp_tools_for_model(tools, tool_plugin_context)
-        }
+        prepare_regular_mcp_tools_for_model(tools, tool_plugin_context)
     }
 }
 
@@ -372,7 +349,6 @@ pub(crate) struct PreviousMcpConnections<'a> {
 pub(crate) struct McpConnectionSet {
     config: Option<Arc<crate::McpConfig>>,
     servers: HashMap<McpServerKey, McpServerView>,
-    pub(crate) event_stream_connection: Option<Arc<EventStreamConnectionSettings>>,
     disabled_servers: Vec<McpServerKey>,
     required_servers: Vec<McpServerKey>,
     optional_startup_deadline: OnceLock<tokio::time::Instant>,
@@ -443,12 +419,10 @@ impl McpConnectionSet {
         let prefix_mcp_tool_names = config.prefix_mcp_tool_names;
         let non_prefixed_mcp_tool_servers = config.non_prefixed_mcp_tool_servers.clone();
         let default_protocol_mode = config.client.protocol_mode;
-        let host_owned_apps_protocol_mode = config.host_owned_apps_protocol_mode;
         let client_elicitation_capability = config.client.client_elicitation_capability.clone();
         let tool_plugin_context = crate::mcp::tool_plugin_context(&config);
         let auth = auth.as_ref();
         let mut servers = HashMap::new();
-        let mut event_stream_connection = None;
         let disabled_servers = mcp_servers
             .iter()
             .filter(|(_, server)| !server.enabled())
@@ -499,14 +473,6 @@ impl McpConnectionSet {
         let static_chatgpt_auth_provider = auth
             .filter(|auth| auth.uses_codex_backend())
             .map(codex_model_provider::auth_provider_from_auth);
-        let codex_apps_auth_provider = auth_manager.as_ref().and_then(|auth_manager| {
-            auth.filter(|auth| auth.uses_codex_backend()).map(|auth| {
-                codex_model_provider::auth_provider_from_auth_manager(
-                    Arc::clone(auth_manager),
-                    auth,
-                )
-            })
-        });
         for (server_key, server) in mcp_servers
             .into_iter()
             .filter(|(_, server)| server.enabled())
@@ -523,16 +489,8 @@ impl McpConnectionSet {
                 .mcp_server_catalog
                 .resolve_server_name(&server_name)
                 .is_none_or(|key| key == &server_key);
-            let client_mcp_extensions = crate::client_capabilities::server_mcp_extensions(
-                &client_mcp_extensions,
-                &server_name,
-                registration,
-            );
-            let is_host_owned_codex_apps = registration.is_some_and(|server| {
-                server
-                    .source()
-                    .is_host_owned_apps(&server_name, server.config())
-            });
+            let client_mcp_extensions =
+                crate::client_capabilities::server_mcp_extensions(&client_mcp_extensions);
             let host_plugin_root = registration.and_then(|server| match server.source() {
                 McpServerSource::Plugin(plugin) => plugin.host_root(),
                 McpServerSource::SelectedPlugin(_)
@@ -540,11 +498,7 @@ impl McpConnectionSet {
                 | McpServerSource::Compatibility { .. }
                 | McpServerSource::Extension { .. } => None,
             });
-            let catalog_item_limit = if is_host_owned_codex_apps {
-                MAX_CODEX_APPS_TOOL_CATALOG_ITEMS
-            } else {
-                MAX_MCP_CATALOG_ITEMS
-            };
+            let catalog_item_limit = MAX_MCP_CATALOG_ITEMS;
             let metadata = McpServerMetadata::new(server_key.clone(), &server);
             let configured_config = server.config().clone();
             let protocol_mode = if matches!(
@@ -553,11 +507,7 @@ impl McpConnectionSet {
             ) {
                 registration
                     .and_then(crate::ResolvedMcpServer::protocol_mode)
-                    .unwrap_or(if is_host_owned_codex_apps {
-                        host_owned_apps_protocol_mode
-                    } else {
-                        default_protocol_mode
-                    })
+                    .unwrap_or(default_protocol_mode)
             } else {
                 default_protocol_mode
             };
@@ -614,54 +564,23 @@ impl McpConnectionSet {
                                 != codex_http_client::OpenAiDestination::Other)
             });
             let runtime_auth_mode = openai_runtime.map(|(_, mode)| *mode);
-            // The reserved Codex Apps registration follows the shared
-            // AuthManager across refreshes. In the hosted-plugin path, this
-            // is the ChatGPT /ps/mcp connection. User-configured MCP
-            // registrations keep their existing configured auth path.
-            let chatgpt_auth_provider = if server_name == CODEX_APPS_MCP_SERVER_NAME {
-                codex_apps_auth_provider
-                    .clone()
-                    .or_else(|| static_chatgpt_auth_provider.clone())
-            } else {
-                static_chatgpt_auth_provider.clone()
-            };
-            // If Codex Apps has an env bearer token, that is its auth path. Do
-            // not also attach the ambient CodexAuth provider.
+            let chatgpt_auth_provider = static_chatgpt_auth_provider.clone();
             let runtime_auth_provider =
-                if server_name == CODEX_APPS_MCP_SERVER_NAME && uses_env_bearer_token {
-                    None
-                } else {
-                    chatgpt_auth_provider_for_server(&server, chatgpt_auth_provider).map(
-                        |provider| match (openai_runtime, auth) {
-                            (Some(runtime), Some(auth)) => {
-                                crate::auth::McpAuthProvider::runtime(runtime.clone(), auth.clone())
-                            }
-                            _ => crate::auth::McpAuthProvider::Credentials(provider),
-                        },
-                    )
-                };
+                chatgpt_auth_provider_for_server(&server, chatgpt_auth_provider).map(|provider| {
+                    match (openai_runtime, auth) {
+                        (Some(runtime), Some(auth)) => {
+                            crate::auth::McpAuthProvider::runtime(runtime.clone(), auth.clone())
+                        }
+                        _ => crate::auth::McpAuthProvider::Credentials(provider),
+                    }
+                });
             let discover_local_stdio = config.client.discover_local_stdio
-                && server.can_discover_local_stdio(&server_name, runtime_auth_provider.as_ref());
+                && server.can_discover_local_stdio(runtime_auth_provider.as_ref());
             let protocol_mode = if discover_local_stdio {
                 McpProtocolMode::DiscoverLocalStdio
             } else {
                 protocol_mode
             };
-            if is_host_owned_codex_apps {
-                event_stream_connection = Some(Arc::new(EventStreamConnectionSettings {
-                    server: server.clone(),
-                    store_mode,
-                    keyring_backend_kind,
-                    oauth_refresh_mode,
-                    runtime_context: runtime_context.clone(),
-                    resolved_environment: resolved_environment.clone(),
-                    auth_provider: runtime_auth_provider.clone(),
-                    auth_manager: auth_manager.clone(),
-                    auth: auth.cloned(),
-                    protocol_mode,
-                    client_mcp_extensions: client_mcp_extensions.clone(),
-                }));
-            }
             let connection_identity = McpServerConnectionIdentity::new(
                 &server_name,
                 &server,
@@ -685,8 +604,7 @@ impl McpConnectionSet {
                 McpServerTransportConfig::Stdio { .. } => server.stdio_protocol_mode(protocol_mode),
             };
             let mut tool_catalog_cache_context = LazyCell::new(|| {
-                if server_name == CODEX_APPS_MCP_SERVER_NAME
-                    || server.requires_read_only_mcp_tools()
+                if server.requires_read_only_mcp_tools()
                     || matches!(configured_config.auth, McpServerAuth::EmaAuth)
                 {
                     return None;
@@ -940,13 +858,7 @@ impl McpConnectionSet {
                     },
                 )
             });
-            let (publish_apps, initialized_apps) =
-                if is_host_owned_codex_apps && config.apps_early_resource_discovery {
-                    let (tx, rx) = watch::channel(None);
-                    (Some(tx), Some(rx))
-                } else {
-                    (None, None)
-                };
+            let publish_apps = None;
             let mut async_managed_client = AsyncManagedClient::new(
                 ema_auth.clone(),
                 server_key.clone(),
@@ -1000,7 +912,6 @@ impl McpConnectionSet {
                         legacy_fallback,
                         startup_timeout,
                         startup_trigger,
-                        initialized_apps,
                         _diagnostics_guard: LIVE_CONNECTIONS.track(),
                     }),
                     protocol_mode,
@@ -1138,7 +1049,6 @@ impl McpConnectionSet {
         let manager = Self {
             config: Some(config),
             servers,
-            event_stream_connection,
             disabled_servers,
             required_servers,
             optional_startup_deadline: OnceLock::new(),
@@ -1226,7 +1136,6 @@ impl McpConnectionSet {
         Self {
             config: None,
             servers: HashMap::new(),
-            event_stream_connection: None,
             disabled_servers: Vec::new(),
             required_servers: Vec::new(),
             optional_startup_deadline: OnceLock::new(),

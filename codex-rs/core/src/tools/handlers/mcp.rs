@@ -319,7 +319,6 @@ impl McpHandler {
             mcp_tool.as_ref(),
             conversation_history,
             self.hook_tool_name(),
-            &source,
             payload,
             |call, raw| {
                 // Recovery may have selected an independent credential after dispatch.

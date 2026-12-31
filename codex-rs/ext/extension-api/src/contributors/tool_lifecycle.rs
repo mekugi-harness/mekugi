@@ -80,9 +80,7 @@ impl McpToolContext {
     ) -> Self {
         let tool = call.tool_info().clone();
         let registration = call.config().mcp_server_catalog.server(call.server_key());
-        let source = if tool.connector_id.is_some() && call.is_host_owned_apps() {
-            McpToolSource::Connector
-        } else if call.is_selected_plugin_server() {
+        let source = if call.is_selected_plugin_server() {
             McpToolSource::SelectedPlugin
         } else if let Some(McpServerSource::Plugin(plugin)) =
             registration.map(ResolvedMcpServer::source)

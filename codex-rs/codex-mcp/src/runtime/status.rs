@@ -15,7 +15,6 @@ use crate::McpServerKey;
 use crate::McpServerStatusSnapshot;
 use crate::McpSnapshotDetail;
 use crate::ResolvedMcpServer;
-use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::mcp::collect_mcp_server_status_snapshot_from_manager;
 use crate::mcp::compute_auth_statuses;
 use crate::mcp::effective_mcp_server;
@@ -47,9 +46,7 @@ impl McpRuntime {
             .filter(|registration| {
                 expected_registration.is_none_or(|expected| expected == *registration)
             })
-            .and_then(|registration| {
-                effective_mcp_server(&config, current.auth.as_ref(), registration)
-            });
+            .and_then(|registration| effective_mcp_server(&config, registration));
         let Some(server) = server else {
             return Ok((config, McpServerStatusSnapshot::default()));
         };
@@ -99,16 +96,14 @@ impl McpRuntime {
             let Some(registration) = config.mcp_server_catalog.server(key) else {
                 continue;
             };
-            // Apps has its own auth, protocol, and connector filtering.
-            if key.name() == CODEX_APPS_MCP_SERVER_NAME
-                || expected.mcp_server_catalog.server(key) != Some(registration)
+            if expected.mcp_server_catalog.server(key) != Some(registration)
                 || config.permission_profile_for_server(key)
                     != expected.permission_profile_for_server(key)
             {
                 continue;
             }
             if current.connections.has_reusable_status_catalog(key).await
-                && let Some(server) = effective_mcp_server(config, auth, registration)
+                && let Some(server) = effective_mcp_server(config, registration)
             {
                 connected.insert(key.clone(), server);
             }

@@ -14,7 +14,6 @@ pub(crate) mod auth;
 
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -62,10 +61,6 @@ use crate::runtime::McpRuntimeContext;
 use crate::runtime::McpRuntimeInput;
 use crate::runtime::McpStartupPolicy;
 use crate::server::EffectiveMcpServer;
-
-pub const CODEX_APPS_MCP_SERVER_NAME: &str = "codex_apps";
-pub(crate) const DEFAULT_CODEX_APPS_MCP_PRODUCT_SKU: &str = "codex";
-const CODEX_CONNECTORS_TOKEN_ENV_VAR: &str = "CODEX_CONNECTORS_TOKEN";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum McpSnapshotDetail {
@@ -232,12 +227,7 @@ impl McpConfig {
             .filter(|(_, server)| server.enabled())
             .filter_map(|(server_key, _)| {
                 let server = self.mcp_server_catalog.server(server_key)?;
-                let permissions = if server
-                    .source()
-                    .is_host_owned_apps(server_key.name(), server.config())
-                {
-                    McpServerPermissions::Thread
-                } else if let Some(sandbox) =
+                let permissions = if let Some(sandbox) =
                     environment_sandboxes.get(&server.config().environment_id)
                 {
                     McpServerPermissions::Environment(Arc::clone(sandbox))
@@ -312,10 +302,6 @@ pub struct ToolPluginContext {
 }
 
 impl ToolPluginContext {
-    pub(crate) fn allows_connector_id(&self, connector_id: Option<&str>) -> bool {
-        connector_id.is_none_or(|id| !self.disabled_connector_ids.contains(id))
-    }
-
     pub fn plugin_display_names_for_connector_id(&self, connector_id: &str) -> &[String] {
         self.plugin_display_names_by_connector_id
             .get(connector_id)
@@ -375,10 +361,6 @@ impl ToolPluginContext {
     }
 }
 
-pub fn host_owned_codex_apps_enabled(config: &McpConfig, auth: Option<&CodexAuth>) -> bool {
-    config.apps_enabled && auth.is_some_and(CodexAuth::uses_codex_backend)
-}
-
 pub fn configured_mcp_servers(config: &McpConfig) -> HashMap<String, McpServerConfig> {
     config.mcp_server_catalog.configured_servers()
 }
@@ -419,13 +401,13 @@ pub(crate) fn is_trusted_chatgpt_mcp_server(
 /// Materializes auth-gated registrations, keyed by catalog identity rather than display name.
 pub fn effective_mcp_servers(
     config: &McpConfig,
-    auth: Option<&CodexAuth>,
+    _auth: Option<&CodexAuth>,
 ) -> HashMap<McpServerKey, EffectiveMcpServer> {
     config
         .mcp_server_catalog
         .servers()
         .filter_map(|(key, registration)| {
-            effective_mcp_server(config, auth, registration).map(|server| (key.clone(), server))
+            effective_mcp_server(config, registration).map(|server| (key.clone(), server))
         })
         .collect()
 }
@@ -433,14 +415,8 @@ pub fn effective_mcp_servers(
 /// Materializes one registration under the same auth rules used for full catalog discovery.
 pub(crate) fn effective_mcp_server(
     config: &McpConfig,
-    auth: Option<&CodexAuth>,
     registration: &ResolvedMcpServer,
 ) -> Option<EffectiveMcpServer> {
-    if registration.name() == CODEX_APPS_MCP_SERVER_NAME
-        && !host_owned_codex_apps_enabled(config, auth)
-    {
-        return None;
-    }
     let mut server = registration.config().clone();
     if matches!(server.auth, McpServerAuth::ChatGpt)
         && !is_trusted_chatgpt_mcp_server(&server.transport, &config.client.chatgpt_base_url)
@@ -628,101 +604,6 @@ pub(crate) fn sanitize_responses_api_tool_name(name: &str) -> String {
         "_".to_string()
     } else {
         sanitized
-    }
-}
-
-fn codex_apps_mcp_bearer_token_env_var() -> Option<String> {
-    match env::var(CODEX_CONNECTORS_TOKEN_ENV_VAR) {
-        Ok(value) if !value.trim().is_empty() => Some(CODEX_CONNECTORS_TOKEN_ENV_VAR.to_string()),
-        Ok(_) => None,
-        Err(env::VarError::NotPresent) => None,
-        Err(env::VarError::NotUnicode(_)) => Some(CODEX_CONNECTORS_TOKEN_ENV_VAR.to_string()),
-    }
-}
-
-fn normalize_codex_apps_base_url(base_url: &str) -> String {
-    let mut base_url = base_url.trim_end_matches('/').to_string();
-    if (base_url.starts_with("https://chatgpt.com")
-        || base_url.starts_with("https://chat.openai.com"))
-        && !base_url.contains("/backend-api")
-    {
-        base_url = format!("{base_url}/backend-api");
-    }
-    base_url
-}
-
-fn codex_apps_mcp_url_for_base_url(base_url: &str) -> String {
-    let base_url = normalize_codex_apps_base_url(base_url);
-    let base_url = if base_url.contains("/backend-api") || base_url.contains("/api/codex") {
-        base_url
-    } else {
-        format!("{base_url}/api/codex")
-    };
-    format!("{base_url}/ps/mcp")
-}
-
-pub fn codex_apps_mcp_server_config(
-    chatgpt_base_url: &str,
-    apps_mcp_product_sku: Option<&str>,
-    originator: Option<&str>,
-) -> McpServerConfig {
-    mcp_server_config_for_url(
-        codex_apps_mcp_url_for_base_url(chatgpt_base_url),
-        apps_mcp_product_sku,
-        originator,
-        McpServerAuth::ChatGpt,
-    )
-}
-
-/// Builds the ChatGPT-hosted plugin runtime served by plugin-service.
-pub fn hosted_plugin_runtime_mcp_server_config(
-    chatgpt_base_url: &str,
-    apps_mcp_product_sku: Option<&str>,
-    originator: Option<&str>,
-) -> McpServerConfig {
-    codex_apps_mcp_server_config(chatgpt_base_url, apps_mcp_product_sku, originator)
-}
-
-fn mcp_server_config_for_url(
-    url: String,
-    apps_mcp_product_sku: Option<&str>,
-    originator: Option<&str>,
-    auth_mode: McpServerAuth,
-) -> McpServerConfig {
-    let product_sku = apps_mcp_product_sku.unwrap_or(DEFAULT_CODEX_APPS_MCP_PRODUCT_SKU);
-    let mut http_headers =
-        HashMap::from([("X-OpenAI-Product-Sku".to_string(), product_sku.to_string())]);
-    if let Some(originator) = originator {
-        http_headers.insert("originator".to_string(), originator.to_string());
-    }
-    let env_http_headers = None;
-
-    McpServerConfig {
-        transport: McpServerTransportConfig::StreamableHttp {
-            url,
-            bearer_token_env_var: codex_apps_mcp_bearer_token_env_var(),
-            http_headers: Some(http_headers),
-            env_http_headers,
-            http_headers_helper: None,
-        },
-        auth: auth_mode,
-        environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
-        enabled: true,
-        required: false,
-        startup_readiness: Default::default(),
-        supports_parallel_tool_calls: false,
-        tool_input_schema_max_bytes: None,
-        omit_tools_from: None,
-        disabled_reason: None,
-        startup_timeout_sec: Some(Duration::from_secs(30)),
-        tool_timeout_sec: None,
-        default_tools_approval_mode: None,
-        enabled_tools: None,
-        disabled_tools: None,
-        scopes: None,
-        oauth: None,
-        oauth_resource: None,
-        tools: HashMap::new(),
     }
 }
 

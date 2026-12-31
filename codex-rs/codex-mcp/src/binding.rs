@@ -129,9 +129,6 @@ impl McpBinding {
         server: &McpServerKey,
         params: Option<PaginatedRequestParams>,
     ) -> Result<ListResourceTemplatesResult> {
-        if self.connections.skips_resource_template_listing(server) {
-            return Ok(ListResourceTemplatesResult::with_all_items(Vec::new()));
-        }
         if self.clients.client(server).is_some() {
             self.clients.list_resource_templates(server, params).await
         } else {
@@ -317,18 +314,6 @@ impl PreparedMcpCall {
 
     pub fn server_name(&self) -> &str {
         self.tool_info().server_name()
-    }
-
-    /// Returns whether this call is bound to the host-owned Codex Apps server.
-    pub fn is_host_owned_apps(&self) -> bool {
-        self.config
-            .mcp_server_catalog
-            .server(self.server_key())
-            .is_some_and(|registration| {
-                registration
-                    .source()
-                    .is_host_owned_apps(self.server_name(), registration.config())
-            })
     }
 
     /// Whether this completed Apps call can supply its result body to the session.

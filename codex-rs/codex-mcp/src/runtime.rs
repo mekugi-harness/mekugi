@@ -25,7 +25,6 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use anyhow::Context;
 use arc_swap::ArcSwap;
 use async_channel::Sender;
 use codex_config::types::McpServerDisabledReason;
@@ -35,11 +34,9 @@ use codex_exec_server::HttpClient;
 use codex_exec_server::RouteAwareHttpClient;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_protocol::ThreadId;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::mcp::ClientMcpExtensions;
-use codex_protocol::mcp::McpResourceOriginCheckpoint;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::TurnEnvironmentSelection;
@@ -63,10 +60,7 @@ use crate::connection_pool::McpConnectionPool;
 use crate::elicitation::ElicitationLifecycle;
 use crate::elicitation::ElicitationRequestRouter;
 use crate::elicitation::ElicitationReviewerHandle;
-use crate::event_stream::McpEventStreamOpener;
-use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::resource_client::McpResourceServerCacheKey;
-use crate::resource_origin::ResourceOrigins;
 use crate::server::EffectiveMcpServer;
 use crate::tool_catalog_cache::McpToolCatalogCache;
 use crate::tools::ToolInfo;
@@ -131,18 +125,10 @@ pub struct McpRuntime {
     catalog_publication: Mutex<u64>,
     // Old bindings keep leases alive after publication; cancellation alone does not release them.
     superseded_connections: Mutex<Vec<Weak<McpConnectionSet>>>,
-    event_stream_cancellation: Mutex<EventStreamCancellation>,
     reconnect_pending: AtomicBool,
     resource_cache_generation: AtomicU64,
     elicitation_router: ElicitationRequestRouter,
-    resource_origins: Mutex<ResourceOrigins>,
     ema_auth: OnceLock<crate::ema_auth::EmaAuthContext>,
-}
-
-struct EventStreamCancellation {
-    event_server_available: bool,
-    cancel_event_streams_on_server_removal: watch::Sender<()>,
-    retained_subscription_cancellation: Option<watch::Sender<()>>,
 }
 
 struct PublishedMcpRuntime {
@@ -175,25 +161,6 @@ impl AuthOwner {
             is_fedramp: auth.is_fedramp_account(),
         })
     }
-}
-
-fn ensure_host_owned_apps_registration(
-    current: &PublishedMcpRuntime,
-    server: &str,
-) -> anyhow::Result<()> {
-    if !current
-        .config
-        .as_ref()
-        .and_then(|config| config.mcp_server_catalog.server_by_name(server))
-        .is_some_and(|registration| {
-            registration
-                .source()
-                .is_host_owned_apps(server, registration.config())
-        })
-    {
-        anyhow::bail!("MCP server '{server}' is not registered by the hosted runtime");
-    }
-    Ok(())
 }
 
 impl PublishedMcpRuntime {
@@ -314,71 +281,14 @@ impl McpRuntime {
             }),
             catalog_publication: Mutex::new(0),
             superseded_connections: Mutex::default(),
-            event_stream_cancellation: Mutex::new(EventStreamCancellation {
-                event_server_available: false,
-                cancel_event_streams_on_server_removal: watch::channel(()).0,
-                retained_subscription_cancellation: None,
-            }),
             reconnect_pending: AtomicBool::new(false),
             resource_cache_generation: AtomicU64::new(0),
             elicitation_router: ElicitationRequestRouter::default(),
-            resource_origins: Mutex::default(),
             ema_auth: OnceLock::new(),
         }
     }
 
-    /// Updates this thread's bounded resource provenance from a live or restored event.
-    pub fn observe_event(&self, event: &EventMsg) {
-        if !matches!(
-            event,
-            EventMsg::TurnStarted(_)
-                | EventMsg::ItemCompleted(_)
-                | EventMsg::McpToolCallEnd(_)
-                | EventMsg::ThreadRolledBack(_)
-        ) {
-            return;
-        }
-        self.resource_origins
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .observe(event);
-    }
-
-    /// Captures bounded widget provenance for the next compaction checkpoint.
-    pub fn resource_origin_checkpoint(&self) -> Option<McpResourceOriginCheckpoint> {
-        self.resource_origins
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .checkpoint()
-    }
-
-    /// Restores widget provenance retained by a compaction checkpoint.
-    pub fn restore_resource_origin_checkpoint(&self, checkpoint: &McpResourceOriginCheckpoint) {
-        self.resource_origins
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .restore_checkpoint(checkpoint);
-    }
-
-    /// Reads a widget through the current binding of the app tool that produced it.
-    pub async fn read_resource_for_call(
-        &self,
-        thread_id: ThreadId,
-        call_id: &str,
-        params: ReadResourceRequestParams,
-    ) -> anyhow::Result<ReadResourceResult> {
-        let origin = self
-            .resource_origins
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .find(call_id)?;
-        let binding = self
-            .current_binding_for_call(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-            .await
-            .ok_or_else(|| anyhow::anyhow!("codex_apps MCP server is unavailable"))?;
-
-        origin.read(&binding, thread_id, params).await
-    }
+    pub fn observe_event(&self, _event: &EventMsg) {}
 
     pub async fn new(input: McpRuntimeInput) -> Self {
         let runtime = Self::empty(input.config.prefix_mcp_tool_names);
@@ -480,19 +390,6 @@ impl McpRuntime {
             ))
             .await,
         );
-        let hosted_event_server_retained = connections.contains_server(CODEX_APPS_MCP_SERVER_NAME)
-            && config
-                .mcp_server_catalog
-                .server(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
-                .is_some_and(|registration| {
-                    registration
-                        .source()
-                        .is_host_owned_apps(CODEX_APPS_MCP_SERVER_NAME, registration.config())
-                });
-        let mut cancellation = self
-            .event_stream_cancellation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         {
             let mut superseded = self
                 .superseded_connections
@@ -521,15 +418,6 @@ impl McpRuntime {
         }));
         drop(publication);
         let _ = publish.send(true);
-        cancellation.event_server_available = hosted_event_server_retained;
-        if !hosted_event_server_retained {
-            cancellation
-                .cancel_event_streams_on_server_removal
-                .send_replace(());
-            if let Some(retained) = &cancellation.retained_subscription_cancellation {
-                retained.send_replace(());
-            }
-        }
     }
 
     /// Ensures the next refresh creates fresh connections for every configured server.
@@ -713,22 +601,6 @@ impl McpRuntime {
             .await
     }
 
-    /// Prepares one host-owned App hook from its client's current catalog, including hidden tools.
-    /// Callable names are normalized for this call without capturing the model's global binding.
-    /// Callers must validate connector identity and current approval policy before dispatch.
-    pub async fn prepare_app_hook_call(&self, tool: &str) -> anyhow::Result<PreparedMcpCall> {
-        let current = self.current.load_full();
-        ensure_host_owned_apps_registration(&current, CODEX_APPS_MCP_SERVER_NAME)?;
-        let config = current
-            .config
-            .as_ref()
-            .context("Apps runtime is unavailable")?;
-        current
-            .connections
-            .prepare_app_hook_call(Arc::clone(config), tool)
-            .await
-    }
-
     /// Captures the current runtime after its selected server has finished startup.
     pub async fn current_binding_for_call(&self, server: &McpServerKey) -> Option<Arc<McpBinding>> {
         let current = self.current.load_full();
@@ -777,50 +649,6 @@ impl McpRuntime {
         self.elicitation_router
             .resolve(server_name, id, response)
             .await
-    }
-
-    /// Capture before refreshing Core's MCP projection; retry preparation if refresh invalidates it.
-    /// Check again at dispatch so an old binding cannot bypass newer App policy.
-    pub fn capture_app_hook_admission(&self) -> impl Fn() -> anyhow::Result<()> + Send + Sync {
-        let (generation, current) = {
-            let generation = self
-                .catalog_publication
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (*generation, self.current.load_full())
-        };
-        let auth_changes = current.auth_manager.as_ref().map(|manager| {
-            let mut changes = manager.auth_change_state_receiver();
-            if !current.auth_matches(manager.auth_cached().as_ref()) {
-                changes.mark_changed();
-            }
-            changes
-        });
-        move || {
-            let publication = self
-                .catalog_publication
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let _auth = auth_changes
-                .as_ref()
-                .map(tokio::sync::watch::Receiver::borrow);
-            anyhow::ensure!(
-                *publication == generation
-                    && Arc::ptr_eq(&self.current.load(), &current)
-                    && auth_changes
-                        .as_ref()
-                        .is_none_or(|changes| matches!(changes.has_changed(), Ok(false))),
-                "App hook policy changed before dispatch"
-            );
-            Ok(())
-        }
-    }
-
-    /// Returns tools from this thread’s ready, unshared Apps MCP client.
-    /// Returns an empty list if the client is absent, still starting, or uses
-    /// a shared catalog. Does not start or wait for discovery.
-    pub async fn apps_tools_from_mcp_client(&self) -> Vec<ToolInfo> {
-        self.latest_connections().apps_tools_from_mcp_client().await
     }
 
     /// Lists the latest known tools for non-model discovery surfaces.
@@ -1026,70 +854,6 @@ impl McpRuntime {
 
     pub(crate) fn latest_connections(&self) -> Arc<McpConnectionSet> {
         Arc::clone(&self.current.load().connections)
-    }
-
-    pub(crate) fn latest_host_owned_codex_apps_connections(
-        &self,
-    ) -> anyhow::Result<Arc<McpConnectionSet>> {
-        let current = self.current.load();
-        ensure_host_owned_apps_registration(&current, CODEX_APPS_MCP_SERVER_NAME)?;
-        Ok(Arc::clone(&current.connections))
-    }
-
-    pub(crate) fn latest_connections_for_event_server(
-        &self,
-        server: &str,
-    ) -> anyhow::Result<(Arc<McpConnectionSet>, watch::Receiver<()>)> {
-        let cancellation = self
-            .event_stream_cancellation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cancel_event_streams_on_server_removal = cancellation
-            .cancel_event_streams_on_server_removal
-            .subscribe();
-        let current = self.current.load();
-        if server == CODEX_APPS_MCP_SERVER_NAME {
-            ensure_host_owned_apps_registration(&current, server)?;
-        }
-        Ok((
-            Arc::clone(&current.connections),
-            cancel_event_streams_on_server_removal,
-        ))
-    }
-
-    pub(crate) fn event_stream_opener(&self) -> anyhow::Result<McpEventStreamOpener> {
-        let cancellation = self
-            .event_stream_cancellation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let connection = self
-            .current
-            .load()
-            .connections
-            .event_stream_connection
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("Event subscriptions are unavailable for this task"))?;
-        let cancel_event_streams_on_server_removal = cancellation
-            .retained_subscription_cancellation
-            .as_ref()
-            .unwrap_or(&cancellation.cancel_event_streams_on_server_removal)
-            .clone();
-        Ok(McpEventStreamOpener {
-            connection,
-            cancellation_receiver: cancel_event_streams_on_server_removal.subscribe(),
-            cancel_event_streams_on_server_removal,
-        })
-    }
-
-    pub(crate) fn forward_event_server_removals_to(&self, retained: watch::Sender<()>) {
-        let mut cancellation = self
-            .event_stream_cancellation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !cancellation.event_server_available {
-            retained.send_replace(());
-        }
-        cancellation.retained_subscription_cancellation = Some(retained);
     }
 
     pub async fn shutdown(&self) {
