@@ -61,6 +61,7 @@ pub use retention::STALE_STORE_AGE;
 pub use retention::StorePrune;
 pub use retention::prune_stale_stores;
 pub use store::ChangeHistoryStore;
+pub use store::PendingCapture;
 pub use store::StagedBlobWriter;
 
 /// Environment variable pointing child shells and `mchanges` at the active

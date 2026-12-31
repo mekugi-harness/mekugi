@@ -764,6 +764,8 @@ async fn uncaught_error_restores_original_entries_without_publishing() -> Result
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let builder = code_mode_test_builder(&[])
+        // Removals outside the workspace under /tmp are disposable.
+        .with_config(|config| config.workspace_roots = vec![config.cwd.clone()])
         .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
         .with_workspace_setup(|cwd, _| async move {
             fs::write(cwd.join("source"), b"\xff\0original")?;
