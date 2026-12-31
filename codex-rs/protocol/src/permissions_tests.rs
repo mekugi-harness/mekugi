@@ -356,6 +356,41 @@ fn uri_matcher_fails_closed_without_executor_roots_or_lexical_paths() {
 }
 
 #[test]
+fn prepared_walk_checks_keep_grants_and_denials() -> anyhow::Result<()> {
+    let temp = TempDir::new()?;
+    let root = temp.path().canonicalize()?;
+    let cwd = PathUri::from_host_native_path(&root)?;
+    let context = FileSystemSandboxPolicyContext {
+        cwd: &cwd,
+        workspace_roots: std::slice::from_ref(&cwd),
+        user_home_dir: None,
+        temporary_directories: None,
+    };
+    let restricted = FileSystemSandboxPolicy::restricted(vec![
+        FileSystemSandboxEntry::new(cwd.clone().into(), FileSystemAccessMode::Read),
+        FileSystemSandboxEntry::new(cwd.join("private")?.into(), FileSystemAccessMode::Deny),
+        unreadable_glob_entry(root.join("**/*.env").to_string_lossy().into_owned()),
+    ]);
+    let matcher = restricted.prepare_local_matching(&context)?;
+    let readable = matcher.prepare_read_checks()?;
+    for (name, allowed) in [
+        ("visible", true),
+        ("private/file", false),
+        ("a/local.env", false),
+        ("a/.ignore", true),
+    ] {
+        assert_eq!(readable(&root.join(name)), allowed);
+    }
+    assert!(!readable(root.parent().unwrap()));
+    let unrestricted = FileSystemSandboxPolicy::unrestricted();
+    let matcher = unrestricted.prepare_local_matching(&context)?;
+    let readable = matcher.prepare_read_checks()?;
+    assert!(readable(&root.join("a/local.env")));
+    assert!(!readable(Path::new("relative")));
+    Ok(())
+}
+
+#[test]
 fn uri_deny_and_metadata_matcher_use_executor_paths() {
     let path = |path| PathUri::parse(path).expect("valid path URI");
     let cwd = path("file:///C:/workspace");

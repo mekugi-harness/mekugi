@@ -6,6 +6,7 @@
 use super::FileSystemAccessMode;
 use super::FileSystemPath;
 use super::FileSystemSandboxEntry;
+use super::FileSystemSandboxKind;
 use super::FileSystemSandboxPolicy;
 use super::FileSystemSandboxPolicyContext;
 use super::FileSystemSpecialPath;
@@ -163,8 +164,46 @@ impl LocalFileSystemPolicyMatcher<'_> {
 
     /// Check explicit read masks, independently of grants for traversing directories.
     pub fn is_read_denied(&self, path: &PathUri) -> io::Result<bool> {
-        let Some(matcher) = ReadDenyMatcher::from_context(&self.policy, &self.context) else {
+        let Some(matcher) = self.read_denials()? else {
             return Ok(false);
+        };
+        self.with_path(path, |path| matcher.is_read_denied_uri(path, &self.context))
+    }
+
+    /// Bind grants and compile deny globs once for a local directory walk.
+    /// Paths come from the executor's absolute, canonical launch directory.
+    pub fn prepare_read_checks(&self) -> io::Result<impl Fn(&Path) -> bool + '_> {
+        let access = self.policy.prepare_access(&self.context);
+        let denials = self.read_denials()?;
+        let unrestricted = cfg!(target_os = "linux")
+            && matches!(
+                self.policy.kind,
+                FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox
+            )
+            && !self
+                .policy
+                .entries
+                .iter()
+                .any(|entry| entry.access == FileSystemAccessMode::Deny);
+        Ok(move |path: &Path| {
+            if unrestricted {
+                return path.is_absolute();
+            }
+            PathUri::from_host_native_path(path).is_ok_and(|uri| {
+                self.with_path(&uri, |path| {
+                    access(path).can_read()
+                        && !denials
+                            .as_ref()
+                            .is_some_and(|matcher| matcher.is_read_denied_uri(path, &self.context))
+                })
+                .unwrap_or(false)
+            })
+        })
+    }
+
+    fn read_denials(&self) -> io::Result<Option<ReadDenyMatcher>> {
+        let Some(matcher) = ReadDenyMatcher::from_context(&self.policy, &self.context) else {
+            return Ok(None);
         };
         #[cfg(target_os = "macos")]
         let matcher = {
@@ -189,7 +228,7 @@ impl LocalFileSystemPolicyMatcher<'_> {
             }
             matcher
         };
-        self.with_path(path, |path| matcher.is_read_denied_uri(path, &self.context))
+        Ok(Some(matcher))
     }
 
     fn with_path<T>(&self, path: &PathUri, evaluate: impl FnOnce(&PathUri) -> T) -> io::Result<T> {

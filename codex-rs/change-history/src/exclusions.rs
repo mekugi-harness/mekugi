@@ -61,7 +61,7 @@ impl EvidenceExclusions {
         };
         let mut parent = self.root.clone();
         for component in relative {
-            let rules = self.children(&parent, &readable)?;
+            let rules = self.children(&parent, &readable, |_| true)?;
             parent.push(component);
             if rules.ignored(&parent, parent != path || is_dir) {
                 return Ok(true);
@@ -76,9 +76,10 @@ impl EvidenceExclusions {
         &mut self,
         directory: &Path,
         readable: &impl Fn(&Path) -> bool,
+        may_exist: impl Fn(&str) -> bool,
     ) -> io::Result<ChildRules<'_>> {
         if !self.frozen {
-            self.load(directory, readable)?;
+            self.load(directory, readable, may_exist)?;
         }
         let active = directory
             .ancestors()
@@ -87,7 +88,12 @@ impl EvidenceExclusions {
         Ok(ChildRules(active))
     }
 
-    fn load(&mut self, parent: &Path, readable: &impl Fn(&Path) -> bool) -> io::Result<()> {
+    fn load(
+        &mut self,
+        parent: &Path,
+        readable: &impl Fn(&Path) -> bool,
+        may_exist: impl Fn(&str) -> bool,
+    ) -> io::Result<()> {
         let mut lines: RuleLines = Default::default();
         for (name, slot) in [".ignore", ".gitignore"].into_iter().zip(&mut lines) {
             let rule_path = parent.join(name);
@@ -96,6 +102,9 @@ impl EvidenceExclusions {
                     io::ErrorKind::PermissionDenied,
                     "cannot verify workspace ignore rules",
                 ));
+            }
+            if !may_exist(name) {
+                continue;
             }
             let rule_path = match std::fs::symlink_metadata(&rule_path) {
                 Ok(meta) if meta.is_file() => rule_path,

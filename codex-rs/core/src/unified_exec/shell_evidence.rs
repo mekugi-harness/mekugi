@@ -170,12 +170,7 @@ impl Root {
     ) -> io::Result<GitSnapshot> {
         let policy = sandbox.permissions.file_system_sandbox_policy();
         let matcher = policy.prepare_local_matching(&sandbox.policy_context())?;
-        let readable = |path: &Path| {
-            PathUri::from_host_native_path(path).is_ok_and(|uri| {
-                matcher.resolve_access(&uri).can_read()
-                    && matcher.is_read_denied(&uri).is_ok_and(|denied| !denied)
-            })
-        };
+        let readable = matcher.prepare_read_checks()?;
         GitWorkspace::snapshot(&self.workspace, &self.private, readable, activity)
     }
 }

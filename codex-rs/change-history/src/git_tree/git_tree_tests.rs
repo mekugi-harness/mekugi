@@ -569,6 +569,114 @@ fn private_index_keeps_working_bytes_and_user_git_state() {
 
 #[cfg(unix)]
 #[test]
+fn clean_walk_reuses_private_tree_but_restored_mtime_does_not_hide_an_edit() {
+    use std::os::unix::fs::MetadataExt;
+
+    let f = Fixture::new();
+    f.write("same", "before");
+    let before = f.snapshot();
+    let index = f.private.join("index.git/index");
+    // Keep the inode pinned to distinguish an atomic replacement.
+    let handle = fs::File::open(&index).unwrap();
+    assert_eq!(f.snapshot(), before);
+    assert_eq!(
+        handle.metadata().unwrap().ino(),
+        fs::metadata(&index).unwrap().ino()
+    );
+
+    let path = f.root.join("same");
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    f.write("same", "update");
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let files = f.compare(&before, &f.snapshot());
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        f.bytes(&files[0].before),
+        FileSnapshot::Present(b"before".to_vec())
+    );
+    assert_eq!(
+        f.bytes(&files[0].after),
+        FileSnapshot::Present(b"update".to_vec())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn private_tree_and_diff_match_git_for_prefixes_links_and_type_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("a")).unwrap();
+    f.write("a/x", "first");
+    f.write("a.b", "contents");
+    f.write("a-b", "link");
+    symlink("old-target", f.root.join("symlink")).unwrap();
+    let reference = || {
+        git_in(&f.root, &["add", "-A"]);
+        git_in(&f.root, &["write-tree"])
+    };
+    let before = f.snapshot();
+    assert_eq!(before.tree.to_string().as_bytes(), reference().trim_ascii());
+    fs::remove_file(f.root.join("a/x")).unwrap();
+    fs::remove_dir(f.root.join("a")).unwrap();
+    f.write("a", "file");
+    fs::remove_file(f.root.join("a-b")).unwrap();
+    symlink("new-target", f.root.join("a-b")).unwrap();
+    fs::set_permissions(f.root.join("a.b"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(f.root.join("symlink")).unwrap();
+    f.write("symlink", "ordinary");
+    let after = f.snapshot();
+    assert_eq!(after.tree.to_string().as_bytes(), reference().trim_ascii());
+    let files = f.compare(&before, &after);
+    let expected = git_in(
+        &f.root,
+        &[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &before.tree.to_string(),
+            &after.tree.to_string(),
+        ],
+    );
+    let names: Vec<_> = files
+        .iter()
+        .flat_map(|file| file.rel_path.bytes().chain([0]))
+        .collect();
+    assert_eq!(names, expected);
+    git_in(
+        &f.private.join("index.git"),
+        &["fsck", "--strict", "--no-dangling"],
+    );
+}
+
+#[test]
+fn corrupt_pinned_blob_is_not_published() {
+    let f = Fixture::new();
+    f.write("file", "before");
+    let before = f.snapshot();
+    f.write("file", "after!");
+    let after = f.snapshot();
+    let repo = f.private.join("index.git");
+    let object = |tree: &GitSnapshot| {
+        let raw = git_in(&repo, &["rev-parse", &format!("{}:file", tree.tree)]);
+        let id = std::str::from_utf8(raw.trim_ascii()).unwrap();
+        repo.join("objects").join(&id[..2]).join(&id[2..])
+    };
+    fs::remove_file(object(&before)).unwrap();
+    fs::copy(object(&after), object(&before)).unwrap();
+    GitWorkspace::compare(&f.root, &f.private, &before, &after, &f.store)
+        .expect_err("even a valid same-size object must match the pinned id");
+}
+
+#[cfg(unix)]
+#[test]
 fn refresh_removes_raw_index_names_and_rejects_corruption() {
     use std::os::unix::ffi::OsStrExt;
 
