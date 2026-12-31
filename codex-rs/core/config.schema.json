@@ -1390,9 +1390,6 @@
           },
           "type": "object"
         },
-        "include_apps_instructions": {
-          "type": "boolean"
-        },
         "include_environment_context": {
           "type": "boolean"
         },
@@ -7316,10 +7313,6 @@
       "default": null,
       "description": "Settings for app-specific controls."
     },
-    "apps_mcp_product_sku": {
-      "description": "Optional product SKU forwarded on host-owned Codex Apps MCP requests.",
-      "type": "string"
-    },
     "audio": {
       "allOf": [
         {
@@ -8232,10 +8225,6 @@
       ],
       "description": "Lifecycle hooks configured inline in TOML plus user-level overrides."
     },
-    "include_apps_instructions": {
-      "description": "Whether to inject the `<apps_instructions>` developer block.",
-      "type": "boolean"
-    },
     "include_environment_context": {
       "description": "Whether to inject the `<environment_context>` user block.",
       "type": "boolean"
@@ -8511,7 +8500,7 @@
           "$ref": "#/definitions/ResponsesToml"
         }
       ],
-      "description": "Controls how Codex processes model responses."
+      "description": "Optional product SKU forwarded on host-owned Codex Apps MCP requests. Controls how Codex processes model responses."
     },
     "responses_api_metadata": {
       "additionalProperties": {
