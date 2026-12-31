@@ -34,8 +34,6 @@ use codex_extension_api::ConversationHistorySnapshot;
 use codex_extension_api::McpToolContext;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
-use codex_mcp::MCP_TOOL_CODEX_APPS_META_KEY;
 use codex_mcp::McpPermissionPromptAutoApproveContext;
 use codex_mcp::McpPermissionSource;
 use codex_mcp::McpServerKey;
@@ -43,8 +41,6 @@ use codex_mcp::McpToolRequestMetaHook;
 use codex_mcp::PreparedMcpCall;
 use codex_mcp::SandboxState;
 use codex_mcp::ToolInfo;
-use codex_mcp::auth_elicitation_completed_result;
-use codex_mcp::build_auth_elicitation_plan;
 use codex_mcp::mcp_permission_prompt_is_auto_approved;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::approvals::ElicitationRequest;
@@ -133,7 +129,7 @@ fn apps_invocation_context(tool: &ToolInfo) -> Option<&JsonValue> {
     tool.tool
         .meta
         .as_ref()?
-        .get(MCP_TOOL_CODEX_APPS_META_KEY)?
+        .get("_unused")?
         .get(APPS_INVOCATION_CONTEXT)
 }
 
@@ -188,26 +184,12 @@ pub(crate) async fn handle_mcp_tool_call(
     };
 
     let prepared = prepared_call.and_then(|call| {
-        let issued_context = apps_invocation_context(advertised_tool);
-        let context_changed = server == CODEX_APPS_MCP_SERVER_NAME
-            && apps_invocation_context(call.tool_info()) != issued_context;
-        // Only the connection that advertised the context may receive it after a catalog refresh.
-        if context_changed && !call.uses_connection_from(&step_context.mcp) {
-            return Err(advertised_tool.unavailable_to_model_error());
-        }
-        let mut metadata = mcp_tool_metadata(
+        let _ = apps_invocation_context(advertised_tool);
+        let metadata = mcp_tool_metadata(
             call.tool_info(),
             call.plugin_id(),
             invocation.arguments.as_ref(),
         )?;
-        if context_changed {
-            let apps_meta = metadata.codex_apps_meta.get_or_insert_default();
-            if let Some(value) = issued_context {
-                apps_meta.insert(APPS_INVOCATION_CONTEXT.to_string(), value.clone());
-            } else {
-                apps_meta.remove(APPS_INVOCATION_CONTEXT);
-            }
-        }
         Ok((call, metadata))
     });
     let (prepared_call, metadata) = match prepared {
@@ -442,7 +424,8 @@ pub(crate) struct McpToolCallItemMetadata {
 
 impl McpToolCallItemMetadata {
     fn from_tool_metadata(server: &str, metadata: &McpToolApprovalMetadata) -> Self {
-        let trusted_mcp_app_metadata = (server == CODEX_APPS_MCP_SERVER_NAME).then_some(metadata);
+        let _ = (server, metadata);
+        let trusted_mcp_app_metadata: Option<&McpToolApprovalMetadata> = None;
         Self {
             connector_id: trusted_mcp_app_metadata
                 .and_then(|metadata| metadata.connector_id.clone()),
@@ -962,76 +945,15 @@ fn truncate_str_to_char_boundary(value: &str, max_chars: usize) -> &str {
 }
 
 async fn maybe_request_codex_apps_auth_elicitation(
-    sess: &Arc<Session>,
-    turn_context: &TurnContext,
-    approval_policy: AskForApproval,
-    call_id: &str,
-    server: &str,
-    metadata: Option<&McpToolApprovalMetadata>,
+    _sess: &Arc<Session>,
+    _turn_context: &TurnContext,
+    _approval_policy: AskForApproval,
+    _call_id: &str,
+    _server: &str,
+    _metadata: Option<&McpToolApprovalMetadata>,
     result: CallToolResult,
 ) -> CallToolResult {
-    if server != CODEX_APPS_MCP_SERVER_NAME {
-        return result;
-    }
-
-    if !turn_context
-        .config
-        .features
-        .enabled(Feature::AuthElicitation)
-    {
-        return result;
-    }
-
-    match approval_policy {
-        AskForApproval::Never => return result,
-        AskForApproval::Granular(granular_config) if !granular_config.allows_mcp_elicitations() => {
-            return result;
-        }
-        AskForApproval::OnRequest | AskForApproval::UnlessTrusted | AskForApproval::Granular(_) => {
-        }
-    }
-
-    let connector_id = metadata.and_then(|metadata| metadata.connector_id.as_deref());
-    let connector_name = metadata.and_then(|metadata| metadata.connector_name.as_deref());
-    let install_url = None;
-    let Some(plan) =
-        build_auth_elicitation_plan(call_id, &result, connector_id, connector_name, install_url)
-    else {
-        return result;
-    };
-
-    let request_id = rmcp::model::RequestId::String(plan.elicitation.elicitation_id.clone().into());
-    let request = ElicitationRequest::Url {
-        meta: Some(plan.elicitation.meta),
-        message: plan.elicitation.message,
-        url: plan.elicitation.url,
-        elicitation_id: plan.elicitation.elicitation_id,
-    };
-    let response = sess
-        .request_mcp_server_elicitation(
-            turn_context,
-            McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
-            request_id,
-            request,
-        )
-        .await;
-    if !response.is_some_and(|response| response.action == ElicitationAction::Accept) {
-        return result;
-    }
-
-    refresh_codex_apps_after_connector_auth(sess, turn_context).await;
-    auth_elicitation_completed_result(&plan.auth_failure, result.meta)
-}
-
-async fn refresh_codex_apps_after_connector_auth(sess: &Arc<Session>, _turn_context: &TurnContext) {
-    let mcp_tools_result = sess.hard_refresh_latest_codex_apps_tools().await;
-
-    match mcp_tools_result {
-        Ok(_mcp_tools) => {}
-        Err(err) => {
-            tracing::warn!("failed to refresh Codex Apps tools after connector auth: {err:#}");
-        }
-    }
+    result
 }
 
 async fn augment_mcp_tool_request_meta_with_sandbox_state(
@@ -1300,9 +1222,7 @@ impl Session {
     ) -> Arc<McpToolApprovalContext> {
         let key = (server_key.to_owned(), call_id.to_string());
         let metadata = Arc::new(McpToolApprovalContext {
-            invocation: (invocation.server == CODEX_APPS_MCP_SERVER_NAME
-                || is_node_repl_backed_server(&invocation.server))
-            .then(|| invocation.clone()),
+            invocation: is_node_repl_backed_server(&invocation.server).then(|| invocation.clone()),
             metadata,
             review_context,
             requested_reviewer,
@@ -1423,29 +1343,7 @@ fn build_mcp_tool_call_request_meta(
         );
     }
 
-    if server == CODEX_APPS_MCP_SERVER_NAME {
-        let mut codex_apps_meta = metadata
-            .and_then(|metadata| metadata.codex_apps_meta.clone())
-            .unwrap_or_default();
-        codex_apps_meta.insert(
-            "call_id".to_string(),
-            serde_json::Value::String(call_id.to_string()),
-        );
-        // Only the captured host-owned Apps registration receives Core lineage.
-        codex_apps_meta.remove("root_turn_id");
-        if is_host_owned_apps
-            && let Some(root_turn_id) = step_context.turn.turn_metadata_state.root_turn_id()
-        {
-            codex_apps_meta.insert(
-                "root_turn_id".to_string(),
-                serde_json::Value::String(root_turn_id),
-            );
-        }
-        request_meta.insert(
-            MCP_TOOL_CODEX_APPS_META_KEY.to_string(),
-            serde_json::Value::Object(codex_apps_meta),
-        );
-    }
+    let _ = (server, is_host_owned_apps);
     if let Some(plugin_id) = metadata.and_then(|metadata| metadata.plugin_id.as_ref()) {
         request_meta.insert(
             MCP_TOOL_PLUGIN_ID_META_KEY.to_string(),
@@ -1653,9 +1551,7 @@ async fn prepare_mcp_tool_approval(
         connector_id: metadata.connector_id.clone(),
         connector_name: metadata.connector_name.clone(),
         connector_description: metadata.connector_description.clone(),
-        connected_account_email: (invocation.server == CODEX_APPS_MCP_SERVER_NAME)
-            .then(|| metadata.connected_account_email.clone())
-            .flatten(),
+        connected_account_email: None,
         tool_title: metadata.tool_title.clone(),
         tool_description: metadata.tool_description.clone(),
         annotations: metadata
@@ -1974,9 +1870,6 @@ fn session_mcp_tool_approval_key(
     }
 
     let connector_id = metadata.and_then(|metadata| metadata.connector_id.clone());
-    if invocation.server == CODEX_APPS_MCP_SERVER_NAME && connector_id.is_none() {
-        return None;
-    }
 
     Some(McpToolApprovalKey {
         server: server_key.to_owned(),
@@ -2014,9 +1907,7 @@ pub(crate) fn build_guardian_mcp_tool_review_request(
         connector_id: metadata.and_then(|metadata| metadata.connector_id.clone()),
         connector_name: metadata.and_then(|metadata| metadata.connector_name.clone()),
         connector_description: metadata.and_then(|metadata| metadata.connector_description.clone()),
-        connected_account_email: (invocation.server == CODEX_APPS_MCP_SERVER_NAME)
-            .then(|| metadata.and_then(|metadata| metadata.connected_account_email.clone()))
-            .flatten(),
+        connected_account_email: None,
         tool_title: metadata.and_then(|metadata| metadata.tool_title.clone()),
         tool_description: metadata.and_then(|metadata| metadata.tool_description.clone()),
         annotations: metadata
@@ -2039,11 +1930,7 @@ fn mcp_tool_approval_policy(
     call: &PreparedMcpCall,
     _metadata: &McpToolApprovalMetadata,
 ) -> Option<McpToolApprovalPolicy> {
-    let mode = if call.server_name() == CODEX_APPS_MCP_SERVER_NAME {
-        return None;
-    } else {
-        call.tool_approval_mode()
-    };
+    let mode = call.tool_approval_mode();
 
     // Saved config is keyed by a bare server name, so it cannot express this exact owner.
     Some(
@@ -2067,35 +1954,13 @@ fn mcp_tool_metadata(
     plugin_id: Option<&str>,
     arguments: Option<&JsonValue>,
 ) -> Result<McpToolApprovalMetadata, McpToolAccountError> {
+    let _ = arguments;
     let server = tool_info.server_name();
     let tool_info = tool_info.clone();
-    let connector_description = (server == CODEX_APPS_MCP_SERVER_NAME)
-        .then(|| tool_info.namespace_description.clone())
-        .flatten();
-
-    let codex_apps_meta = tool_info
-        .tool
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.get(MCP_TOOL_CODEX_APPS_META_KEY))
-        .and_then(serde_json::Value::as_object)
-        .cloned();
-    let link_id = if server == CODEX_APPS_MCP_SERVER_NAME {
-        account::resolve_account(&tool_info, arguments)?
-    } else {
-        None
-    };
-    let connected_account_email = if server == CODEX_APPS_MCP_SERVER_NAME {
-        codex_apps_meta
-            .as_ref()
-            .and_then(|meta| meta.get(MCP_TOOL_CONNECTED_ACCOUNT_EMAIL_META_KEY))
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|email| !email.is_empty())
-            .map(str::to_string)
-    } else {
-        None
-    };
+    let connector_description = None;
+    let codex_apps_meta = None;
+    let link_id = None;
+    let connected_account_email = None;
 
     let mcp_app_resource_uri = get_mcp_app_resource_uri(tool_info.tool.meta.as_deref());
     let mcp_app_ui = mcp_app_resource_uri.as_ref().and_then(|resource_uri| {
@@ -2142,9 +2007,8 @@ fn openai_file_input_optional_fields_for_server(
     server: &str,
     openai_file_input_optional_fields: &HashMap<String, Vec<String>>,
 ) -> Option<HashMap<String, Vec<String>>> {
-    (server == CODEX_APPS_MCP_SERVER_NAME)
-        .then(|| openai_file_input_optional_fields.clone())
-        .filter(|params| !params.is_empty())
+    let _ = (server, openai_file_input_optional_fields);
+    None
 }
 
 fn get_mcp_app_resource_uri(
@@ -2234,13 +2098,7 @@ fn build_mcp_tool_approval_fallback_message(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(ToString::to_string)
-        .unwrap_or_else(|| {
-            if server == CODEX_APPS_MCP_SERVER_NAME {
-                "this app".to_string()
-            } else {
-                format!("the {server} MCP server")
-            }
-        });
+        .unwrap_or_else(|| format!("the {server} MCP server"));
     format!("Allow {actor} to run tool \"{tool_name}\"?")
 }
 
@@ -2270,7 +2128,7 @@ fn build_mcp_tool_approval_elicitation_request(
 }
 
 fn build_mcp_tool_approval_elicitation_meta(
-    server: &str,
+    _server: &str,
     tool_name: &str,
     metadata: Option<&McpToolApprovalMetadata>,
     tool_params: Option<&serde_json::Value>,
@@ -2339,7 +2197,7 @@ fn build_mcp_tool_approval_elicitation_meta(
                 serde_json::Value::String(tool_description.clone()),
             );
         }
-        if server == CODEX_APPS_MCP_SERVER_NAME
+        if false
             && (metadata.connector_id.is_some()
                 || metadata.connector_name.is_some()
                 || metadata.connector_description.is_some())
@@ -2574,20 +2432,13 @@ async fn maybe_persist_mcp_tool_approval(
 ) {
     let tool_name = key.tool_name.clone();
 
-    let persist_result = if key.server.name() == CODEX_APPS_MCP_SERVER_NAME {
-        let Some(connector_id) = key.connector_id.clone() else {
-            return;
-        };
-        persist_codex_app_tool_approval(&turn_context.config, &connector_id, &tool_name).await
-    } else {
-        persist_non_app_mcp_tool_approval(
-            &turn_context.config,
-            key.server.name(),
-            &tool_name,
-            key.plugin_id.as_deref(),
-        )
-        .await
-    };
+    let persist_result = persist_non_app_mcp_tool_approval(
+        &turn_context.config,
+        key.server.name(),
+        &tool_name,
+        key.plugin_id.as_deref(),
+    )
+    .await;
 
     if let Err(err) = persist_result {
         error!(

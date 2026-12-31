@@ -303,7 +303,6 @@ pub enum McpRefreshReason {
     ExplicitInvalidation,
     ExplicitServerReconnect,
     ExtensionCatalogChanged,
-    HardRefreshCodexAppsTools,
     MarketplaceUpgraded,
     McpConfigReloaded,
     McpOAuthLoginCompleted,

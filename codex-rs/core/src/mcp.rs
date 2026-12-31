@@ -395,20 +395,6 @@ impl McpManager {
                             .with_protocol_mode(protocol_mode),
                         )));
                     }
-                    McpServerContribution::HostedApps {
-                        config,
-                        protocol_mode,
-                    } => {
-                        let mut registration = McpServerRegistration::from_hosted_apps(
-                            contributor.id(),
-                            contribution_order,
-                            *config,
-                        );
-                        if let Some(protocol_mode) = protocol_mode {
-                            registration = registration.with_protocol_mode(protocol_mode);
-                        }
-                        overlays.push(OrderedMcpOverlay::Set(Box::new(registration)));
-                    }
                     McpServerContribution::HostedPluginConnectors {
                         plugin_id,
                         plugin_display_name: _,

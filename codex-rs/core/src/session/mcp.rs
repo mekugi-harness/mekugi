@@ -13,11 +13,9 @@ use codex_guardian_reviewer::GuardianElicitationReview;
 use codex_guardian_reviewer::guardian_elicitation_review_request;
 use codex_guardian_reviewer::mcp_elicitation_decline_without_message;
 use codex_guardian_reviewer::mcp_elicitation_response_from_guardian_decision;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::ElicitationReviewRequest;
 use codex_mcp::ElicitationReviewer;
 use codex_mcp::ElicitationReviewerHandle;
-use codex_mcp::MCP_TOOL_CODEX_APPS_META_KEY;
 use codex_mcp::McpServerKey;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -329,96 +327,6 @@ impl Session {
             .await;
             refresh_invalidation.published = true;
         }
-    }
-
-    /// Refreshes Apps tools on the published thread runtime and returns that client's snapshot.
-
-    /// Reconnects the runtime so refreshed Apps tools belong to their new exact client.
-    pub(crate) async fn hard_refresh_latest_codex_apps_tools(
-        self: &Arc<Self>,
-    ) -> anyhow::Result<Vec<codex_mcp::ToolInfo>> {
-        let _refresh = self
-            .mcp_refresh
-            .acquire()
-            .await
-            .map_err(|_| anyhow::anyhow!("MCP runtime refresh semaphore closed"))?;
-        // This is forced work even when there was no pending invalidation.
-        let mut refresh_invalidation = self
-            .mcp_refresh
-            .claim_forced(self.thread_id, McpRefreshReason::HardRefreshCodexAppsTools);
-        let auth = self.services.auth_manager.auth().await;
-        let environments = self.services.turn_environments.snapshot().await;
-        let environment_selections = environments.all_selections();
-        let desired = self.latest_mcp_desired_state(auth, environments).await;
-        let selected_capability_roots = self
-            .resolve_selected_capability_roots_for_step(&desired.environments)
-            .await;
-        let ready_selected_capability_roots =
-            Self::ready_selected_capability_roots(&selected_capability_roots);
-        let (executor_capability_discovery_v2, _) = self
-            .executor_capability_discovery_for_step_v2(
-                &desired.config,
-                &desired.environments,
-                /*skill_turn*/ None,
-            )
-            .await;
-        let (executor_capability_discovery, _) = self
-            .executor_capability_discovery_for_step(
-                &desired.config,
-                &selected_capability_roots,
-                &desired.environments,
-                executor_capability_discovery_v2.as_deref(),
-                /*skill_turn*/ None,
-            )
-            .await;
-        let mcp_projection = self
-            .services
-            .mcp_manager
-            .runtime_config_for_step(
-                &desired.config,
-                &self.services.mcp_thread_init,
-                &self.services.thread_extension_data,
-                McpThreadIdentity {
-                    auth_changed: !self
-                        .services
-                        .mcp_runtime
-                        .current_auth_matches(desired.auth.as_ref()),
-                    session_source: &desired.session_source,
-                    originator: &desired.originator,
-                    disabled_plugin_ids: &desired.disabled_plugin_ids,
-                    environments: McpEnvironmentScope::Selected(&environment_selections),
-                },
-                &ready_selected_capability_roots,
-                executor_capability_discovery.as_deref(),
-                executor_capability_discovery_v2.as_deref(),
-            )
-            .await;
-        let mcp_projection = self
-            .project_selected_environment_mcp_servers(
-                &desired.config,
-                &desired.environments,
-                mcp_projection,
-            )
-            .await;
-        let selected_plugins = mcp_projection.selected_plugins.clone();
-        let input = self.build_mcp_runtime_input(
-            &desired,
-            mcp_projection,
-            &ready_selected_capability_roots,
-            Some(self.mcp_elicitation_reviewer()),
-        );
-        anyhow::ensure!(
-            input
-                .mcp_servers
-                .contains_key(&codex_mcp::McpServerKey::unscoped(
-                    CODEX_APPS_MCP_SERVER_NAME
-                )),
-            "unknown MCP server '{CODEX_APPS_MCP_SERVER_NAME}'"
-        );
-        let refreshed = self.services.mcp_runtime.replace_fresh(input).await;
-        self.services.thread_extension_data.insert(selected_plugins);
-        refresh_invalidation.published = refreshed.is_ok();
-        refreshed
     }
 
     pub(super) fn mark_mcp_runtime_dirty(&self, reason: McpRefreshReason) {
@@ -950,10 +858,7 @@ async fn review_guardian_mcp_elicitation(
     let call_id = request
         .elicitation
         .meta()
-        .and_then(|meta| match request.server_name.as_str() {
-            CODEX_APPS_MCP_SERVER_NAME => meta.get(MCP_TOOL_CODEX_APPS_META_KEY)?.get("call_id"),
-            _ => meta.get("callId"),
-        })
+        .and_then(|meta| meta.get("callId"))
         .and_then(Value::as_str);
     let approval_context = call_id
         .and_then(|call_id| session.mcp_tool_approval_metadata(&request.server_key, call_id));
@@ -1087,10 +992,8 @@ async fn review_guardian_mcp_elicitation(
         Some(Value::Bool(true))
     );
     let connector_id = elicitation_connector_id(&request.elicitation);
-    // A live Browser invocation can review a nested action with its own identity.
-    // Other hosted connectors must still review their registered outer invocation.
-    let review_outer_invocation =
-        request.server_name == CODEX_APPS_MCP_SERVER_NAME && originating_call_id.is_none();
+    let _ = originating_call_id;
+    let review_outer_invocation = false;
     let requested_tool = request
         .elicitation
         .meta()
