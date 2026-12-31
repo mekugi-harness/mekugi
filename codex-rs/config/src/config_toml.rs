@@ -430,7 +430,6 @@ pub struct ConfigToml {
     pub chatgpt_base_url: Option<String>,
 
     /// Optional product SKU forwarded on host-owned Codex Apps MCP requests.
-    pub apps_mcp_product_sku: Option<String>,
 
     /// Controls how Codex processes model responses.
     pub responses: Option<ResponsesToml>,

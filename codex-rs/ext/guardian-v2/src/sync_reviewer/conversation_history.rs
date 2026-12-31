@@ -28,9 +28,7 @@ impl TurnLifecycleContributor for ConversationHistoryTools {
     fn on_turn_start<'a>(&'a self, input: TurnStartInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
             let tools = match self.parent.upgrade() {
-                Some(parent) => codex_core::guardian_review::conversation_history_tools(&parent)
-                    .await
-                    .unwrap_or_default(),
+                Some(_parent) => Vec::new(),
                 None => Vec::new(),
             };
             input.thread_store.insert(HistoryTools(tools));
