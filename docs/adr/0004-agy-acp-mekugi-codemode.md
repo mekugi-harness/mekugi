@@ -34,13 +34,23 @@ external service dependencies:
   `tools.request_user_input_async`, `tools.send_message_to_user_async`,
   native `fs`, `utils`, `tools.exec_command`, `tools.wait_command`, and
   `ui`, and stores frozen views inside execution receipts. The ACP
-  adapter takes its shell tools from the native handlers and projects
-  their contracts onto the local PTY inputs and results.
-  `acpbridge` attaches the server via ACP `mcpServers` (passing
-  `X-Mekugi-Workdir` or `X-Mekugi-Workdir-Base64` for the session cwd)
-  so `agy` works out of
-  the box without deploying or running an external `mekugi-mcp` service.
-  `--acp-mcp-url` remains an optional override for external clusters.
+  adapter uses native unified exec with one process store per MCP
+  session. The local launcher supplies the cell cwd and session log
+  directory. Turn-only approvals, hooks and transcript notifications
+  require a Codex turn and are not simulated by MCP.
+- **MCP configuration**: `acpbridge` starts agy with a `--gemini-dir`
+  overlay. Its `config/mcp_config.json` preserves other servers and sets
+  `timeoutSeconds: -1` for `mekugi-code-mode` to disable agy's 180s
+  tool-call timeout. The bundled server tracks the session working
+  directory through MCP `roots/list`. If the bridge cannot prepare the
+  overlay, it passes the server through ACP `mcpServers` with an
+  `X-Mekugi-Workdir` or `X-Mekugi-Workdir-Base64` header instead.
+  This fallback does not disable agy's timeout. Use `--acp-mcp-url`
+  to connect to an external server instead of the bundled one.
+- **Cell waits**: the connector requests a 300s cap for `exec` and `wait`
+  instead of the standalone server's 120s cap. The generated agy profile
+  reports the bundled cap. Shell calls pause the cell timer. The same
+  cap bounds the initial foreground wait, not the command's lifetime.
 - **Disable client `fs` / `terminal` capabilities**: `acpbridge`
   advertises `clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }`
   so all workspace execution routes through Code Mode rather than ad-hoc

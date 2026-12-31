@@ -84,14 +84,20 @@ pub(crate) fn create_exec_command_tool(
     ToolSpec::Function(tool)
 }
 
-pub(crate) fn create_wait_command_tool() -> ToolSpec {
+pub(crate) fn create_wait_command_tool(steering: bool) -> ToolSpec {
     static BASE: LazyLock<ResponsesApiTool> = LazyLock::new(|| {
         typed_tool::<WaitArgs, WaitCommandsOutput>(
             "wait_command",
-            "Wait for all or reread results. May wake on idle, PTY output, steer or after 5 min. Rewait on pending IDs.",
+            "Wait for all or reread results. May wake on idle, PTY output",
         )
     });
-    ToolSpec::Function(BASE.clone())
+    let mut tool = BASE.clone();
+    if steering {
+        tool.description.push_str(", steer");
+    }
+    tool.description
+        .push_str(" or after 5 min. Rewait on pending IDs.");
+    ToolSpec::Function(tool)
 }
 
 #[cfg(test)]

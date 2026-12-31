@@ -19,7 +19,6 @@ use crate::context::InternalContextSource;
 use crate::context::InternalModelContextFragment;
 use crate::exec::MAX_EXEC_OUTPUT_DELTAS_PER_CALL;
 use crate::session::session::Session;
-use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::events::ToolEmitter;
 use crate::tools::events::ToolEventCtx;
@@ -139,8 +138,7 @@ pub(super) fn start_streaming_output(
 #[tracing::instrument(level = "trace", skip_all)]
 async fn deliver_terminal_batches(
     process: &UnifiedExecProcess,
-    session: &Session,
-    turn: &TurnContext,
+    context: Option<&UnifiedExecContext>,
     process_id: i32,
 ) {
     let output = process.output_handles();
@@ -162,6 +160,9 @@ async fn deliver_terminal_batches(
             continue;
         }
         process.activity.terminal_batch();
+        let Some(context) = context else {
+            continue;
+        };
         let mut captured = super::output::CapturedStream::from(&batch);
         let details = process
             .result_details(&mut captured, OutputScope::Batch, Some(1000))
@@ -172,8 +173,12 @@ async fn deliver_terminal_batches(
         body["session_id"] = process_id.into();
         body["output"] = captured.text.into();
         let fragment = command_fragment(body);
-        session
-            .inject_no_new_turn(vec![ContextualUserFragment::into(fragment)], Some(turn))
+        context
+            .session
+            .inject_no_new_turn(
+                vec![ContextualUserFragment::into(fragment)],
+                Some(&context.step_context.turn),
+            )
             .await;
     }
 }
@@ -188,14 +193,19 @@ fn command_fragment(body: serde_json::Value) -> InternalModelContextFragment {
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
-async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal: TerminalSession) {
+async fn notify_completion(turn: Option<&UnifiedExecContext>, terminal: TerminalSession) {
     const NOTICE_TOKENS: usize = 512;
     let process = &terminal.process;
     // Publish readiness only after Bash review. A stuck review remains
     // finalizing and cannot hold a wait past its observation deadline.
     let budget = super::resolve_max_tokens(process.max_output_tokens);
     let result = terminal.completion_for_review().await;
-    let _ = review_completion(session, step, &terminal, result).await;
+    if let Some(ctx) = turn {
+        let _ = review_completion(&ctx.session, &ctx.step_context, &terminal, result).await;
+    } else {
+        // Standalone MCP has no turn hooks. Publish the same captured result to waits.
+        let _ = terminal.completion_review().set(Ok(()));
+    }
     process
         .output_handles()
         .output_buffer
@@ -203,6 +213,9 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
         .await
         .transcript = Default::default();
     process.finished.send_replace(true);
+    let Some(session) = turn.map(|ctx| &ctx.session) else {
+        return;
+    };
     if process.delivery.collected().await {
         return;
     }
@@ -234,8 +247,9 @@ async fn finish_output_log(
 /// single ExecCommandEnd event with the aggregated transcript.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_exit_watcher(
+    manager: &super::UnifiedExecProcessManager,
     process: Arc<UnifiedExecProcess>,
-    context: &UnifiedExecContext,
+    context: Option<&UnifiedExecContext>,
     command: Vec<String>,
     cwd: PathUri,
     process_id: i32,
@@ -244,20 +258,17 @@ pub(crate) fn spawn_exit_watcher(
     started_at: Instant,
     network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
 ) {
-    let session_ref = Arc::clone(&context.session);
-    let step = Arc::clone(&context.step_context);
-    let turn_ref = Arc::clone(&step.turn);
-    let call_id = context.call_id.clone();
+    let manager = manager.clone();
+    let turn = context.cloned();
     let exit_token = process.cancellation_token();
     let output_drained = process.output_drained_notify();
     let interaction_lock = process.interaction_lock();
-    let publication = session_ref
-        .services
-        .unified_exec_manager
-        .command_writes
-        .token();
+    let publication = manager.command_writes.token();
+    // The standalone owner waits for cleanup as well as event publication.
+    let cleanup = turn.is_none().then(|| manager.command_writes.token());
 
     tokio::spawn(async move {
+        let _cleanup = cleanup;
         let timeout = async {
             if let Some(deadline) = process.deadline {
                 tokio::time::sleep_until(deadline).await;
@@ -270,7 +281,7 @@ pub(crate) fn spawn_exit_watcher(
             _ = exit_token.cancelled() => None,
             _ = process.cancel_foreground.cancelled() => Some("cancelled"),
             _ = timeout => Some("timeout"),
-            _ = deliver_terminal_batches(&process, &session_ref, &turn_ref, process_id) => unreachable!(),
+            _ = deliver_terminal_batches(&process, turn.as_ref(), process_id) => unreachable!(),
         };
         if let Some(reason) = stop
             && let Ok(_permit) = process.terminate_gate.acquire().await
@@ -286,7 +297,15 @@ pub(crate) fn spawn_exit_watcher(
         }
         exit_token.cancelled().await;
         let _ = process.elapsed.set(started_at.elapsed());
-        output_drained.notified().await;
+        if turn.is_some() {
+            output_drained.notified().await;
+        } else {
+            let _ = tokio::time::timeout(
+                TRAILING_OUTPUT_GRACE,
+                process.output_handles().output_closed.cancelled(),
+            )
+            .await;
+        }
         // Deferred network denial deliberately remains observable for a short
         // window after process exit. Do not classify the terminal event until
         // that monitor has settled, even when output closes immediately.
@@ -298,44 +317,49 @@ pub(crate) fn spawn_exit_watcher(
         if process.has_exited() {
             process.wait_for_evidence().await;
         }
-        let duration = Instant::now().saturating_duration_since(started_at);
-        if let Some(message) = process.failure_message() {
-            process.record_shell_usage(&session_ref, &call_id);
-            emit_failed_exec_end_for_unified_exec(
-                process.sandbox_type(),
-                Arc::clone(&session_ref),
-                turn_ref,
-                call_id,
-                command,
-                cwd,
-                Some(process_id.to_string()),
-                plugin_attribution,
-                output_buffer,
-                String::new(),
-                message,
-                duration,
-            )
-            .await;
-        } else {
-            let exit_code = process.exit_code().unwrap_or(-1);
-            let timed_out = process.timed_out();
-            process.record_shell_usage(&session_ref, &call_id);
-            emit_exec_end_for_unified_exec(
-                process.sandbox_type(),
-                Arc::clone(&session_ref),
-                turn_ref,
-                call_id,
-                command,
-                cwd,
-                Some(process_id.to_string()),
-                plugin_attribution,
-                output_buffer,
-                "",
-                exit_code,
-                duration,
-                timed_out,
-            )
-            .await;
+        if let Some(ctx) = &turn {
+            let session_ref = &ctx.session;
+            let call_id = &ctx.call_id;
+            let turn_ref = Arc::clone(&ctx.step_context.turn);
+            let duration = Instant::now().saturating_duration_since(started_at);
+            if let Some(message) = process.failure_message() {
+                process.record_shell_usage(session_ref, call_id);
+                emit_failed_exec_end_for_unified_exec(
+                    process.sandbox_type(),
+                    Arc::clone(session_ref),
+                    turn_ref,
+                    call_id.clone(),
+                    command,
+                    cwd,
+                    Some(process_id.to_string()),
+                    plugin_attribution,
+                    output_buffer,
+                    String::new(),
+                    message,
+                    duration,
+                )
+                .await;
+            } else {
+                let exit_code = process.exit_code().unwrap_or(-1);
+                let timed_out = process.timed_out();
+                process.record_shell_usage(session_ref, call_id);
+                emit_exec_end_for_unified_exec(
+                    process.sandbox_type(),
+                    Arc::clone(session_ref),
+                    turn_ref,
+                    call_id.clone(),
+                    command,
+                    cwd,
+                    Some(process_id.to_string()),
+                    plugin_attribution,
+                    output_buffer,
+                    "",
+                    exit_code,
+                    duration,
+                    timed_out,
+                )
+                .await;
+            }
         }
         drop(publication);
         drop(_interaction_guard);
@@ -357,18 +381,12 @@ pub(crate) fn spawn_exit_watcher(
             process.close_transport();
         }
         if process.cancel_foreground.is_cancelled() {
-            session_ref
-                .services
-                .unified_exec_manager
-                .release_process(process_id, &process)
-                .await;
+            manager.release_process(process_id, &process).await;
         }
         // Shutdown and eviction remove the handle before stopping the command.
         // Never advertise a result that a resumed thread cannot retrieve.
         if handed_off {
-            let terminal = session_ref
-                .services
-                .unified_exec_manager
+            let terminal = manager
                 .process_store
                 .lock()
                 .await
@@ -377,7 +395,7 @@ pub(crate) fn spawn_exit_watcher(
                 .filter(|entry| Arc::ptr_eq(&entry.process, &process))
                 .map(TerminalSession::from);
             if let Some(terminal) = terminal {
-                notify_completion(&session_ref, &step, terminal).await;
+                notify_completion(turn.as_ref(), terminal).await;
             }
         }
         process.finished.send_replace(true);

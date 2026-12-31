@@ -218,6 +218,18 @@ fn exec_server_params_for_request(
     }
 }
 
+/// A running command may have a native turn to publish events to. MCP has
+/// no turn, but uses the same process store, deadlines, logs and completions.
+pub(super) struct ManagedCommand<'a> {
+    pub turn: Option<(&'a UnifiedExecContext, &'a ExecCommandRequest)>,
+    pub cancellation: &'a CancellationToken,
+    pub call_id: &'a str,
+    pub reservation: &'a ProcessIdReservation,
+    pub cwd: PathUri,
+    pub hook_command: &'a str,
+    pub background: bool,
+}
+
 pub(super) struct InitialExecCommandGuard {
     active: Option<Arc<AtomicBool>>,
     foreground: Option<Arc<UnifiedExecProcess>>,
@@ -225,7 +237,7 @@ pub(super) struct InitialExecCommandGuard {
 }
 
 impl InitialExecCommandGuard {
-    fn accept(mut self, token: &CancellationToken) -> Result<(), UnifiedExecError> {
+    pub(super) fn accept(mut self, token: &CancellationToken) -> Result<(), UnifiedExecError> {
         if let Some(process) = &self.foreground {
             if token.is_cancelled() {
                 return Err(UnifiedExecError::Cancelled);
@@ -480,19 +492,8 @@ impl UnifiedExecProcessManager {
         result
     }
 
-    pub(super) async fn exec_command_inner(
-        &self,
-        request: ExecCommandRequest,
-        context: &UnifiedExecContext,
-        mut completion: Option<&mut Completion<'_>>,
-    ) -> Result<(ExecCommandToolOutput, InitialExecCommandGuard), UnifiedExecError> {
-        let prepared = &request.prepared;
-        let command = &prepared.resolved.command;
-        let cwd = prepared.cwd.clone();
-        if prepared
-            .timeout
-            .is_some_and(|timeout| Instant::now().checked_add(timeout).is_none())
-        {
+    pub(super) fn check_launch(&self, timeout: Option<Duration>) -> Result<(), UnifiedExecError> {
+        if timeout.is_some_and(|timeout| Instant::now().checked_add(timeout).is_none()) {
             return Err(UnifiedExecError::process_failed(
                 "timeout_ms is too large".into(),
             ));
@@ -502,6 +503,18 @@ impl UnifiedExecProcessManager {
                 "session shutting down".into(),
             ));
         }
+        Ok(())
+    }
+
+    pub(super) async fn exec_command_inner(
+        &self,
+        request: ExecCommandRequest,
+        context: &UnifiedExecContext,
+        completion: Option<&mut Completion<'_>>,
+    ) -> Result<(ExecCommandToolOutput, InitialExecCommandGuard), UnifiedExecError> {
+        let prepared = &request.prepared;
+        let cwd = prepared.cwd.clone();
+        self.check_launch(prepared.timeout)?;
         let start = async {
             let watch = super::shell_evidence::ShellChangeWatch::watch(&request, context).await;
             let process = self.open_session_with_approval(&request, context).await;
@@ -530,13 +543,29 @@ impl UnifiedExecProcessManager {
         // From here the tracked task completes publication even if its caller drops.
         process.mark_managed();
         process.capture_shell_exit(watch, &self.publications, context);
-        let output_receiver = process.take_output_receiver();
-        let process = Arc::new(process);
-        if let Some(completion) = completion.as_ref() {
-            let _ = completion.process.set(Arc::clone(&process));
-        }
+        self.manage_process(
+            process,
+            ManagedCommand {
+                turn: Some((context, &request)),
+                cancellation: &context.cancellation_token,
+                call_id: &context.call_id,
+                reservation: &request.reservation,
+                cwd,
+                hook_command: &prepared.hook_command,
+                background: prepared.background,
+            },
+            completion,
+        )
+        .await
+    }
 
-        let output_buffer = Arc::clone(&process.output_handles().output_buffer);
+    async fn emit_command_start(
+        context: &UnifiedExecContext,
+        request: &ExecCommandRequest,
+    ) -> Option<PluginCommandAttribution> {
+        let command = &request.prepared.resolved.command;
+        let cwd = &request.prepared.cwd;
+        let env = &request.prepared.turn_environment;
         let model_context = context.step_context.model_context();
         let mut event_ctx = ToolEventCtx::new(
             context.session.as_ref(),
@@ -544,13 +573,13 @@ impl UnifiedExecProcessManager {
             &context.call_id,
         );
         event_ctx.model_context = Some(&model_context);
-        let plugin_attribution = if prepared.turn_environment.environment().is_remote() {
-            let file_system = prepared.turn_environment.environment().get_filesystem();
+        let plugin_attribution = if env.environment().is_remote() {
+            let file_system = env.environment().get_filesystem();
             tokio::select! {
                 biased;
                 _ = context.cancellation_token.cancelled() => None,
                 attribution = context.step_context.turn
-                    .plugin_attribution_for_executor_command(command, &cwd, file_system.as_ref()) => attribution,
+                    .plugin_attribution_for_executor_command(command, cwd, file_system.as_ref()) => attribution,
             }
         } else {
             cwd.to_abs_path().ok().and_then(|cwd| {
@@ -568,6 +597,30 @@ impl UnifiedExecProcessManager {
             plugin_attribution.clone(),
         );
         emitter.emit(event_ctx, ToolEventStage::Begin).await;
+        plugin_attribution
+    }
+
+    pub(super) async fn manage_process(
+        &self,
+        mut process: UnifiedExecProcess,
+        request: ManagedCommand<'_>,
+        mut completion: Option<&mut Completion<'_>>,
+    ) -> Result<(ExecCommandToolOutput, InitialExecCommandGuard), UnifiedExecError> {
+        let context = request.turn.map(|(ctx, _)| ctx);
+        let cwd = &request.cwd;
+        let max_output_tokens = process.max_output_tokens;
+        let output_receiver = process.take_output_receiver();
+        let process = Arc::new(process);
+        if let Some(completion) = completion.as_ref() {
+            let _ = completion.process.set(Arc::clone(&process));
+        }
+
+        let output_buffer = Arc::clone(&process.output_handles().output_buffer);
+        let plugin_attribution = if let Some((ctx, native)) = request.turn {
+            Self::emit_command_start(ctx, native).await
+        } else {
+            None
+        };
         // Serialize remote collection with terminal input and final transcript publication.
         let _interaction_guard =
             if process.output_handles().drain_policy == OutputDrainPolicy::WaitForOutputClosure {
@@ -575,10 +628,12 @@ impl UnifiedExecProcessManager {
             } else {
                 None
             };
-        start_streaming_output(&process, context, output_receiver);
+        if let Some(context) = context {
+            start_streaming_output(&process, context, output_receiver);
+        }
         let start = process.started_at;
         // Persist live sessions and remote output that remains pending after an early exit.
-        let process_stored = prepared.background
+        let process_stored = request.background
             || (!process.has_exited() && process.exit_code().is_none())
             || (process.output_handles().drain_policy == OutputDrainPolicy::WaitForOutputClosure
                 && !process.output_handles().output_closed.is_cancelled());
@@ -592,25 +647,17 @@ impl UnifiedExecProcessManager {
             initial_exec_command_guard.active = Some(Arc::clone(&initial_exec_command_active));
             self.store_process(
                 Arc::clone(&process),
-                context,
-                command,
-                prepared.hook_command.clone(),
-                cwd.clone(),
-                prepared.turn_environment.selection.environment_id.clone(),
+                &request,
                 plugin_attribution.clone(),
-                start,
-                request.reservation.id,
-                None,
-                Arc::clone(&output_buffer),
-                Arc::clone(&initial_exec_command_active),
+                initial_exec_command_active,
             )
             .await?;
         }
         let wait = if let Some(completion) = completion.as_ref() {
             completion.timeout
-        } else if prepared.background {
+        } else if request.background {
             Duration::ZERO
-        } else if prepared.tty {
+        } else if process.interactive {
             INTERACTIVE_BATCH
         } else {
             self.foreground_wait
@@ -620,7 +667,7 @@ impl UnifiedExecProcessManager {
             .ok_or_else(|| UnifiedExecError::process_failed("timeout_ms is too large".into()))?;
         let resumable = completion.is_none();
         let collect = async {
-            if let Some(completion) = completion.as_mut() {
+            if let (Some(completion), Some(context)) = (completion.as_mut(), context) {
                 Self::collect_one_shot_output(
                     &process,
                     &context.session.services.elicitations,
@@ -628,12 +675,12 @@ impl UnifiedExecProcessManager {
                     completion,
                 )
                 .await
-            } else if prepared.background {
+            } else if request.background {
                 HeadTailBuffer::default()
             } else {
                 Self::collect_output_until_deadline(
                     process.output_handles(),
-                    Some(context.session.subscribe_elicitation_pause_state()),
+                    context.map(|ctx| ctx.session.subscribe_elicitation_pause_state()),
                     deadline,
                 )
                 .await
@@ -641,7 +688,7 @@ impl UnifiedExecProcessManager {
         };
         let mut collected_output = tokio::select! {
             biased;
-            _ = context.cancellation_token.cancelled() => {
+            _ = request.cancellation.cancelled() => {
                 if process_stored && resumable {
                     // The watcher now owns terminal publication. Dropping the initial
                     // guard stops only this still-foreground command, not an earlier handoff.
@@ -653,33 +700,35 @@ impl UnifiedExecProcessManager {
             output = collect => output,
         };
         let wall_time = Instant::now().saturating_duration_since(start);
-        if !process_stored {
+        if !process_stored && context.is_some() {
             // Without an exit watcher, this call owns terminal publication.
             process.output_drained_notify().notified().await;
         }
 
         let chunk_id = generate_chunk_id();
         if let Some(message) = process.failure_message() {
-            emit_failed_initial_exec_end_if_unstored(
-                process_stored,
-                process.sandbox_type(),
-                context,
-                &request,
-                cwd.clone(),
-                plugin_attribution.clone(),
-                Arc::clone(&output_buffer),
-                CapturedStream::from(&collected_output).text,
-                message.clone(),
-                wall_time,
-            )
-            .await;
+            if let Some((context, native)) = request.turn {
+                emit_failed_initial_exec_end_if_unstored(
+                    process_stored,
+                    process.sandbox_type(),
+                    context,
+                    native,
+                    cwd.clone(),
+                    plugin_attribution,
+                    Arc::clone(&output_buffer),
+                    CapturedStream::from(&collected_output).text,
+                    message.clone(),
+                    wall_time,
+                )
+                .await;
+            }
             if process_stored {
                 self.release_process(request.reservation.id, &process).await;
             }
             return Err(UnifiedExecError::process_failed(message));
         }
         let process_id = request.reservation.id;
-        let (response_process_id, exit_code, mut collected) = if prepared.background {
+        let (response_process_id, exit_code, mut collected) = if request.background {
             (Some(process_id), None, CapturedStream::default())
         } else if process_stored {
             let retention = if completion.is_some() {
@@ -708,7 +757,9 @@ impl UnifiedExecProcessManager {
                     {
                         process.check_for_sandbox_denial_with_output(&collected_output)?;
                     }
-                    process.record_shell_usage(&context.session, &context.call_id);
+                    if let Some(context) = context {
+                        process.record_shell_usage(&context.session, &context.call_id);
+                    }
                     (None, exit_code, CapturedStream::from(&collected_output))
                 }
                 ProcessStatus::Unknown => {
@@ -719,27 +770,28 @@ impl UnifiedExecProcessManager {
             // Short-lived command: emit the completed command item immediately
             // using the same helper as the background watcher.
             let exit_code = process.exit_code();
-            let exit = exit_code.unwrap_or(-1);
-            process.wait_for_evidence().await;
-            process.record_shell_usage(&context.session, &context.call_id);
             let collected = CapturedStream::from(&collected_output);
-            emit_exec_end_for_unified_exec(
-                process.sandbox_type(),
-                Arc::clone(&context.session),
-                Arc::clone(&context.step_context.turn),
-                context.call_id.clone(),
-                command.clone(),
-                cwd.clone(),
-                Some(process_id.to_string()),
-                plugin_attribution.clone(),
-                Arc::clone(&output_buffer),
-                &collected.text,
-                exit,
-                wall_time,
-                process.timed_out(),
-            )
-            .await;
-
+            if let Some((context, native)) = request.turn {
+                let exit = exit_code.unwrap_or(-1);
+                process.wait_for_evidence().await;
+                process.record_shell_usage(&context.session, &context.call_id);
+                emit_exec_end_for_unified_exec(
+                    process.sandbox_type(),
+                    Arc::clone(&context.session),
+                    Arc::clone(&context.step_context.turn),
+                    context.call_id.clone(),
+                    native.prepared.resolved.command.clone(),
+                    cwd.clone(),
+                    Some(process_id.to_string()),
+                    plugin_attribution.clone(),
+                    Arc::clone(&output_buffer),
+                    &collected.text,
+                    exit,
+                    wall_time,
+                    process.timed_out(),
+                )
+                .await;
+            }
             process.check_for_sandbox_denial_with_output(&collected_output)?;
             (None, exit_code, collected)
         };
@@ -747,23 +799,19 @@ impl UnifiedExecProcessManager {
         if response_process_id.is_none() {
             process.wait_for_evidence().await;
         }
-        let details = if prepared.background {
+        let details = if request.background {
             Default::default()
         } else {
             process
-                .result_details(
-                    &mut collected,
-                    OutputScope::Batch,
-                    prepared.max_output_tokens,
-                )
+                .result_details(&mut collected, OutputScope::Batch, max_output_tokens)
                 .await
         };
         let handoff_reason = if response_process_id.is_none() {
             initial_exec_command_guard.foreground = None;
             None
-        } else if prepared.background {
+        } else if request.background {
             Some(HandoffReason::Requested)
-        } else if prepared.tty {
+        } else if process.interactive {
             None
         } else {
             process.activity.foreground_handoff(start);
@@ -772,25 +820,39 @@ impl UnifiedExecProcessManager {
         let response = ExecCommandToolOutput {
             details,
             handoff_reason,
-            event_call_id: context.call_id.clone(),
+            event_call_id: request.call_id.to_owned(),
             chunk_id,
             wall_time,
             raw_output: collected,
-            truncation_policy: context
-                .step_context
-                .settings
-                .model_info
-                .truncation_policy
-                .into(),
-            max_output_tokens: prepared.max_output_tokens,
+            truncation_policy: context.map_or_else(
+                || {
+                    codex_utils_output_truncation::TruncationPolicy::Tokens(
+                        super::resolve_max_tokens(max_output_tokens),
+                    )
+                },
+                |ctx| {
+                    ctx.step_context
+                        .settings
+                        .model_info
+                        .truncation_policy
+                        .into()
+                },
+            ),
+            max_output_tokens,
             process_id: response_process_id,
             exit_code,
-            hook_command: Some(prepared.hook_command.clone()),
-            tool_cwd: (!prepared.turn_environment.environment().is_remote())
-                .then(|| prepared.cwd.clone()),
-            truncated_output_dir: Some(codex_utils_output_truncation::truncated_output_dir(
-                &crate::exec_env::session_tmp_path(context.session.session_id()),
-            )),
+            hook_command: Some(request.hook_command.to_owned()),
+            tool_cwd: request
+                .turn
+                .is_none_or(|(_, native)| {
+                    !native.prepared.turn_environment.environment().is_remote()
+                })
+                .then(|| cwd.clone()),
+            truncated_output_dir: context.map(|context| {
+                codex_utils_output_truncation::truncated_output_dir(
+                    &crate::exec_env::session_tmp_path(context.session.session_id()),
+                )
+            }),
         };
 
         Ok((response, initial_exec_command_guard))
@@ -838,32 +900,37 @@ impl UnifiedExecProcessManager {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn store_process(
         &self,
         process: Arc<UnifiedExecProcess>,
-        context: &UnifiedExecContext,
-        command: &[String],
-        hook_command: String,
-        cwd: PathUri,
-        environment_id: String,
+        request: &ManagedCommand<'_>,
         plugin_attribution: Option<PluginCommandAttribution>,
-        started_at: Instant,
-        process_id: i32,
-        network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
-        output_buffer: Arc<tokio::sync::Mutex<OutputBuffers>>,
         initial_exec_command_active: Arc<AtomicBool>,
     ) -> Result<(), UnifiedExecError> {
+        let process_id = request.reservation.id;
+        let context = request.turn.map(|(ctx, _)| ctx);
         let entry = ProcessEntry {
             process: Arc::clone(&process),
-            call_id: context.call_id.clone(),
-            turn_id: context.step_context.turn.sub_id.clone(),
+            call_id: request.call_id.to_owned(),
+            turn_id: context
+                .map(|ctx| ctx.step_context.turn.sub_id.clone())
+                .unwrap_or_default(),
             process_id,
-            cwd: cwd.clone(),
+            cwd: request.cwd.clone(),
             initial_exec_command_active,
-            hook_command,
-            environment_id,
-            last_used: started_at,
+            hook_command: request.hook_command.to_owned(),
+            environment_id: request.turn.map_or_else(
+                || codex_exec_server::LOCAL_ENVIRONMENT_ID.to_owned(),
+                |(_, native)| {
+                    native
+                        .prepared
+                        .turn_environment
+                        .selection
+                        .environment_id
+                        .clone()
+                },
+            ),
+            last_used: process.started_at,
         };
         let (registered, pruned_entry) = {
             let mut store = self.process_store.lock().await;
@@ -877,15 +944,19 @@ impl UnifiedExecProcessManager {
             }
         };
         spawn_exit_watcher(
+            self,
             Arc::clone(&process),
             context,
-            command.to_vec(),
-            cwd,
+            request
+                .turn
+                .map(|(_, native)| native.prepared.resolved.command.clone())
+                .unwrap_or_default(),
+            request.cwd.clone(),
             process_id,
             plugin_attribution,
-            output_buffer,
-            started_at,
-            network_denial_monitor,
+            Arc::clone(&process.output_handles().output_buffer),
+            process.started_at,
+            None,
         );
         if !registered {
             process.terminate();
@@ -897,13 +968,15 @@ impl UnifiedExecProcessManager {
         if let Some(pruned_entry) = pruned_entry {
             pruned_entry.process.terminate();
         }
-        context
-            .session
-            .send_event(
-                context.step_context.turn.as_ref(),
-                EventMsg::BackgroundTerminalRegistered,
-            )
-            .await;
+        if let Some(context) = context {
+            context
+                .session
+                .send_event(
+                    context.step_context.turn.as_ref(),
+                    EventMsg::BackgroundTerminalRegistered,
+                )
+                .await;
+        }
         Ok(())
     }
 
@@ -975,6 +1048,14 @@ impl UnifiedExecProcessManager {
             .await;
         }
 
+        Self::open_local(&request, tty, launch).await
+    }
+
+    pub(super) async fn open_local(
+        request: &ExecRequest<'_>,
+        tty: bool,
+        launch: super::process::Launch,
+    ) -> Result<UnifiedExecProcess, UnifiedExecError> {
         // TODO(anp): Keep PathUri through the local PTY/process launch boundary.
         let native_cwd = request
             .cwd

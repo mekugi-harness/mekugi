@@ -64,6 +64,7 @@ pub struct ExecCommandHandler {
     options: ExecCommandHandlerOptions,
     lifetime: ExecCommandLifetime,
     helper_guidance: String,
+    has_turn: bool,
 }
 
 impl Default for ExecCommandHandler {
@@ -71,6 +72,7 @@ impl Default for ExecCommandHandler {
         Self {
             lifetime: ExecCommandLifetime::Interactive,
             helper_guidance: String::new(),
+            has_turn: true,
             options: ExecCommandHandlerOptions {
                 allow_tty: true,
                 include_windows_shell_guidance: cfg!(windows),
@@ -83,11 +85,20 @@ impl Default for ExecCommandHandler {
 }
 
 impl ExecCommandHandler {
+    /// No native turn approvals or transcript run links in standalone MCP.
+    pub(crate) fn standalone(helper_guidance: &str) -> Self {
+        let mut handler = Self::default().with_helper_guidance(helper_guidance.into());
+        handler.options.include_approval_parameters = false;
+        handler.has_turn = false;
+        handler
+    }
+
     pub(crate) fn new(options: ExecCommandHandlerOptions) -> Self {
         Self {
             options,
             lifetime: ExecCommandLifetime::Interactive,
             helper_guidance: String::new(),
+            has_turn: true,
         }
     }
 
@@ -96,6 +107,7 @@ impl ExecCommandHandler {
             options,
             lifetime: ExecCommandLifetime::OneShot,
             helper_guidance: String::new(),
+            has_turn: true,
         }
     }
 
@@ -113,9 +125,20 @@ impl ToolExecutor<ToolInvocation> for ExecCommandHandler {
     fn spec(&self) -> ToolSpec {
         let mut spec = create_exec_command_tool(self.options, self.lifetime);
         if let ToolSpec::Function(spec) = &mut spec {
-            spec.description.push_str(
-                "\nRuns report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (first: `[r7]`). Print labeled plain output with `text(r.output)` or `text.lines(r.output, first, last?)` (1-based inclusive within returned output).",
-            );
+            if self.has_turn {
+                spec.description.push_str(
+                    "\nRuns report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (first: `[r7]`). Print labeled plain output with `text(r.output)` or `text.lines(r.output, first, last?)` (1-based inclusive within returned output).",
+                );
+            } else if let Some(workdir) = spec
+                .parameters
+                .properties
+                .as_mut()
+                .and_then(|fields| fields.get_mut("workdir"))
+            {
+                workdir.description = Some(
+                    "Command directory. Defaults and relative paths use the cell `workdir` or session cwd.".into(),
+                );
+            }
             spec.description.push_str(&self.helper_guidance);
         }
         spec

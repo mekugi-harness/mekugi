@@ -335,16 +335,19 @@ await fs.writeFile("hello.txt", "hello world\n");
 await utils.replaceFile("hello.txt", "world", "mekugi");
 const content = await fs.readFile("hello.txt", "utf8");
 const signature = name => ALL_TOOLS.find(t => t.name === name).signature;
-if (!signature("exec_command").includes("argv") ||
-    signature("exec_command").includes("yield_time_ms") ||
-    signature("wait_command").includes("yield_time_ms") ||
-    signature("wait_command").includes("wake_reason"))
-  throw Error("ACP PTY signatures missing or replaced by native ones");
-const sh = await tools.exec_command({ cmd: "printf 'shell-ok'" });
-await tools.exec_command({ cmd: "printf 'bg-ok'", background: true });
+if (!signature("exec_command").includes("max_output_tokens") ||
+    !signature("wait_command").includes("wake_reason"))
+  throw Error("missing unified exec signatures");
+const sh = await tools.exec_command({ cmd: "printf 'shell-ok'", max_output_tokens: 100 });
+const job = await tools.exec_command({ cmd: "printf 'bg-ok'", background: true });
 const waited = await tools.wait_command({});
-if (waited.pending.length || (await tools.wait_command({})).results.length)
-  throw Error("already collected a session");
+if (sh.status !== "completed" || job.handoff_reason !== "requested" ||
+    waited.wake_reason !== "completed" || waited.pending.length ||
+    (await tools.wait_command({})).results.length)
+  throw Error("unexpected command lifecycle");
+const reread = await tools.wait_command({session_ids:[job.session_id]});
+if (reread.results[0].chunk_id !== waited.results[0].chunk_id)
+  throw Error("wait did not retain the same completed command");
 image(await tools.view_image({ path: "dot.png" }));
 ui`<Text>Built-in Check</Text>`;
 text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waited.results[0].output.trim());
@@ -784,17 +787,17 @@ text("done");
 
 #[cfg(unix)]
 #[tokio::test]
-async fn pty_handlers_match_the_acp_catalog() {
+async fn mcp_shell_matches_native_catalog() {
     let tmp = TempDir::new().unwrap();
-    let pty = super::pty::PtyManager::new();
+    let shell = super::McpShell::new(std::time::Duration::from_secs(30));
     let tools = super::nested_tool_definitions("");
     let check = |name: &str, input: &Value, output: &Value| {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         validate_tool_schema(tool.input_schema.as_ref().unwrap(), input).unwrap();
         validate_tool_schema(tool.output_schema.as_ref().unwrap(), output).unwrap();
     };
-    let exec = json!({"argv":["sh", "-c", "cat; printf %s \"$EXTRA\""], "stdin":"piped", "env":{"EXTRA":"!"}});
-    let result = pty
+    let exec = json!({"cmd":"printf 12345678901234567890", "login":false, "max_output_tokens":2});
+    let result = shell
         .exec_command(
             CellId::new("launch".into()),
             &exec,
@@ -804,10 +807,23 @@ async fn pty_handlers_match_the_acp_catalog() {
         .await
         .unwrap();
     check("exec_command", &exec, &result);
-    assert_eq!(result, json!({"output":"piped!", "exit_code":0}));
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["exit_code"], 0);
+    assert_eq!(result["truncated"], true);
+    let path = result["log_path"].as_str().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let log_dir = std::path::Path::new(path).parent().unwrap();
+        assert_eq!(log_dir.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "12345678901234567890"
+    );
 
     let start = json!({"cmd":"printf waited", "tty":true, "background":true, "login":false});
-    let job = pty
+    let job = shell
         .exec_command(
             CellId::new("launch".into()),
             &start,
@@ -818,7 +834,7 @@ async fn pty_handlers_match_the_acp_catalog() {
         .unwrap();
     check("exec_command", &start, &job);
     let wait = json!({"session_ids":[job["session_id"]]});
-    let result = pty
+    let result = shell
         .wait_command(
             &CellId::new("later".into()),
             &wait,
@@ -832,7 +848,7 @@ async fn pty_handlers_match_the_acp_catalog() {
     for input in [
         json!({"cmd":"true","argv":["true"]}),
         json!({"cmd":"true","tty":"false"}),
-        json!({"argv":[]}),
+        json!({"cmd":"true","sandbox_permissions":"require_escalated"}),
         json!({"cmd":"true","unknown":true}),
         json!({"cmd":"true","env":{"N":4}}),
         json!({"cmd":"true","yield_time_ms":1000}),
@@ -843,14 +859,15 @@ async fn pty_handlers_match_the_acp_catalog() {
             "{input}"
         );
         assert!(
-            pty.exec_command(
-                CellId::new("launch".into()),
-                &input,
-                tmp.path(),
-                CancellationToken::new()
-            )
-            .await
-            .is_err()
+            shell
+                .exec_command(
+                    CellId::new("launch".into()),
+                    &input,
+                    tmp.path(),
+                    CancellationToken::new()
+                )
+                .await
+                .is_err()
         );
     }
     for name in ["exec_command", "wait_command", "request_user_input_async"] {
@@ -860,19 +877,41 @@ async fn pty_handlers_match_the_acp_catalog() {
             "{name} should pause cell deadline"
         );
     }
-    assert_eq!(pty.tracked_session_count().await, 0);
+    assert!(shell.list_processes().await.is_empty());
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
+async fn mcp_workdir_traverses_symlink_before_parent() {
     let tmp = TempDir::new().unwrap();
-    let pty = super::pty::PtyManager::with_foreground_wait(std::time::Duration::from_millis(80));
+    let target = tmp.path().join("target");
+    std::fs::create_dir_all(target.join("build")).unwrap();
+    std::os::unix::fs::symlink(target.join("build"), tmp.path().join("link")).unwrap();
+    std::fs::write(target.join("marker"), "target").unwrap();
+    let shell = super::McpShell::new(std::time::Duration::from_secs(30));
+    let result = shell
+        .exec_command(
+            CellId::new("launch".into()),
+            &json!({"cmd":"cat marker", "workdir":"link/..", "login":false}),
+            tmp.path(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["output"], "target");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cell_wait_collects_own_unread_results_and_supports_explicit_rereads() {
+    let tmp = TempDir::new().unwrap();
+    let shell = super::McpShell::new(std::time::Duration::from_secs(30));
     let here = CellId::new("here".into());
     let other = CellId::new("other".into());
     let launch = async |cell: &CellId, cmd: &str| {
         let input = json!({"cmd":cmd, "shell":"/bin/sh", "background":true, "login":false});
-        pty.exec_command(cell.clone(), &input, tmp.path(), CancellationToken::new())
+        shell
+            .exec_command(cell.clone(), &input, tmp.path(), CancellationToken::new())
             .await
             .unwrap()["session_id"]
             .as_u64()
@@ -890,7 +929,8 @@ async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
     )
     .await;
     let wait = async |args: Value| {
-        pty.wait_command(&here, &args, CancellationToken::new())
+        shell
+            .wait_command(&here, &args, CancellationToken::new())
             .await
     };
     for invalid in [
@@ -902,36 +942,32 @@ async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
     ] {
         assert!(wait(invalid).await.is_err());
     }
-    let early = wait(json!({})).await.unwrap();
-    assert_eq!(
-        early,
-        json!({"results":[], "pending":[{"session_id":first},{"session_id":second}]})
-    );
     std::fs::write(tmp.path().join("release"), "").unwrap();
     let done = wait(json!({})).await.unwrap();
-    assert_eq!(
-        done,
-        json!({"pending":[], "results":[
-            {"session_id":first,"status":"completed","exit_code":0,"output":"one"},
-            {"session_id":second,"status":"completed","exit_code":0,"output":"two"}
-        ]})
-    );
-    assert_eq!(
-        wait(json!({})).await.unwrap(),
-        json!({"results":[],"pending":[]})
-    );
+    assert_eq!(done["wake_reason"], "completed");
+    assert_eq!(done["pending"], json!([]));
+    let results = done["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for (result, (id, output)) in results.iter().zip([(first, "one"), (second, "two")]) {
+        assert_eq!(result["session_id"], id);
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["output"], output);
+    }
+    assert_eq!(wait(json!({})).await.unwrap()["results"], json!([]));
+    let again = wait(json!({"session_ids":[first,second]})).await.unwrap();
+    assert_eq!(again["results"], done["results"]);
     let old = wait(json!({"session_ids":[previous]})).await.unwrap();
     assert_eq!(old["results"][0]["output"], "old");
-    assert_eq!(pty.tracked_session_count().await, 0);
+    assert!(shell.list_processes().await.is_empty());
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn abandoned_cell_wait_releases_readers_without_consuming_results() {
     let tmp = TempDir::new().unwrap();
-    let pty = super::pty::PtyManager::new();
+    let shell = super::McpShell::new(std::time::Duration::from_secs(30));
     let cell = CellId::new("launch".into());
-    let job = pty
+    let job = shell
         .exec_command(
             cell.clone(),
             &json!({"cmd":"printf before; while [ ! -f release ]; do sleep .02; done; printf after", "shell":"/bin/sh",
@@ -943,17 +979,12 @@ async fn abandoned_cell_wait_releases_readers_without_consuming_results() {
         .unwrap();
     let args = json!({});
     {
-        let wait = pty.wait_command(&cell, &args, CancellationToken::new());
+        let wait = shell.wait_command(&cell, &args, CancellationToken::new());
         tokio::pin!(wait);
         assert!(futures::poll!(&mut wait).is_pending());
-        let busy = pty
-            .wait_command(&cell, &args, CancellationToken::new())
-            .await
-            .unwrap_err();
-        assert!(busy.contains("busy"));
     }
     std::fs::write(tmp.path().join("release"), "").unwrap();
-    let done = pty
+    let done = shell
         .wait_command(&cell, &args, CancellationToken::new())
         .await
         .unwrap();
@@ -962,31 +993,30 @@ async fn abandoned_cell_wait_releases_readers_without_consuming_results() {
 }
 
 #[tokio::test]
-async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
+async fn mcp_shell_cancels_foreground_and_closes_admission_on_shutdown() {
     let tmp = TempDir::new().unwrap();
-    let pty = super::pty::PtyManager::new();
+    let shell = super::McpShell::new(std::time::Duration::from_secs(30));
     let cancel = CancellationToken::new();
-    let cancel_soon = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-        cancel_soon.cancel();
-    });
-
-    let err = pty
-        .exec_command(
-            CellId::new("launch".into()),
-            &json!({ "cmd": "sleep 30" }),
-            tmp.path(),
-            cancel,
-        )
-        .await
-        .unwrap_err();
+    let input = json!({"cmd":"sleep 30", "login":false});
+    let run = shell.exec_command(
+        CellId::new("launch".into()),
+        &input,
+        tmp.path(),
+        cancel.clone(),
+    );
+    tokio::pin!(run);
+    let err = tokio::select! {
+        res = &mut run => panic!("command exited before cancellation: {res:?}"),
+        _ = async { while shell.list_processes().await.is_empty() { tokio::task::yield_now().await; } } => {
+            cancel.cancel();
+            run.await.unwrap_err()
+        }
+    };
     assert!(err.contains("cancelled"), "unexpected err: {err}");
-    assert_eq!(pty.tracked_session_count().await, 0);
 
     // After shutdown_all, new exec calls are rejected cleanly.
-    pty.shutdown_all().await;
-    let shutdown_err = pty
+    shell.shutdown_all().await;
+    let shutdown_err = shell
         .exec_command(
             CellId::new("launch".into()),
             &json!({ "cmd": "printf hi" }),
@@ -999,7 +1029,7 @@ async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
         shutdown_err.contains("shutting down"),
         "unexpected err: {shutdown_err}"
     );
-    assert_eq!(pty.tracked_session_count().await, 0);
+    assert!(shell.list_processes().await.is_empty());
 }
 
 #[test]
@@ -1188,10 +1218,10 @@ fn receipts_emit_native_thread_items_suppress_mutated_reads_and_save_by_key() {
 }
 
 #[tokio::test]
-async fn pty_manager_lists_and_stops_background_processes() {
+async fn mcp_shell_lists_and_stops_background_processes() {
     let tmp = tempfile::tempdir().unwrap();
-    let pty = super::pty::PtyManager::new();
-    let res = pty
+    let shell = super::McpShell::new(std::time::Duration::from_secs(30));
+    let res = shell
         .exec_command(
             CellId::new("launch".into()),
             &json!({
@@ -1203,15 +1233,15 @@ async fn pty_manager_lists_and_stops_background_processes() {
         )
         .await
         .unwrap();
-    let sid = res["session_id"].as_u64().expect("session_id");
-    let listed = pty.list_processes().await;
+    let sid = serde_json::from_value::<i32>(res["session_id"].clone()).unwrap();
+    let listed = shell.list_processes().await;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].process_id, sid.to_string());
     assert_eq!(listed[0].command, "sleep 30");
 
-    assert!(pty.stop_process(sid).await);
-    assert!(!pty.stop_process(sid).await);
-    assert!(pty.list_processes().await.is_empty());
+    assert!(shell.stop_process(sid).await);
+    assert!(!shell.stop_process(sid).await);
+    assert!(shell.list_processes().await.is_empty());
 }
 
 #[test]

@@ -6,7 +6,6 @@
 //! Mode runtime and figure support without any external `mekugi-mcp` service.
 
 mod async_user;
-mod pty;
 mod receipts;
 
 use std::collections::HashMap;
@@ -66,7 +65,6 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
-use crate::code_mode_mcp::pty::PtyManager;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
 use crate::code_mode_mcp::receipts::load_receipt;
 use crate::code_mode_mcp::receipts::receipt_key;
@@ -76,6 +74,7 @@ use crate::code_mode_mcp::receipts::record_view_image;
 use crate::code_mode_mcp::receipts::save_receipt;
 use crate::code_mode_mcp::receipts::snapshot_before_fs_op;
 use crate::daemon_status::resolve_sibling_code_mode_host;
+use codex_core::code_mode_mcp_contract::McpShell;
 
 pub const CODE_MODE_MCP_TOKEN_ENV: &str = "MEKUGI_CODE_MODE_MCP_TOKEN";
 const CODE_MODE_HOST_BIN_ENV: &str = "MEKUGI_CODE_MODE_HOST_BIN";
@@ -114,7 +113,7 @@ struct McpSessionState {
     workdir_locked: AtomicBool,
     acp_session_id: Mutex<Option<String>>,
     code_mode: Mutex<Option<Arc<McpSession<McpSessionDelegate>>>>,
-    pty: Arc<PtyManager>,
+    shell: Arc<McpShell>,
     sse_tx: Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
     next_server_req_id: AtomicU64,
     next_wakeup_id: AtomicU64,
@@ -133,7 +132,7 @@ impl McpSessionState {
             workdir_locked: AtomicBool::new(workdir_locked),
             acp_session_id: Mutex::new(acp_session_id),
             code_mode: Mutex::new(None),
-            pty: Arc::new(PtyManager::with_foreground_wait(foreground_wait)),
+            shell: Arc::new(McpShell::new(foreground_wait)),
             sse_tx: Mutex::new(None),
             next_server_req_id: AtomicU64::new(1),
             next_wakeup_id: AtomicU64::new(1),
@@ -166,7 +165,7 @@ impl McpSessionState {
 
     async fn shutdown(&self) {
         let _ = self.sse_tx.lock().await.take();
-        self.pty.shutdown_all().await;
+        self.shell.shutdown_all().await;
         let cm = self.code_mode.lock().await.take();
         if let Some(cm) = cm {
             let _ = cm.shutdown().await;
@@ -188,7 +187,7 @@ struct ServerState {
 
 struct McpSessionDelegate {
     workdir: PathBuf,
-    pty: Arc<PtyManager>,
+    shell: Arc<McpShell>,
     recorder: ReceiptRecorder,
 }
 
@@ -199,7 +198,7 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
         cancellation_token: CancellationToken,
     ) -> ToolInvocationFuture<'a> {
         let workdir = self.workdir.clone();
-        let pty = Arc::clone(&self.pty);
+        let shell = Arc::clone(&self.shell);
         let recorder = &self.recorder;
         Box::pin(async move {
             let input = invocation.input.unwrap_or(Value::Null);
@@ -231,14 +230,14 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                     Ok(CodeModeToolResult::Json(json!({"accepted": true})))
                 }
                 "exec_command" => {
-                    let result = pty
+                    let result = shell
                         .exec_command(invocation.cell_id, &input, &workdir, cancellation_token)
                         .await?;
                     record_exec_command(recorder, &input, &result);
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "wait_command" => {
-                    let result = pty
+                    let result = shell
                         .wait_command(&invocation.cell_id, &input, cancellation_token)
                         .await?;
                     Ok(CodeModeToolResult::Json(result))
@@ -321,7 +320,13 @@ fn tool_spec_to_mcp_json(spec: &ToolSpec) -> Value {
 }
 
 pub async fn acp_environment_context(cwd: &std::path::Path) -> std::io::Result<String> {
-    codex_core::context::render_acp_environment_context(cwd, &pty::default_shell()).await
+    codex_core::context::render_acp_environment_context(
+        cwd,
+        &codex_shell_command::shell_detect::default_user_shell()
+            .shell_path
+            .to_string_lossy(),
+    )
+    .await
 }
 
 fn nested_tool_definitions(shell_guidance: &str) -> Vec<ToolDefinition> {
@@ -330,23 +335,21 @@ fn nested_tool_definitions(shell_guidance: &str) -> Vec<ToolDefinition> {
         codex_tools::code_mode_mcp_contract::send_message_to_user_async_tool_spec(),
         code_mode_mcp_contract::view_image_tool_spec(),
     ];
-    specs.extend(
-        code_mode_mcp_contract::native_shell_tool_specs()
-            .into_iter()
-            .filter_map(|spec| pty::adapt_tool(spec, shell_guidance)),
-    );
+    let shell = code_mode_mcp_contract::mcp_shell_tool_specs(shell_guidance);
+    let mut pauses = vec![codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME.to_owned()];
+    for (spec, pause) in shell {
+        if pause {
+            pauses.push(spec.name().to_owned());
+        }
+        specs.push(spec);
+    }
     let mut defs = codex_tools::collect_code_mode_tool_definitions(
         &specs,
         /*code_mode_input_schema_max_bytes*/ None,
         ToolCatalogFormat::Structured,
     );
     for def in &mut defs {
-        if matches!(
-            def.name.as_str(),
-            "exec_command" | "wait_command" | "request_user_input_async"
-        ) {
-            def.pauses_cell_deadline = true;
-        }
+        def.pauses_cell_deadline = pauses.contains(&def.name);
     }
     defs
 }
@@ -684,13 +687,13 @@ async fn handle_processes_list(
     let mut processes = Vec::new();
     for (mcp_session_id, session) in sessions {
         let acp_session_id = session.acp_session_id.lock().await.clone();
-        for proc_info in session.pty.list_processes().await {
+        for proc_info in session.shell.list_processes().await {
             processes.push(json!({
                 "mcpSessionId": mcp_session_id,
                 "acpSessionId": acp_session_id,
                 "processId": proc_info.process_id,
                 "command": proc_info.command,
-                "workdir": proc_info.workdir,
+                "workdir": proc_info.cwd.to_abs_path().ok(),
             }));
         }
     }
@@ -709,14 +712,14 @@ async fn handle_process_stop(
     if !check_auth(&headers, state.token.as_deref()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Ok(pid) = process_id.parse::<u64>() else {
+    let Ok(pid) = process_id.parse::<i32>() else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let session = state.sessions.lock().await.get(&mcp_session_id).cloned();
     let Some(session) = session else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if session.pty.stop_process(pid).await {
+    if session.shell.stop_process(pid).await {
         (StatusCode::OK, axum::Json(json!({ "stopped": true }))).into_response()
     } else {
         StatusCode::NOT_FOUND.into_response()
@@ -1112,7 +1115,7 @@ async fn handle_exec_tool(
 
     let delegate = Arc::new(McpSessionDelegate {
         workdir: cell_workdir,
-        pty: Arc::clone(&session.pty),
+        shell: Arc::clone(&session.shell),
         recorder: ReceiptRecorder::new(),
     });
 
@@ -1212,7 +1215,7 @@ async fn prepare_cd<'a>(
     if next == *workdir {
         return Ok(None);
     }
-    if cm.active_count() != 0 || !session.pty.list_processes().await.is_empty() {
+    if cm.active_count() != 0 || !session.shell.list_processes().await.is_empty() {
         return Err("cd requires idle shells and other cells".into());
     }
     let previous = workdir.clone();
