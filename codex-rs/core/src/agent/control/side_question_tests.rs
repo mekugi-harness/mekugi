@@ -330,7 +330,10 @@ async fn side_question_rejects_side_thread_ineligible_provider_early() {
     .await
     .expect_err("side-thread-ineligible provider must reject early");
     assert!(
-        matches!(error, CodexErr::InvalidRequest(ref message) if message.contains("Side threads are not supported")),
+        matches!(
+            error.details(),
+            CodexErrorDetails::InvalidRequest(message) if message.contains("Side threads are not supported")
+        ),
         "unexpected error: {error:?}",
     );
 }

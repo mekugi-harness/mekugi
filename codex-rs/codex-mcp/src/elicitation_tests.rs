@@ -443,7 +443,6 @@ fn elicitation_fixture(
         McpServerKey::unscoped("independent-mcp"),
         "independent-mcp".to_string(),
         Some(tx_event),
-        &ClientMcpExtensions::default(),
     );
     (manager, events, sender)
 }
@@ -706,7 +705,6 @@ async fn strict_auto_review_respects_explicit_elicitation_denials() {
                     McpServerKey::unscoped(server_name),
                     server_name.into(),
                     /*tx_event*/ None,
-                    &ClientMcpExtensions::default(),
                 );
                 assert_eq!(
                     send_elicitation(&sender, marker).await,
@@ -829,7 +827,6 @@ async fn reused_elicitation_senders_follow_each_servers_latest_permission_author
         McpServerKey::unscoped("attached"),
         "attached".to_string(),
         /*tx_event*/ None,
-        &ClientMcpExtensions::default(),
     );
 
     assert_eq!(
