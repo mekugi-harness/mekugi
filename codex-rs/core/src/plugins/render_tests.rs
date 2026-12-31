@@ -64,8 +64,8 @@ fn explicit_plugin_instructions_search_available_apps_before_fallback() {
         rendered,
         "Capabilities from the `Adobe` plugin:\n\
          - For the user request that explicitly selected this plugin, and only for that request, \
-         if `tool_search` is available and an app from this plugin may help, search for its \
-         tools before falling back to unrelated or built-in tools.\n\
+         if an app or MCP tool from this plugin may help, find its tools in `ALL_TOOLS` \
+         before falling back to unrelated or built-in tools.\n\
          - Apps from this plugin available in this session: `Adobe`.\n\
          Use these plugin-associated capabilities to help solve the task."
     );
@@ -96,7 +96,7 @@ fn explicit_plugin_instructions_are_bounded() {
 
     assert!(rendered.len() <= MAX_EXPLICIT_PLUGIN_INSTRUCTIONS_BYTES);
     assert!(rendered.contains("only for that request"));
-    assert!(rendered.contains("if `tool_search` is available"));
+    assert!(rendered.contains("find its tools in `ALL_TOOLS`"));
     assert!(rendered.contains("Skills from this plugin"));
     assert!(rendered.contains("`app-0`"));
     assert!(

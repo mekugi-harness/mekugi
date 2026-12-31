@@ -17,8 +17,8 @@ const GENERIC_USAGE: &str = r###"- Skill naming: If a plugin contributes skills,
 const SELECTED_INTRO: &str = "Capabilities from the `{{ plugin_name }}` plugin:";
 const SEARCH_TOOLS: &str = concat!(
     "- For the user request that explicitly selected this plugin, and only for that ",
-    "request, if `tool_search` is available and an app from this plugin may help, ",
-    "search for its tools before falling back to unrelated or built-in tools."
+    "request, if an app or MCP tool from this plugin may help, ",
+    "find its tools in `ALL_TOOLS` before falling back to unrelated or built-in tools."
 );
 const SKILL_NAMESPACE: &str =
     "- Skills from this plugin are prefixed with `{{ skill_namespace }}:`.";

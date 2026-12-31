@@ -48,7 +48,7 @@ impl ResolvedIncrementalToolMessages {
             ),
             deferred_tools_search_header: resolve(
                 messages.and_then(|m| m.deferred_tools_search_header.as_ref()),
-                "The following tools are now deferred. They are available through tool_search:",
+                "The following tools are now deferred. Find them in ALL_TOOLS:",
             ),
             namespace_instructions_prefix: resolve(
                 messages.and_then(|m| m.namespace_instructions_prefix.as_ref()),
