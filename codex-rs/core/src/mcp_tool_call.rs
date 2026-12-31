@@ -1492,11 +1492,17 @@ async fn prepare_mcp_tool_approval(
         return McpToolApprovalRequirement::Remembered;
     }
 
-    let approvals_reviewer = crate::mcp::mcp_approvals_reviewer_from_layers(
-        turn_context.config.config_layer_stack.requirements(),
-        requested_reviewer,
-        Some(step_context.settings.model_info.slug.as_str()),
-    );
+    let approvals_reviewer = if turn_context.config.model_provider_id
+        == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+    {
+        ApprovalsReviewer::User
+    } else {
+        crate::mcp::mcp_approvals_reviewer_from_layers(
+            turn_context.config.config_layer_stack.requirements(),
+            requested_reviewer,
+            Some(step_context.settings.model_info.slug.as_str()),
+        )
+    };
     let action = ApprovalAction::McpToolCall {
         id: call_id.to_string(),
         environment_id: environment_id.to_owned(),

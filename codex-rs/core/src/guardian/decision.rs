@@ -55,6 +55,10 @@ pub(crate) fn decide_approval(
     mut options: GuardianReviewOptions,
 ) -> futures::future::BoxFuture<'static, Option<ReviewDecision>> {
     let mut context: GuardianReviewContext = context.into();
+    if context.turn().config.model_provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+    {
+        return Box::pin(std::future::ready(None));
+    }
     let request: ReviewAction = request.into();
     let bind_reviewer = |session: &Session| {
         session
