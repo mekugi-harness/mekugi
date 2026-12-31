@@ -688,7 +688,13 @@ git diff rust-v0.173.0 HEAD
   excluded even when ignored files are requested. The explicit-root fuzzy
   search interface is unchanged.
 - `thread/changes/read` returns native diffs, provenance, display labels, and
-  signed line totals, with optional caller filtering. Per-capture pages can
+  signed line totals, with optional caller filtering. `includeTurns` adds
+  first-page summaries by originating user turn. `changeIds` restricts
+  composition or capture reads to recorded edits in the selected scope.
+  Catalog summaries omit paths and line counts because files are paged.
+  Selected file reviews keep net-zero paths (`=`) and mark gaps between
+  edits (`?`) instead of attributing intervening work to the selection.
+  Omitting both keeps the cumulative review. Per-capture pages can
   continue inside a patch and report totals for the page. An origin's full
   filtered path list is returned when it fits; oversized captures return
   paths per page.
