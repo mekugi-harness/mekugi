@@ -220,17 +220,79 @@ func TestAgyDictationStartupFailures(t *testing.T) {
 	}
 }
 
+func TestAgyDictationAllowsDefaultOverlay(t *testing.T) {
+	b, path := dictationFixture(t, "exit 1")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(os.Getenv("HOME"), ".local", "state"))
+
+	def := AgyDefaultConfig(t.TempDir(), "http://127.0.0.1:43210/mcp", "tok-xyz")
+	def.Command = b.agents["agy"].cfg.Command
+	b.agents["agy"].cfg = def
+
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"schemaVersion":1,"protocolVersion":1,"pid":%d,"port":12345,"csrfToken":"fixture"}`, os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, err := b.dictationServer(t.Context(), "agy", func() error {
+		t.Error("unexpected startup when default daemon is already running")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("overlay config rejected: %v", err)
+	}
+	if server.Port != 12345 || server.CSRF != "fixture" {
+		t.Fatalf("unexpected daemon: %+v", server)
+	}
+
+	// Overlay also works when antigravity-cli has not been created yet.
+	overlayDir := agyGeminiOverlayDir()
+	if err := os.Remove(filepath.Join(overlayDir, "antigravity-cli")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	started := false
+	if _, err := b.dictationServer(t.Context(), "agy", func() error {
+		started = true
+		return nil
+	}); !errors.Is(err, errAgyStart) {
+		t.Fatalf("missing antigravity-cli under overlay: err = %v, want %v", err, errAgyStart)
+	}
+	if !started {
+		t.Fatal("expected daemon startup attempt for overlay without antigravity-cli yet")
+	}
+}
+
 func TestAgyDictationRejectsBeforeStartup(t *testing.T) {
 	b, path := dictationFixture(t, "exit 1")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(os.Getenv("HOME"), ".local", "state"))
 	unexpectedStart := func() error {
 		t.Error("announced startup for invalid account or discovery")
 		return nil
 	}
 	cfg := &b.agents["agy"].cfg
-	cfg.Args = append(cfg.Args, "--gemini-dir=custom")
-	if _, err := b.dictationServer(t.Context(), "agy", unexpectedStart); err == nil {
-		t.Fatal("accepted custom account")
+	for _, args := range [][]string{
+		{"acp", "--gemini-dir=custom"},
+		{"acp", "--gemini-dir", "custom"},
+		{"acp", "--app-data-dir=other"},
+		{"acp", "--cli-dir-name=alt"},
+		{"acp", "--cli_dir_name", "alt"},
+	} {
+		cfg.Args = args
+		if _, err := b.dictationServer(t.Context(), "agy", unexpectedStart); err == nil {
+			t.Fatalf("accepted custom account args %v", args)
+		}
 	}
+
+	// A separate non-symlink antigravity-cli inside the overlay dir is rejected.
+	overlayDir := agyGeminiOverlayDir()
+	if err := os.MkdirAll(filepath.Join(overlayDir, "antigravity-cli"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Args = []string{"acp", "--gemini-dir", overlayDir}
+	if _, err := b.dictationServer(t.Context(), "agy", unexpectedStart); err == nil {
+		t.Fatal("accepted non-symlink antigravity-cli inside overlay dir")
+	}
+
 	cfg.Args = nil
 	if err := os.Symlink("missing", path); err != nil {
 		t.Fatal(err)

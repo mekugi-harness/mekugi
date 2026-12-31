@@ -229,11 +229,7 @@ func ensureAgyGeminiOverlayDir(mcpURL, mcpToken string) (string, error) {
 	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("source ~/.gemini dir unavailable")
 	}
-	base := defaultMekugiStateBase()
-	if base == "" {
-		base = os.TempDir()
-	}
-	overlayRoot := filepath.Join(base, "mekugi", "acp-gemini")
+	overlayRoot := agyGeminiOverlayDir()
 	overlayConfig := filepath.Join(overlayRoot, "config")
 	if err := os.MkdirAll(overlayConfig, 0o700); err != nil {
 		return "", fmt.Errorf("create agy gemini overlay dir: %w", err)
@@ -326,6 +322,14 @@ func syncOverlaySymlinks(srcDir, dstDir, skipName string) error {
 		}
 	}
 	return nil
+}
+
+func agyGeminiOverlayDir() string {
+	base := defaultMekugiStateBase()
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "mekugi", "acp-gemini")
 }
 
 func defaultMekugiStateBase() string {

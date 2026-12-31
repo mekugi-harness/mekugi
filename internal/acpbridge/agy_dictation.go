@@ -42,16 +42,12 @@ func (b *Bridge) dictationServer(ctx context.Context, id string, starting func()
 	if agent == nil || agent.cfg.Kind != "agy" || filepath.Base(agent.cfg.Command) != "agy" {
 		return agyDaemon{}, errors.New("Dictation requires an Antigravity CLI agent.")
 	}
-	for _, arg := range agent.cfg.Args {
-		flag, _, _ := strings.Cut(strings.ReplaceAll(arg, "_", "-"), "=")
-		switch strings.TrimLeft(flag, "-") {
-		case "gemini-dir", "app-data-dir", "cli-dir-name":
-			return agyDaemon{}, errors.New("Dictation requires the default AGY account directory.")
-		}
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return agyDaemon{}, errAgyServer
+	}
+	if !usesDefaultAgyAccountDir(agent.cfg.Args, home) {
+		return agyDaemon{}, errors.New("Dictation requires the default AGY account directory.")
 	}
 	path := filepath.Join(home, ".gemini", "antigravity-cli", "daemon", "cli-server.json")
 	server, err := readAgyDaemon(path)
@@ -74,6 +70,94 @@ func (b *Bridge) dictationServer(ctx context.Context, id string, starting func()
 		return agyDaemon{}, errAgyStart
 	}
 	return server, err
+}
+
+func usesDefaultAgyAccountDir(args []string, home string) bool {
+	geminiDir := ".gemini"
+	appDataDir := "antigravity-cli"
+	hasCustomFlag := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		rawFlag, val, hasEq := strings.Cut(arg, "=")
+		name := strings.TrimLeft(strings.ReplaceAll(rawFlag, "_", "-"), "-")
+		switch name {
+		case "cli-dir-name":
+			if !hasEq {
+				if i+1 >= len(args) {
+					return false
+				}
+				i++
+				val = args[i]
+			}
+			if val != "" {
+				return false
+			}
+		case "gemini-dir":
+			if !hasEq {
+				if i+1 >= len(args) {
+					return false
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return false
+			}
+			geminiDir = val
+			hasCustomFlag = true
+		case "app-data-dir":
+			if !hasEq {
+				if i+1 >= len(args) {
+					return false
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return false
+			}
+			appDataDir = val
+			hasCustomFlag = true
+		}
+	}
+	if !hasCustomFlag {
+		return true
+	}
+	base := geminiDir
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(home, base)
+	}
+	base = filepath.Clean(base)
+	resolved := filepath.Join(base, appDataDir)
+	if filepath.IsAbs(appDataDir) {
+		resolved = filepath.Clean(appDataDir)
+	}
+	defaultDir := filepath.Clean(filepath.Join(home, ".gemini", "antigravity-cli"))
+	if resolved == defaultDir {
+		return true
+	}
+	if defaultInfo, err := os.Stat(defaultDir); err == nil {
+		if resolvedInfo, err := os.Stat(resolved); err == nil && os.SameFile(defaultInfo, resolvedInfo) {
+			return true
+		}
+	}
+	if target, err := os.Readlink(resolved); err == nil {
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(resolved), target)
+		}
+		if filepath.Clean(target) == defaultDir {
+			return true
+		}
+	}
+	if base == filepath.Clean(agyGeminiOverlayDir()) && appDataDir == "antigravity-cli" {
+		if _, err := os.Lstat(resolved); errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 func readAgyDaemon(path string) (agyDaemon, error) {
