@@ -465,6 +465,9 @@ git diff rust-v0.173.0 HEAD
   Model discovery on custom or overridden routes uses the provider catalog,
   including OpenAI-compatible ID lists, without substituting bundled GPT models.
   Catalogs that list only IDs require an explicit model to start a session.
+- Workspace routing errors include the HTTP status or a sanitized network
+  cause. ChatGPT's HTML block page is reported as blocked access, both there
+  and on model requests, instead of a generic error or raw HTML.
 - A thread-scoped `account/read` (`threadId`) resolves the loaded thread's
   provider auth requirements and credentials instead of the server's
   non-project default.
