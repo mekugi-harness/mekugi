@@ -1773,6 +1773,7 @@ version = "0.180.0"
 dependencies = [
  "codex-utils-absolute-path",
  "diffy 0.4.2",
+ "gix-index",
  "ignore",
  "lru",
  "pretty_assertions",

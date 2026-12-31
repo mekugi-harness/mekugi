@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use super::GitSnapshot;
+use super::RulePin;
 use super::checked;
 use super::git_error;
 use super::input;
 use super::invalid;
-use super::oid;
 use super::path_from_git;
 use super::private_git;
 use crate::ChangeHistoryStore;
@@ -25,23 +25,23 @@ use crate::FileState;
 use crate::exclusions::EvidenceExclusions;
 
 struct Endpoint {
-    tree: String,
     rules: EvidenceExclusions,
     special_paths: BTreeSet<Vec<u8>>,
 }
 
 impl Endpoint {
-    fn load(repo: &Path, root: &Path, token: &str) -> io::Result<Self> {
-        let (tree, rules) = token
-            .split_once(':')
-            .ok_or_else(|| invalid("invalid Git snapshot token"))?;
-        let tree = oid(tree.as_bytes())?;
-        let rules = oid(rules.as_bytes())?;
-        let bytes = checked(private_git(repo).args(["cat-file", "blob", &rules]))?;
-        let (lines, special_paths) = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        let rules = EvidenceExclusions::from_rules(vec![root.to_owned()], lines)?;
+    fn load(repo: &Path, root: &Path, pin: &RulePin) -> io::Result<Self> {
+        let blob;
+        let bytes = match pin {
+            RulePin::Inline(bytes) => bytes,
+            RulePin::Blob(id) => {
+                blob = checked(private_git(repo).args(["cat-file", "blob", id]))?;
+                &blob
+            }
+        };
+        let (lines, special_paths) = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+        let rules = EvidenceExclusions::from_rules(root.to_owned(), lines)?;
         Ok(Self {
-            tree,
             rules,
             special_paths,
         })
@@ -79,7 +79,7 @@ pub(super) fn compare(
     after: &GitSnapshot,
     store: &ChangeHistoryStore,
 ) -> io::Result<Vec<FileEvidence>> {
-    if before.token == after.token {
+    if before.tree == after.tree {
         return Ok(Vec::new());
     }
     let repo = private.join("index.git");
@@ -93,8 +93,6 @@ pub(super) fn compare(
     let old_checkouts = &before.checkouts;
     let new_checkouts = &after.checkouts;
     let changes = old_checkouts.changes(new_checkouts, root, &before.activity);
-    let mut before = Endpoint::load(&repo, before.identity.rules_root(root), &before.token)?;
-    let mut after = Endpoint::load(&repo, after.identity.rules_root(root), &after.token)?;
     let diff = checked(private_git(&repo).args([
         "diff-tree",
         "-r",
@@ -106,6 +104,8 @@ pub(super) fn compare(
         &after.tree,
         "--",
     ]))?;
+    let mut before = Endpoint::load(&repo, before.identity.rules_root(root), &before.rules)?;
+    let mut after = Endpoint::load(&repo, after.identity.rules_root(root), &after.rules)?;
     let mut fields = diff.split(|&b| b == 0);
     let mut transitions = Vec::new();
     while let Some(raw) = fields.next().filter(|field| !field.is_empty()) {

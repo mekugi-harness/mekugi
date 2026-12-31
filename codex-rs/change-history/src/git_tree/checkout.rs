@@ -127,14 +127,13 @@ impl Checkouts {
         let mut changes = Changes::default();
         // The private Git repository always uses SHA-1. A missing linked
         // checkout has the empty tree as its baseline, not a missing index.
-        const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
         for (path, old) in &self.heads {
             match after.heads.get(path) {
                 Some(new) if activity.update && old.common == new.common && old.id != new.id => {
                     changes.add(root, path, new, &old.id, &new.id);
                 }
                 None if activity.worktrees && old.linked => {
-                    changes.add(root, path, old, &old.id, EMPTY);
+                    changes.add(root, path, old, &old.id, super::EMPTY_TREE);
                 }
                 _ => {}
             }
@@ -142,7 +141,7 @@ impl Checkouts {
         if activity.worktrees {
             for (path, new) in &after.heads {
                 if !self.heads.contains_key(path) && new.linked {
-                    changes.add(root, path, new, EMPTY, &new.id);
+                    changes.add(root, path, new, super::EMPTY_TREE, &new.id);
                 }
             }
         }
