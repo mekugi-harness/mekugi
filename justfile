@@ -352,9 +352,16 @@ affected base='origin/main' *args:
 test *args='./...': workspace-check
     MEKUGI_E2E_MODEL="${MEKUGI_E2E_MODEL-gpt-6-luna}" {{ just }} _test-env {{ go_test }} -parallel=32 "$@"
 
-# Check built WebUI renders plus browser and terminal behavior with the native runtime.
+# Build the WebUI and check renders plus browser and terminal behavior with the native runtime.
+test-browser: webui _test-browser-built
+
+# Build the WebUI and check renders with a scripted peer; no native runtime needed.
+test-browser-renders: webui _test-browser-renders-built
+
+# Release CI already built the bundle embedded in the packaged binary.
+[private]
 [script('bash')]
-test-browser: test-browser-renders
+_test-browser-built: _test-browser-renders-built
     set -euo pipefail
     runtime_dir=${MEKUGI_NATIVE_RUNTIME_DIR-}
     if [ -n "$runtime_dir" ]; then
@@ -385,8 +392,9 @@ test-browser: test-browser-renders
         TestShellGuardBrowserAndTerminalNativeCodex \
         TestAsyncQuestionOptionThroughNativeBrowser
 
-# Check built WebUI renders with a scripted peer; no native runtime needed.
-test-browser-renders:
+[private]
+_test-browser-renders-built:
+    test -s mekugi-webui/dist/app/index.html || { echo 'Missing built WebUI: mekugi-webui/dist/app/index.html' >&2; exit 1; }
     MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass ./mekugi-webui \
         TestBrowserAsyncQuestions \
         TestBrowserCommandTargetNavigation \

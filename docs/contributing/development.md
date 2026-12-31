@@ -184,21 +184,16 @@ See the [scope map](storybook-coverage.md) for paired and client-specific
 coverage and the [terminal preview](#preview-the-terminal-ui) for interactive
 terminal behavior.
 
-Build the assets before running the same fail-closed acceptance command as
-release CI (`just test-browser` stages the checkout's `dev-small` native
-runtime into `bin/native` and prepends it to `PATH` automatically; set
-`MEKUGI_NATIVE_RUNTIME_DIR` to test a different pre-staged directory):
+Both browser checks build the WebUI automatically. They require Playwright
+with Chromium. On Linux, the browser installer accepts `--with-deps` if
+system browser libraries are missing.
 
-```bash
-just webui
-just test-browser
-```
+- `just test-browser-renders` checks renders without a native runtime.
+- `just test-browser` also checks browser and terminal behavior. It stages
+  the checkout's `dev-small` native runtime in `bin/native` and prepends it
+  to `PATH`. Set `MEKUGI_NATIVE_RUNTIME_DIR` to use a pre-staged runtime.
 
-On Linux, the browser installer accepts `--with-deps` if system browser
-libraries are missing.
-
-`just test-browser-renders` only needs the built assets and Playwright with
-Chromium; WebUI-only CI uses it without building the native runtime.
+Release CI reuses the browser assets it built for the packaged binary.
 
 Both recipes require a top-level `PASS` from every selected test, rejecting
 skips and unmatched selectors even when Go exits successfully.

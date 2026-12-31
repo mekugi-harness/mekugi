@@ -351,6 +351,24 @@ func TestJustTestBrowserRuntimeStaging(t *testing.T) {
 	buildLog := filepath.Join(t.TempDir(), "build.log")
 	pathLog := filepath.Join(t.TempDir(), "path.log")
 
+	const index = "mekugi-webui/dist/app/index.html"
+	writeWorkspaceSource(t, "mekugi-webui/app/package.json", "{}\n")
+	bunStub := filepath.Join(bin, "bun")
+	writeWorkspaceSource(t, bunStub, `#!/bin/sh
+set -eu
+case "$*" in
+install*) ;;
+"run --silent build --config vite.embed.ts")
+    mkdir -p ../dist/app
+    echo built > ../dist/app/index.html
+    ;;
+*) exit 1 ;;
+esac
+`)
+	if err := os.Chmod(bunStub, 0700); err != nil {
+		t.Fatal(err)
+	}
+
 	pythonStub := filepath.Join(bin, "python3")
 	writeWorkspaceSource(t, pythonStub, `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_BUILD_LOG"
@@ -370,6 +388,7 @@ printf 'staged\n' > bin/native/mekugi-app-server
 	writeWorkspaceSource(t, goWrapper, `#!/bin/sh
 case "$*" in
 *" -tags=codex_e2e "*)
+    test -s mekugi-webui/dist/app/index.html || exit 1
     printf '%s\n' "$PATH" >> "$FAKE_PATH_LOG"
     while [ "$#" -gt 1 ] && [ "$1" != -run ]; do
         shift
@@ -394,6 +413,32 @@ exec "$FAKE_PREV_GO" "$@"
 	t.Setenv("FAKE_PATH_LOG", pathLog)
 	t.Setenv("FAKE_PREV_GO", realFakeGo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	t.Setenv("RTK", "")
+
+	t.Run("renders build assets without staging the native runtime", func(t *testing.T) {
+		t.Setenv("FAKE_PATH_LOG", filepath.Join(t.TempDir(), "renders.log"))
+		output, err := exec.Command("just", "test-browser-renders").CombinedOutput()
+		if err != nil {
+			t.Fatalf("test-browser-renders failed: %v\n%s", err, output)
+		}
+		if _, err := os.Stat(buildLog); !os.IsNotExist(err) {
+			t.Fatal("render checks must not build the native runtime")
+		}
+		if err := os.Remove(index); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("missing release bundle fails before launching browser tests", func(t *testing.T) {
+		output, err := exec.Command("just", "_test-browser-built").CombinedOutput()
+		if err == nil || !bytes.Contains(output, []byte("Missing built WebUI")) {
+			t.Fatalf("expected missing WebUI error, got %v\n%s", err, output)
+		}
+		if _, err := os.Stat(pathLog); !os.IsNotExist(err) {
+			t.Fatal("browser tests ran without assets")
+		}
+	})
 
 	t.Run("default stages dev-small runtime onto front of PATH", func(t *testing.T) {
 		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", "")
@@ -436,9 +481,13 @@ exec "$FAKE_PREV_GO" "$@"
 		}
 		writeWorkspaceSource(t, filepath.Join(preStaged, "mekugi-models.json"), "{}\n")
 		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", preStaged)
-		output, err := exec.Command("just", "test-browser").CombinedOutput()
+		writeWorkspaceSource(t, index, "packaged")
+		output, err := exec.Command("just", "_test-browser-built").CombinedOutput()
 		if err != nil {
 			t.Fatalf("test-browser with pre-staged runtime failed: %v\n%s", err, output)
+		}
+		if got, err := os.ReadFile(index); err != nil || string(got) != "packaged" {
+			t.Fatalf("expected packaged WebUI, got %q, %v", got, err)
 		}
 		if _, err := os.Stat(buildLog); !os.IsNotExist(err) {
 			t.Fatalf("expected runtime/build.py to be skipped when MEKUGI_NATIVE_RUNTIME_DIR is set")
