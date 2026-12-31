@@ -2892,7 +2892,7 @@ async fn prediction_fork_inherits_parent_context() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let requests = super::reasoning_effort_override::prediction_fork_requests().await?;
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
-        "A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium matches except for the fork's deferred tools and session directory.",
+        "A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium matches except for the fork's title tool removal and session directory.",
         &requests,
         &ContextSnapshotOptions::default().include_request_settings(),
     ));

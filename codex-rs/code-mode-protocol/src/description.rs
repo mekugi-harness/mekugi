@@ -429,14 +429,6 @@ pub fn build_exec_tool_description_and_definitions(
 
         for tool in enabled_tools {
             let name = tool.name.as_str();
-            let nested_description = if matches!(
-                name,
-                "schedule_wakeup" | "request_user_input_async" | "send_message_to_user_async"
-            ) {
-                tool.description.clone()
-            } else {
-                render_code_mode_sample_for_definition(tool)
-            };
             let namespace_description = tool
                 .tool_name
                 .namespace
@@ -473,14 +465,25 @@ pub fn build_exec_tool_description_and_definitions(
             current_namespace = next_namespace;
 
             let global_name = normalize_code_mode_identifier(name);
+            let heading = || render_tool_heading(&global_name, name);
+            let (heading, nested_description) = match name {
+                "title" if tool.tool_name.is_default_namespace() => {
+                    let signature = render_code_mode_signature(tool);
+                    (
+                        format!("### `tools.{}`", signature.trim_end_matches(';')),
+                        tool.description.clone(),
+                    )
+                }
+                "schedule_wakeup" | "request_user_input_async" | "send_message_to_user_async" => {
+                    (heading(), tool.description.clone())
+                }
+                _ => (heading(), render_code_mode_sample_for_definition(tool)),
+            };
             let nested_description = nested_description.trim();
             let description = if nested_description.is_empty() {
-                render_tool_heading(&global_name, name)
+                heading
             } else {
-                format!(
-                    "{}\n{nested_description}",
-                    render_tool_heading(&global_name, name)
-                )
+                format!("{heading}\n{nested_description}")
             };
             if incremental_exec_enabled {
                 entries.push(ExecDefinition {
