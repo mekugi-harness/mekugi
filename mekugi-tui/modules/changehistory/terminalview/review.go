@@ -94,7 +94,7 @@ func (r *Renderer) Render(ctx context.Context, theme diffrender.Theme, files []p
 			count++
 		}
 	}
-	return r.renderFiles(ctx, theme, files, workspace, width, 0, count)
+	return r.renderFiles(ctx, theme, files, workspace, width, 0, count, nil)
 }
 
 type sectionError struct {
@@ -102,7 +102,7 @@ type sectionError struct {
 	error
 }
 
-func (r *Renderer) renderFiles(ctx context.Context, theme diffrender.Theme, files []presentation.File, workspace string, width, fileNumber, fileCount int) (out Render, err error) {
+func (r *Renderer) renderFiles(ctx context.Context, theme diffrender.Theme, files []presentation.File, workspace string, width, fileNumber, fileCount int, collapsed func(presentation.File) bool) (out Render, err error) {
 	section := 0
 	defer func() {
 		if err != nil {
@@ -162,6 +162,9 @@ func (r *Renderer) renderFiles(ctx context.Context, theme diffrender.Theme, file
 		if action != "" {
 			suffix = " · " + action
 		}
+		if file.Generated {
+			suffix += " · generated"
+		}
 		counts := render.Counts[i]
 		statsWidth := len(fmt.Sprintf(" +%d -%d", counts.Added, counts.Removed))
 		if incomplete {
@@ -181,6 +184,13 @@ func (r *Renderer) renderFiles(ctx context.Context, theme diffrender.Theme, file
 			if err := appendLine(pathterminal.Truncate(textsanitize.Safe(pathLabel, false), width-3), file.Highlighted, true); err != nil {
 				return Render{}, err
 			}
+		}
+		if collapsed != nil && collapsed(file) {
+			hint := diffrender.Subtle + "   Generated file collapsed (Enter to expand)" + diffrender.SubtleReset
+			if err := appendLine(hint, file.Highlighted, false); err != nil {
+				return Render{}, err
+			}
+			continue
 		}
 		if line := r.provenance(file); line != "" {
 			if err := appendLine(line, file.Highlighted, false); err != nil {

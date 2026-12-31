@@ -3034,6 +3034,10 @@ pub struct ThreadChangeFileDiff {
     /// Filesystem scope of the change: "workspace", "external", or "ephemeral".
     #[serde(default)]
     pub scope: String,
+    /// True when Git attributes (`linguist-generated` or `mekugi-ignore`) mark
+    /// this workspace file as generated or ignored for diff review presentation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

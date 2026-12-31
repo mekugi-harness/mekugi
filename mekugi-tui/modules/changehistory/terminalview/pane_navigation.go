@@ -80,6 +80,7 @@ func (c *Pane) openNavEntry() {
 		n.EnsureVisible(c.navRows)
 		return
 	}
+	c.expandGenerated(entry.File)
 	c.view.Open(entry.File)
 	n.Focused = false
 	n.Filtering = false
@@ -142,6 +143,7 @@ func (c *Pane) openChange(change string, file int) {
 	if file < 0 || file >= len(c.view.Files) {
 		return
 	}
+	c.expandGenerated(file)
 	c.view.Open(file)
 	c.navigation.Changes.Target = presentation.ChangeTarget{Change: change, File: c.view.Files[file].Key()}
 	c.revealFile()
@@ -245,6 +247,7 @@ func (c *Pane) SelectFile(target string) bool {
 	c.navigation.Focused = false
 	c.navigation.Filtering = false
 	c.navigation.Query = ""
+	c.expandGenerated(index)
 	c.view.Open(index)
 	c.revealFile()
 	c.dirty = true

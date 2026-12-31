@@ -85,7 +85,7 @@
   const anyOpen = $derived(
     grouped
       ? turns.some((turn, index) => isOpen(turn.turnId, index))
-      : files.some((file) => toggled[file.key] ?? true),
+      : files.some((file) => toggled[file.key] ?? !file.generated),
   );
   function setAllOpen(open: boolean) {
     if (grouped) expanded = Object.fromEntries(turns.map((turn) => [turn.turnId, open]));

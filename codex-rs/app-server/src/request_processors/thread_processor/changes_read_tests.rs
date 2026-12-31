@@ -25,7 +25,7 @@ fn read_changes(
     workspace: Option<String>,
     member_scope: Option<String>,
     params: ThreadChangesReadParams,
-    cursor: Option<(u64, usize, usize)>,
+    cursor: Option<super::ParsedCursor>,
 ) -> Result<super::ThreadChangesReadResponse, super::JSONRPCErrorError> {
     super::read_changes(
         &Default::default(),
@@ -220,8 +220,8 @@ fn catalog_and_selected_patch_do_not_open_unrelated_blobs() {
         .map(parse_cursor)
         .transpose()
         .expect("parse catalog cursor");
-    let next =
-        read_changes(dir.clone(), None, None, request.clone(), cursor).expect("catalog continues");
+    let next = read_changes(dir.clone(), None, None, request.clone(), cursor.clone())
+        .expect("catalog continues");
     let other = &next.files[0];
     assert_eq!(next.changes[0].paths, ["b.txt"]);
     assert_eq!((other.additions, other.deletions), (-1, -1));
@@ -1108,4 +1108,261 @@ fn turn_review_keeps_corrections_and_late_delegate_captures_separate() {
             .files
             .is_empty()
     );
+}
+
+#[test]
+fn gitattributes_marks_generated_and_sorts_last() {
+    let temp = TempDir::new().expect("temp dir");
+    let dir = temp.path().join("store");
+    let root = temp.path().join("workspace");
+    let external = temp.path().join("external");
+    std::fs::create_dir_all(&root).expect("create workspace");
+    std::fs::create_dir_all(&external).expect("create external");
+    gix::init(&root).expect("init git repo");
+    std::fs::write(
+        root.join(".gitattributes"),
+        "*.snap linguist-generated\nignored.json mekugi-ignore\n",
+    )
+    .expect("write .gitattributes");
+
+    let store = ChangeHistoryStore::create(&dir).expect("create store");
+    let mut call = 0usize;
+    let mut save = |rel: &str, abs: std::path::PathBuf, scope: ChangeScope| {
+        call += 1;
+        store
+            .record_change(
+                ChangeRecordInput {
+                    id: format!("c{call}"),
+                    thread_id: "main".into(),
+                    author: ChangeAuthor::Main,
+                    source_kind: ChangeSourceKind::AgentFs,
+                    turn_id: "t1".into(),
+                    call_id: format!("call-{call}"),
+                    workspace_root: root.clone(),
+                    created_at: 100 + call as i64,
+                    incomplete: None,
+                },
+                vec![FileEvidence {
+                    rel_path: rel.into(),
+                    abs_path: abs,
+                    kind: FileChangeKind::Modify,
+                    moved_from: None,
+                    before: FileSnapshot::Present(b"old\n".to_vec()),
+                    after: FileSnapshot::Present(b"new\n".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope,
+                }],
+            )
+            .expect("record change")
+    };
+
+    // Earlier normal file, then newer generated/ignored files, then an external file
+    // whose name matches *.snap (must NOT be marked generated because scope != Workspace).
+    save(
+        "src/app.rs",
+        root.join("src/app.rs"),
+        ChangeScope::Workspace,
+    );
+    save(
+        "tests/out.snap",
+        root.join("tests/out.snap"),
+        ChangeScope::Workspace,
+    );
+    save(
+        "ignored.json",
+        root.join("ignored.json"),
+        ChangeScope::Workspace,
+    );
+    save(
+        "outside.snap",
+        external.join("outside.snap"),
+        ChangeScope::External,
+    );
+
+    let request = |options| {
+        super::read_changes(
+            &Default::default(),
+            dir.clone(),
+            Some(root.display().to_string()),
+            None,
+            serde_json::from_value(options).expect("parse params"),
+            None,
+            Vec::new(),
+        )
+        .expect("read changes")
+    };
+
+    // Composed view sorts normal/external files before generated/ignored files.
+    let composed = request(serde_json::json!({
+        "threadId": "main",
+        "includeExternal": true,
+    }));
+    let summary: Vec<(&str, bool)> = composed
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.generated))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("outside.snap", false),
+            ("src/app.rs", false),
+            ("ignored.json", true),
+            ("tests/out.snap", true),
+        ]
+    );
+
+    // Catalog mode tags generated files without dropping them.
+    let catalog = request(serde_json::json!({
+        "threadId": "main",
+        "catalogOnly": true,
+        "perCapture": true,
+        "includeExternal": true,
+    }));
+    let catalog_flags: std::collections::HashMap<&str, bool> = catalog
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.generated))
+        .collect();
+    assert_eq!(catalog_flags.get("src/app.rs"), Some(&false));
+    assert_eq!(catalog_flags.get("outside.snap"), Some(&false));
+    assert_eq!(catalog_flags.get("tests/out.snap"), Some(&true));
+    assert_eq!(catalog_flags.get("ignored.json"), Some(&true));
+}
+
+#[test]
+fn non_git_workspace_skips_gitattributes() {
+    let temp = TempDir::new().expect("temp dir");
+    let dir = temp.path().join("store");
+    let root = temp.path().join("plain-dir");
+    std::fs::create_dir_all(&root).expect("create dir");
+    std::fs::write(root.join(".gitattributes"), "*.snap linguist-generated\n")
+        .expect("write .gitattributes");
+
+    let store = ChangeHistoryStore::create(&dir).expect("create store");
+    store
+        .record_change(
+            ChangeRecordInput {
+                id: "c1".into(),
+                thread_id: "main".into(),
+                author: ChangeAuthor::Main,
+                source_kind: ChangeSourceKind::AgentFs,
+                turn_id: "t1".into(),
+                call_id: "call-1".into(),
+                workspace_root: root.clone(),
+                created_at: 100,
+                incomplete: None,
+            },
+            vec![FileEvidence {
+                rel_path: "out.snap".into(),
+                abs_path: root.join("out.snap"),
+                kind: FileChangeKind::Modify,
+                moved_from: None,
+                before: FileSnapshot::Present(b"old\n".to_vec()),
+                after: FileSnapshot::Present(b"new\n".to_vec()),
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+        )
+        .expect("record change");
+
+    let response = super::read_changes(
+        &Default::default(),
+        dir,
+        Some(root.display().to_string()),
+        None,
+        serde_json::from_value(serde_json::json!({"threadId": "main"})).expect("parse params"),
+        None,
+        Vec::new(),
+    )
+    .expect("read changes");
+    assert_eq!(response.files.len(), 1);
+    assert!(!response.files[0].generated);
+}
+
+#[test]
+fn composed_pagination_stays_stable_across_live_gitattributes_edits() {
+    let temp = TempDir::new().expect("temp dir");
+    let dir = temp.path().join("store");
+    let root = temp.path().join("workspace");
+    std::fs::create_dir_all(&root).expect("create workspace");
+    gix::init(&root).expect("init git repo");
+    std::fs::write(root.join(".gitattributes"), "c.snap linguist-generated\n")
+        .expect("write .gitattributes");
+
+    let store = ChangeHistoryStore::create(&dir).expect("create store");
+    for (idx, rel) in ["a.rs", "b.rs", "c.snap"].into_iter().enumerate() {
+        store
+            .record_change(
+                ChangeRecordInput {
+                    id: format!("c{}", idx + 1),
+                    thread_id: "main".into(),
+                    author: ChangeAuthor::Main,
+                    source_kind: ChangeSourceKind::AgentFs,
+                    turn_id: "t1".into(),
+                    call_id: format!("call-{}", idx + 1),
+                    workspace_root: root.clone(),
+                    created_at: 100 + idx as i64,
+                    incomplete: None,
+                },
+                vec![FileEvidence {
+                    rel_path: rel.into(),
+                    abs_path: root.join(rel),
+                    kind: FileChangeKind::Modify,
+                    moved_from: None,
+                    before: FileSnapshot::Present(b"old\n".to_vec()),
+                    after: FileSnapshot::Present(b"new\n".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+            )
+            .expect("record change");
+    }
+
+    let page1 = read_changes(
+        dir.clone(),
+        Some(root.display().to_string()),
+        None,
+        serde_json::from_value(serde_json::json!({"threadId": "main", "limit": 1})).unwrap(),
+        None,
+    )
+    .expect("page 1");
+    assert_eq!(page1.files.len(), 1);
+    assert_eq!(page1.files[0].path, "b.rs");
+
+    // Flip b.rs to generated and c.snap to normal between pages.
+    std::fs::write(root.join(".gitattributes"), "b.rs linguist-generated\n")
+        .expect("rewrite .gitattributes");
+
+    // Each continuation starts with a cold processor; cursor carries the frozen partition.
+    let mut seen = vec![page1.files[0].path.clone()];
+    let mut cursor = page1
+        .next_cursor
+        .as_deref()
+        .map(parse_cursor)
+        .transpose()
+        .unwrap();
+    while let Some(next) = cursor {
+        let page = read_changes(
+            dir.clone(),
+            Some(root.display().to_string()),
+            None,
+            serde_json::from_value(serde_json::json!({"threadId": "main", "limit": 1})).unwrap(),
+            Some(next),
+        )
+        .expect("next page");
+        for file in page.files {
+            seen.push(file.path);
+        }
+        cursor = page
+            .next_cursor
+            .as_deref()
+            .map(parse_cursor)
+            .transpose()
+            .unwrap();
+    }
+    assert_eq!(seen, vec!["b.rs", "a.rs", "c.snap"]);
+    // Malformed partition cursors are rejected instead of falling back to live attributes.
+    assert!(parse_cursor("3:1:g2:AAAA").is_err());
+    assert!(parse_cursor("3:1:g1:Ag").is_err());
 }

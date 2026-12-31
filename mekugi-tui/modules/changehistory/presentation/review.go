@@ -17,6 +17,7 @@ type File struct {
 	// Status is derived once from composed regions and travels with the publication.
 	Status      diffmodel.Status
 	Highlighted bool
+	Generated   bool
 	// Origins are the shown changes a visible file composes, in capture
 	// order. Baseline counts changes a caller filter folded into its base.
 	Origins  []Origin
@@ -67,6 +68,7 @@ func (patch FilePatch) Resolve(member, visible File, caller string) File {
 type Chunk struct {
 	Catalog      CatalogState
 	Deferred     bool
+	Generated    bool
 	Key, Status  string
 	Stream       string
 	Workspace    string // The capturing workspace; empty when unknown.
@@ -164,6 +166,12 @@ func (v *View) Merge(files []File) {
 		}
 	}
 	slices.SortStableFunc(next, func(a, b File) int {
+		if a.Generated != b.Generated {
+			if a.Generated {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Compare(cmp.Or(fileOrder[a.Key()], len(fileOrder)+1), cmp.Or(fileOrder[b.Key()], len(fileOrder)+1))
 	})
 	// A refresh may observe several captures without proving their execution order.
@@ -235,7 +243,7 @@ func (v *View) RefreshVisible() {
 
 // Compose folds ordered captures without retaining their patch bodies.
 func (file File) Compose(caller string, captures iter.Seq[Chunk]) (File, error) {
-	visible := File{id: file.Key(), Path: file.Path}
+	visible := File{id: file.Key(), Path: file.Path, Generated: file.Generated}
 	filter := View{Caller: caller}
 	var composition diffmodel.ReviewComposition
 
@@ -325,7 +333,7 @@ func (visible *File) finish() {
 // returns to the same identity and path. Filtered interleavings need the
 // actual patches to distinguish a caller's edits from its baseline.
 func catalogFile(file File, caller string) File {
-	visible := File{id: file.Key(), Path: file.Path, countsValid: true, netCounts: diffmodel.Counts{Added: -1, Removed: -1}}
+	visible := File{id: file.Key(), Path: file.Path, Generated: file.Generated, countsValid: true, netCounts: diffmodel.Counts{Added: -1, Removed: -1}}
 	chunks := slices.Clone(file.Chunks)
 	slices.SortStableFunc(chunks, func(a, b Chunk) int { return cmp.Compare(a.CaptureOrder, b.CaptureOrder) })
 	first, last := chunks[0], chunks[len(chunks)-1]
@@ -439,6 +447,16 @@ func GroupCaptures(captures []Chunk) []File {
 			file.Chunks = append(file.Chunks, captures[at])
 		}
 		file.id = file.Chunks[0].Key
+		file.Generated = file.Chunks[len(file.Chunks)-1].Generated
 	}
+	slices.SortStableFunc(files, func(a, b File) int {
+		if a.Generated != b.Generated {
+			if a.Generated {
+				return 1
+			}
+			return -1
+		}
+		return 0
+	})
 	return files
 }

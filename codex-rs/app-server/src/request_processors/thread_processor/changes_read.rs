@@ -5,6 +5,8 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
+use base64::Engine as _;
+
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ThreadChangeCallerCounts;
@@ -17,6 +19,7 @@ use codex_app_server_protocol::ThreadChangesReadResponse;
 use codex_change_history::ChangeAuthor;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeRecord;
+use codex_change_history::ChangeScope;
 use codex_change_history::ComposedFileDiff;
 use codex_change_history::CoverageStatus;
 use codex_change_history::FileChangeKind;
@@ -29,6 +32,7 @@ use codex_change_history::captured_file_stats;
 use codex_change_history::compose_diff;
 use codex_change_history::compose_endpoint_diff;
 use codex_change_history::compose_selected_diff;
+use codex_git_utils::DiffAttributeMatcher;
 use codex_protocol::ThreadId;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::ReviewTurn;
@@ -126,18 +130,90 @@ impl ThreadRequestProcessor {
     }
 }
 
-fn parse_cursor(value: &str) -> Result<(u64, usize, usize), JSONRPCErrorError> {
-    let Some((sequence, offset)) = value.split_once(':') else {
-        return Err(invalid_request("invalid captured edit cursor"));
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedCursor {
+    sequence: u64,
+    offset: usize,
+    patch_offset: usize,
+    generated_bits: Option<(String, Vec<bool>)>,
+}
+
+const MAX_GENERATED_CURSOR_FILES: usize = 65_536;
+
+fn parse_cursor(value: &str) -> Result<ParsedCursor, JSONRPCErrorError> {
+    let invalid = || invalid_request("invalid captured edit cursor");
+    let Some((sequence, rest)) = value.split_once(':') else {
+        return Err(invalid());
     };
-    let (offset, patch) = offset.split_once(':').unwrap_or((offset, "0"));
-    sequence
-        .parse()
-        .ok()
-        .zip(offset.parse().ok())
-        .zip(patch.parse().ok())
-        .map(|((sequence, offset), patch)| (sequence, offset, patch))
-        .ok_or_else(|| invalid_request("invalid captured edit cursor"))
+    let sequence = sequence.parse().map_err(|_| invalid())?;
+    let (offset_str, tail) = match rest.split_once(':') {
+        Some((offset, tail)) => (offset, Some(tail)),
+        None => (rest, None),
+    };
+    let offset = offset_str.parse().map_err(|_| invalid())?;
+    match tail {
+        None => Ok(ParsedCursor {
+            sequence,
+            offset,
+            patch_offset: 0,
+            generated_bits: None,
+        }),
+        Some(tail) if tail.starts_with('g') => {
+            let generated_bits = decode_generated_bits(tail).ok_or_else(invalid)?;
+            Ok(ParsedCursor {
+                sequence,
+                offset,
+                patch_offset: 0,
+                generated_bits: Some((tail.to_string(), generated_bits)),
+            })
+        }
+        Some(patch) => Ok(ParsedCursor {
+            sequence,
+            offset,
+            patch_offset: patch.parse().map_err(|_| invalid())?,
+            generated_bits: None,
+        }),
+    }
+}
+
+fn encode_generated_bits(flags: &[bool]) -> String {
+    let mut bytes = vec![0u8; flags.len().div_ceil(8)];
+    for (idx, &flag) in flags.iter().enumerate() {
+        if flag {
+            bytes[idx / 8] |= 1u8 << (idx % 8);
+        }
+    }
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    format!("g{}:{encoded}", flags.len())
+}
+
+fn decode_generated_bits(tail: &str) -> Option<Vec<bool>> {
+    let (count_str, encoded) = tail.strip_prefix('g')?.split_once(':')?;
+    let count: usize = count_str.parse().ok()?;
+    if count > MAX_GENERATED_CURSOR_FILES {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded)
+        .ok()?;
+    if bytes.len() != count.div_ceil(8) {
+        return None;
+    }
+    if let Some(&last) = bytes.last() {
+        let used = count % 8;
+        if used != 0 && (last >> used) != 0 {
+            return None;
+        }
+    }
+    let mut flags = Vec::with_capacity(count);
+    for idx in 0..count {
+        flags.push((bytes[idx / 8] & (1u8 << (idx % 8))) != 0);
+    }
+    Some(flags)
+}
+
+fn format_composed_cursor(sequence: u64, offset: usize, partition: &str) -> String {
+    format!("{sequence}:{offset}:{partition}")
 }
 
 fn read_changes(
@@ -146,7 +222,7 @@ fn read_changes(
     workspace: Option<String>,
     member_scope: Option<String>,
     params: ThreadChangesReadParams,
-    cursor: Option<(u64, usize, usize)>,
+    cursor: Option<ParsedCursor>,
     turns: Vec<ReviewTurn>,
 ) -> Result<ThreadChangesReadResponse, JSONRPCErrorError> {
     if params.catalog_only && !params.per_capture {
@@ -195,8 +271,20 @@ fn read_changes(
     }
     let store = ChangeHistoryStore::open_existing(&dir).map_err(read_error)?;
     let entries = store.list_entries().map_err(read_error)?;
-    let (sequence, offset, patch_offset) =
-        cursor.unwrap_or_else(|| (entries.last().map_or(0, |entry| entry.sequence), 0, 0));
+    let is_first_page = cursor.is_none();
+    let parsed_cursor = cursor.unwrap_or_else(|| ParsedCursor {
+        sequence: entries.last().map_or(0, |entry| entry.sequence),
+        offset: 0,
+        patch_offset: 0,
+        generated_bits: None,
+    });
+    let sequence = parsed_cursor.sequence;
+    let offset = parsed_cursor.offset;
+    let patch_offset = parsed_cursor.patch_offset;
+    let (reused_partition, cursor_generated) = match parsed_cursor.generated_bits {
+        Some((encoded, bits)) => (Some(encoded), Some(bits)),
+        None => (None, None),
+    };
     let receipt_ids = params
         .receipt_item_ids
         .as_ref()
@@ -213,7 +301,9 @@ fn read_changes(
     } else {
         params.limit.filter(|_| params.per_capture)
     };
-    if patch_offset != 0 && (mode != CapturePageMode::Patches || capture_page.is_none()) {
+    if (patch_offset != 0 && (mode != CapturePageMode::Patches || capture_page.is_none()))
+        || (cursor_generated.is_some() && capture_page.is_some())
+    {
         return Err(invalid_request("invalid captured edit cursor"));
     }
     let include_external = params
@@ -286,7 +376,7 @@ fn read_changes(
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
     response.incomplete = records.iter().any(|r| r.incomplete.is_some());
-    if params.include_turns && cursor.is_none() {
+    if params.include_turns && is_first_page {
         response.turns = review_groups(
             &response.thread_id,
             turns,
@@ -307,6 +397,7 @@ fn read_changes(
         response.callers = caller_counts(&mut query, records)?;
         return Ok(response);
     }
+    let mut attrs = WorkspaceAttributeCache::default();
     if let Some(limit) = capture_page {
         if selected_paths.is_none() || params.catalog_only {
             records.reverse();
@@ -318,19 +409,46 @@ fn read_changes(
             (sequence, offset, patch_offset),
             limit.clamp(1, if params.catalog_only { 4096 } else { 100 }) as usize,
             mode,
+            &mut attrs,
         )?;
         return Ok(response);
     }
     let separate = params.per_capture || params.caller_thread_id.is_some();
-    let mut composed = Vec::new();
+    let fallback_workspace = response.workspace.as_deref().map(Path::new);
+    let mut pre_partition_flags: Vec<bool> = Vec::new();
+    let mut composed: Vec<(ComposedFileDiff, bool)> = Vec::new();
     if separate {
+        let mut ordered: Vec<(ComposedFileDiff, &Path)> = Vec::new();
         for record in records.iter().rev() {
             let effects =
                 compose_diff(&store, std::slice::from_ref(record), &[]).map_err(read_error)?;
-            composed.extend(effects);
+            let root = record.metadata.workspace_root.as_path();
+            ordered.extend(effects.into_iter().map(|diff| (diff, root)));
+        }
+        if let Some(flags) = cursor_generated {
+            if flags.len() != ordered.len() {
+                return Err(invalid_request("invalid captured edit cursor"));
+            }
+            pre_partition_flags = flags;
+            composed = ordered
+                .into_iter()
+                .zip(pre_partition_flags.iter().copied())
+                .map(|((diff, _), generated)| (diff, generated))
+                .collect();
+        } else {
+            pre_partition_flags.reserve(ordered.len());
+            for (diff, root) in ordered {
+                let generated =
+                    attrs.is_generated(diff.stats.scope, Some(root), &diff.stats.abs_path);
+                pre_partition_flags.push(generated);
+                composed.push((diff, generated));
+            }
+        }
+        if !params.per_capture {
+            composed.sort_by_key(|(_, generated)| *generated);
         }
     } else {
-        composed = if selected_paths.is_some() {
+        let diffs = if selected_paths.is_some() {
             compose_endpoint_diff(&store, &records)
         } else if selected.is_some() {
             compose_selected_diff(&store, &records)
@@ -338,54 +456,106 @@ fn read_changes(
             compose_diff(&store, &records, &[])
         }
         .map_err(read_error)?;
-        let sequence_by_id: BTreeMap<_, _> = records
+        let record_meta: HashMap<_, _> = records
             .iter()
-            .map(|record| (&record.id, record.sequence))
+            .map(|record| {
+                (
+                    record.id.as_str(),
+                    (record.sequence, record.metadata.workspace_root.as_path()),
+                )
+            })
             .collect();
-        composed.sort_by_cached_key(|file| {
-            std::cmp::Reverse(
-                file.stats
+        // Cache each file's sequence and workspace once, then sort into a
+        // deterministic pre-partition order so bitset positions map 1:1.
+        let mut indexed: Vec<_> = diffs
+            .into_iter()
+            .map(|diff| {
+                let meta = diff
+                    .stats
                     .change_ids
                     .last()
-                    .and_then(|id| sequence_by_id.get(id)),
-            )
+                    .and_then(|id| record_meta.get(id.as_str()).copied());
+                (diff, meta.map(|(seq, _)| seq), meta.map(|(_, root)| root))
+            })
+            .collect();
+        indexed.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.stats.abs_path.cmp(&b.0.stats.abs_path))
         });
+        if let Some(flags) = cursor_generated {
+            if flags.len() != indexed.len() {
+                return Err(invalid_request("invalid captured edit cursor"));
+            }
+            pre_partition_flags = flags;
+            composed = indexed
+                .into_iter()
+                .zip(pre_partition_flags.iter().copied())
+                .map(|((diff, _, _), generated)| (diff, generated))
+                .collect();
+        } else {
+            pre_partition_flags.reserve(indexed.len());
+            composed = indexed
+                .into_iter()
+                .map(|(diff, _, root)| {
+                    let workspace_root = root.or(fallback_workspace);
+                    let generated =
+                        attrs.is_generated(diff.stats.scope, workspace_root, &diff.stats.abs_path);
+                    pre_partition_flags.push(generated);
+                    (diff, generated)
+                })
+                .collect();
+        }
+        composed.sort_by_key(|(_, generated)| *generated);
     }
     response.file_count = composed.len() as u32;
-    if cursor.is_none() {
+    if is_first_page {
         let mut seen_paths = HashSet::new();
         response.file_paths = composed
             .iter()
-            .map(|diff| diff.stats.abs_path.display().to_string())
+            .map(|(diff, _)| diff.stats.abs_path.display().to_string())
             .filter(|path| seen_paths.insert(path.clone()))
             .collect();
     }
     response.total_additions = composed
         .iter()
-        .map(|diff| diff.stats.additions as i64)
+        .map(|(diff, _)| diff.stats.additions as i64)
         .sum();
     response.total_deletions = composed
         .iter()
-        .map(|diff| diff.stats.deletions as i64)
+        .map(|(diff, _)| diff.stats.deletions as i64)
         .sum();
     response.incomplete |= composed
         .iter()
-        .any(|diff| !diff.stats.coverage_notes.is_empty());
-    // The upper sequence keeps later pages on the same append-only snapshot.
+        .any(|(diff, _)| !diff.stats.coverage_notes.is_empty());
+    // Freeze the generated partition in every composed continuation cursor so
+    // live .gitattributes edits cannot shift files across page boundaries.
     let limit = params
         .limit
         .map_or(usize::MAX, |limit| limit.clamp(1, 100) as usize);
     let end = offset.saturating_add(limit);
+    let partition_cursor = if params.limit.is_some() && composed.len() > 1 {
+        if composed.len() > MAX_GENERATED_CURSOR_FILES {
+            return Err(invalid_request(
+                "Saved Diff exceeds the paginated cursor limit",
+            ));
+        }
+        Some(reused_partition.unwrap_or_else(|| encode_generated_bits(&pre_partition_flags)))
+    } else {
+        None
+    };
     if end < composed.len() {
-        response.next_cursor = Some(format!("{sequence}:{end}"));
+        let partition = partition_cursor
+            .as_deref()
+            .ok_or_else(|| invalid_request("Saved Diff exceeds the paginated cursor limit"))?;
+        response.next_cursor = Some(format_composed_cursor(sequence, end, partition));
     }
     let mut page_ids = HashSet::new();
-    for diff in composed.into_iter().skip(offset).take(limit) {
+    for (diff, generated) in composed.into_iter().skip(offset).take(limit) {
         page_ids.extend(diff.stats.change_ids.iter().cloned());
-        response.files.push(wire_file(diff));
+        response.files.push(wire_file(diff, generated));
     }
-    let all_origins = params.limit.is_none() && cursor.is_none();
-    let caller_index = cursor.is_none()
+    let all_origins = params.limit.is_none() && is_first_page;
+    let caller_index = is_first_page
         && selected.is_none()
         && !separate
         && params.item_id.is_none()
@@ -402,7 +572,7 @@ fn read_changes(
         response.callers = caller_counts(&mut line_counts.query(&store), records)?;
     }
     if params.limit.is_some() {
-        bound_review_page(&mut response, sequence, offset)?;
+        bound_review_page(&mut response, sequence, offset, partition_cursor.as_deref())?;
     } else if serde_json::to_writer(JsonBudget(MAX_RESPONSE_BYTES), &response).is_err() {
         return Err(invalid_request(
             "Saved Diff exceeds the response limit; request a smaller page or capture",
@@ -415,6 +585,7 @@ fn bound_review_page(
     response: &mut ThreadChangesReadResponse,
     sequence: u64,
     offset: usize,
+    partition_cursor: Option<&str>,
 ) -> Result<(), JSONRPCErrorError> {
     let files = std::mem::take(&mut response.files);
     let origins = std::mem::take(&mut response.changes);
@@ -427,7 +598,12 @@ fn bound_review_page(
     let metadata_error = || invalid_request("Saved Diff metadata exceeds the response limit");
     // Account for the summary once, then each file and each distinct origin
     // that would be added. Leave room for a replacement cursor and the envelope.
-    let mut budget = JsonBudget(MAX_RESPONSE_BYTES - 1024);
+    let cursor_reserve = 1024 + partition_cursor.map_or(0, str::len);
+    let mut budget = JsonBudget(
+        MAX_RESPONSE_BYTES
+            .checked_sub(cursor_reserve)
+            .ok_or_else(metadata_error)?,
+    );
     serde_json::to_writer(&mut budget, &*response).map_err(|_| metadata_error())?;
     for (index, mut file) in files.into_iter().enumerate() {
         let added: Vec<_> = file
@@ -440,7 +616,9 @@ fn bound_review_page(
         let mut remaining = budget;
         if serde_json::to_writer(&mut remaining, &(&file, &new_origins)).is_err() {
             if !response.files.is_empty() {
-                response.next_cursor = Some(format!("{sequence}:{}", offset + index));
+                let partition = partition_cursor.ok_or_else(metadata_error)?;
+                response.next_cursor =
+                    Some(format_composed_cursor(sequence, offset + index, partition));
                 break;
             }
             // A patch that cannot fit on its own must not block the rest of
@@ -464,7 +642,36 @@ fn bound_review_page(
     Ok(())
 }
 
-fn wire_file(diff: ComposedFileDiff) -> ThreadChangeFileDiff {
+#[derive(Default)]
+struct WorkspaceAttributeCache {
+    matchers: HashMap<PathBuf, Option<DiffAttributeMatcher>>,
+}
+
+impl WorkspaceAttributeCache {
+    fn is_generated(
+        &mut self,
+        scope: ChangeScope,
+        workspace_root: Option<&Path>,
+        abs_path: &Path,
+    ) -> bool {
+        if scope != ChangeScope::Workspace {
+            return false;
+        }
+        let Some(root) = workspace_root else {
+            return false;
+        };
+        if !self.matchers.contains_key(root) {
+            self.matchers
+                .insert(root.to_path_buf(), DiffAttributeMatcher::open(root));
+        }
+        self.matchers
+            .get_mut(root)
+            .and_then(Option::as_mut)
+            .is_some_and(|matcher| matcher.is_generated_or_ignored(abs_path))
+    }
+}
+
+fn wire_file(diff: ComposedFileDiff, generated: bool) -> ThreadChangeFileDiff {
     let stats = diff.stats;
     ThreadChangeFileDiff {
         catalog_state: None,
@@ -483,6 +690,7 @@ fn wire_file(diff: ComposedFileDiff) -> ThreadChangeFileDiff {
         is_binary: stats.is_binary,
         coverage_notes: stats.coverage_notes,
         scope: stats.scope.as_str().to_string(),
+        generated,
     }
 }
 
@@ -548,6 +756,7 @@ fn capture_metadata(
     record: &ChangeRecord,
     files: &[&FileEvidence],
     mode: &CapturePageMode,
+    generated: bool,
 ) -> ThreadChangeFileDiff {
     let first = files[0];
     let coverage_notes = files
@@ -585,6 +794,7 @@ fn capture_metadata(
         is_binary: files.iter().any(|file| file.is_binary()),
         coverage_notes,
         scope: first.scope.as_str().to_string(),
+        generated,
     }
 }
 
@@ -595,6 +805,7 @@ fn read_capture_page(
     cursor: (u64, usize, usize),
     limit: usize,
     mode: CapturePageMode,
+    attrs: &mut WorkspaceAttributeCache,
 ) -> Result<(), JSONRPCErrorError> {
     let (sequence, offset, patch_offset) = cursor;
     let captured_files: Vec<_> = records
@@ -621,7 +832,12 @@ fn read_capture_page(
             .last()
             .filter(|previous| previous.change_id == record.id.as_str())
             .is_none();
-        let metadata = capture_metadata(record, &files, &mode);
+        let generated = attrs.is_generated(
+            files[0].scope,
+            Some(record.metadata.workspace_root.as_path()),
+            &files[0].abs_path,
+        );
+        let metadata = capture_metadata(record, &files, &mode, generated);
         let file_meta_reserve = json_encoded_len(&metadata)
             .unwrap_or(usize::MAX)
             .saturating_add(64);
@@ -682,10 +898,13 @@ fn read_capture_page(
                         internal_error(format!("could not read captured edits: {error}"))
                     })?
                     .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
-                let mut file = wire_file(ComposedFileDiff {
-                    stats,
-                    unified_diff: String::new(),
-                });
+                let mut file = wire_file(
+                    ComposedFileDiff {
+                        stats,
+                        unified_diff: String::new(),
+                    },
+                    generated,
+                );
                 if let [entry] = files.as_slice()
                     && file.coverage_notes.is_empty()
                     && record.incomplete.is_none()
@@ -707,7 +926,7 @@ fn read_capture_page(
                 )
                 .map_err(|error| internal_error(format!("could not read captured edits: {error}")))?
                 .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
-                (wire_file(diff), next)
+                (wire_file(diff, generated), next)
             }
         };
         if next_patch.is_some()

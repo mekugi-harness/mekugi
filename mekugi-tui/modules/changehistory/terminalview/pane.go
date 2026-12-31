@@ -27,6 +27,7 @@ type Pane struct {
 	catalog                          bool
 	loaded                           map[string]presentation.File
 	catalogCounts                    map[string]diffmodel.Counts
+	expandedGenerated                map[string]bool
 	windowSelection                  int
 	workspace                        string
 	coverage                         string
@@ -120,6 +121,7 @@ func (c *Pane) Reset() {
 	c.review, c.turn, c.followLatest = presentation.ReviewView{}, "", false
 	c.catalog, c.loaded, c.isolatedKey = false, nil, ""
 	clear(c.catalogCounts)
+	clear(c.expandedGenerated)
 	c.coverage = "CONNECTING"
 	c.view = View{Scroll: make(map[string]int)}
 	c.navigation = Navigation{Flat: c.navigation.Flat}
@@ -452,4 +454,38 @@ func (c *Pane) Hints() terminalui.Hints {
 		hints = append(terminalui.Hints{{"esc", "back", 0}}, hints...)
 	}
 	return hints
+}
+
+func (c *Pane) isCollapsed(file presentation.File) bool {
+	return file.Generated && !c.expandedGenerated[file.Key()]
+}
+
+func (c *Pane) expandGenerated(index int) {
+	if index < 0 || index >= len(c.view.Files) {
+		return
+	}
+	file := c.view.Files[index]
+	if !file.Generated || c.expandedGenerated[file.Key()] {
+		return
+	}
+	if c.expandedGenerated == nil {
+		c.expandedGenerated = make(map[string]bool)
+	}
+	c.expandedGenerated[file.Key()] = true
+	c.layoutDirty = true
+}
+
+func (c *Pane) toggleSelectedGenerated() {
+	if c.view.Selected < 0 || c.view.Selected >= len(c.view.Files) {
+		return
+	}
+	file := c.view.Files[c.view.Selected]
+	if !file.Generated {
+		return
+	}
+	if c.expandedGenerated == nil {
+		c.expandedGenerated = make(map[string]bool)
+	}
+	c.expandedGenerated[file.Key()] = !c.expandedGenerated[file.Key()]
+	c.layoutDirty = true
 }

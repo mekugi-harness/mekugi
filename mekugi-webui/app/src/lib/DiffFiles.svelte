@@ -49,12 +49,13 @@
     return match ? files.indexOf(match) : -1;
   });
 
-  // Every file starts expanded by default; an IntersectionObserver preloads
-  // diff views as the reader scrolls near them so large reviews stay snappy.
+  // Non-generated files start expanded; gitattributes-flagged generated files
+  // start collapsed at the bottom like GitHub PRs. An IntersectionObserver
+  // preloads diff views as the reader scrolls near them.
 
   let nearViewport = $state<Record<string, boolean>>({});
   let showHistory = $state<Record<string, boolean>>({});
-  const open = (file: ReviewedFile) => toggled[file.key] ?? true;
+  const open = (file: ReviewedFile) => toggled[file.key] ?? !file.generated;
   let observer: IntersectionObserver | undefined;
   const observedNodes = new Map<HTMLElement, string>();
   $effect(() => {
@@ -174,7 +175,7 @@
 {#if files.length}
   <ul class="grid grid-cols-1 gap-2">
     {#each files as file, index (file.key)}
-      {@const eager = index < 2}
+      {@const eager = !file.generated && index < 2}
       {@const isOpen = open(file)}
       {@const ready = eager || nearViewport[file.key]}
       {@const hasOrigins = Boolean(file.origins.length && readReview)}
@@ -210,6 +211,11 @@
               <span class="min-w-0 flex-1 truncate text-body"
                 ><Path path={workspacePath(file.path, workspace)} /></span
               >
+              {#if file.generated}
+                <span class="shrink-0 rounded-full bg-active px-2 py-0.5 text-label text-muted"
+                  >Generated</span
+                >
+              {/if}
               {@render diffStat(file.counts)}
             </button>
             {#if hasOrigins}

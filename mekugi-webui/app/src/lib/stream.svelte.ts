@@ -1691,6 +1691,7 @@ function changesToReview(
       key,
       path,
       status: file.status,
+      generated: file.generated || undefined,
       diff: changeFileReview(file),
       origins: fileOrigins,
       counts: { Added: file.additions, Removed: file.deletions },
