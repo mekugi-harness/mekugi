@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::McpBinding;
 use codex_mcp::McpServerExposure;
 use codex_mcp::ToolInfo as McpToolInfo;
@@ -227,9 +226,7 @@ fn append_mcp_tools(
 fn filter_non_codex_apps_mcp_tools_only(
     mcp_tools: &[McpToolInfo],
 ) -> impl Iterator<Item = &McpToolInfo> + '_ {
-    mcp_tools.iter().filter(|tool| {
-        tool.server_name() != CODEX_APPS_MCP_SERVER_NAME && tool_is_model_visible(tool)
-    })
+    mcp_tools.iter().filter(|tool| tool_is_model_visible(tool))
 }
 
 #[cfg(test)]

@@ -5,7 +5,6 @@ pub use crate::guardian::GuardianReviewSession;
 pub use crate::guardian::GuardianReviewState;
 pub use crate::guardian::PreparedGuardianContext;
 pub use crate::guardian::prepare_review_prewarm;
-pub use crate::mcp_tool_call::conversation_history::conversation_history_tools;
 
 /// Verify the user's internal-destination declaration against the frozen MCP
 /// registration. A server name or a tool's own metadata cannot establish trust.

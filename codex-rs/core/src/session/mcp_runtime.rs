@@ -10,7 +10,6 @@ use crate::mcp::McpRuntimeProjection;
 use codex_config::McpServerDisabledReason;
 use codex_config::McpServerTransportConfig;
 use codex_file_system::WindowsSandboxSelection;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::ElicitationReviewerHandle;
 use codex_mcp::McpServerKey;
 use codex_mcp::McpServerRegistration;
@@ -59,11 +58,6 @@ impl Session {
         advertised_tool: &ToolInfo,
     ) -> anyhow::Result<PreparedMcpCall> {
         self.refresh_mcp_if_dirty().await;
-        // Apps refreshes fetch tools outside the MCP runtime lock. Wait for any
-        // in-flight refresh before capturing the catalog for this call.
-        if advertised_tool.server_name() == CODEX_APPS_MCP_SERVER_NAME {
-            self.wait_for_apps_tool_refresh().await;
-        }
         self.services
             .mcp_runtime
             .prepare_call(advertised_tool)
@@ -176,7 +170,7 @@ impl Session {
                     }
                 };
                 for (name, mut server) in servers {
-                    if name == CODEX_APPS_MCP_SERVER_NAME || !server.is_local_environment() {
+                    if !server.is_local_environment() {
                         continue;
                     }
                     let McpServerTransportConfig::StreamableHttp {

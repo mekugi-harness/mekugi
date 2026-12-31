@@ -1,7 +1,4 @@
 use crate::PluginGitMode;
-use crate::app_mcp_routing::apply_app_mcp_routing_policy;
-use crate::app_mcp_routing::apps_route_available;
-use crate::app_mcp_routing::plugin_supports_apps;
 use crate::is_openai_curated_marketplace_name;
 use crate::manifest::ManifestCache;
 use crate::manifest::PluginManifest;
@@ -927,9 +924,6 @@ async fn load_plugin(
                 loaded_manifest.format,
             )
             .await;
-            if plugin_supports_apps(loaded_manifest.format, &loaded_plugin_id) {
-                loaded_plugin.apps = load_plugin_apps_from_manifest().await;
-            }
         }
         PluginLoadScope::HooksOnly => {}
     }
@@ -1125,13 +1119,7 @@ fn default_mcp_config_paths(plugin_root: &Path) -> Vec<AbsolutePathBuf> {
     paths
 }
 
-pub async fn load_plugin_apps(plugin_root: &Path, plugin_id: &PluginId) -> Vec<AppDeclaration> {
-    if let Some(loaded_manifest) = load_plugin_manifest_with_format(plugin_root) {
-        if !plugin_supports_apps(loaded_manifest.format, plugin_id) {
-            return Vec::new();
-        }
-        return load_plugin_apps_from_manifest().await;
-    }
+pub async fn load_plugin_apps(_plugin_root: &Path, _plugin_id: &PluginId) -> Vec<AppDeclaration> {
     Vec::new()
 }
 
@@ -1300,11 +1288,7 @@ pub(crate) async fn plugin_capability_summary_from_root(
     mcp_server_names.sort_unstable();
     mcp_server_names.dedup();
 
-    let app_declarations = if plugin_supports_apps(manifest_format, plugin_id) {
-        load_plugin_apps_from_manifest().await
-    } else {
-        Vec::new()
-    };
+    let app_declarations = Vec::new();
     let app_connector_ids = app_connector_ids_from_declarations(&app_declarations);
 
     Some(PluginCapabilitySummary {
@@ -1415,19 +1399,8 @@ async fn load_plugin_mcp_servers_with_policy(
     auth_mode: Option<AuthMode>,
     plugin_policy: Option<&HashMap<String, PluginMcpServerConfig>>,
 ) -> HashMap<String, McpServerConfig> {
-    let mut mcp_servers = load_declared_plugin_mcp_servers(plugin_root, plugin_policy).await;
-    if !apps_route_available(auth_mode) || mcp_servers.is_empty() {
-        return mcp_servers;
-    }
-
-    let mut app_declarations = load_plugin_apps(plugin_root, plugin_id).await;
-    apply_app_mcp_routing_policy(
-        &mut app_declarations,
-        &mut mcp_servers,
-        auth_mode,
-        /*plugin_active*/ true,
-    );
-    mcp_servers
+    let _ = (plugin_id, auth_mode);
+    load_declared_plugin_mcp_servers(plugin_root, plugin_policy).await
 }
 
 async fn load_declared_plugin_mcp_servers(

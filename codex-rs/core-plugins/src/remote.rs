@@ -2,7 +2,6 @@
 mod measurement_catalog;
 pub(crate) use measurement_catalog::fetch_measurement_reference_bundle;
 
-use crate::app_mcp_routing::apply_app_mcp_routing_policy;
 use crate::error_subtype::http_status_sub_error_type;
 use crate::http_client_selector::HttpClientSelector;
 use crate::loader::plugin_app_declarations_from_value;
@@ -1631,24 +1630,19 @@ fn app_declarations_from_remote_app_ids(app_ids: &[String]) -> Vec<AppDeclaratio
 
 fn effective_remote_plugin_apps_and_mcp_servers(
     release: &RemotePluginReleaseResponse,
-    auth: &CodexAuth,
+    _auth: &CodexAuth,
 ) -> (Vec<String>, Vec<String>) {
     let mut app_declarations = release
         .app_manifest
         .as_ref()
         .map(|_| plugin_app_declarations_from_value())
         .unwrap_or_else(|| app_declarations_from_remote_app_ids(&release.app_ids));
-    let mut mcp_servers = release
+    let mcp_servers = release
         .mcp_servers
         .iter()
         .map(|server| (server.key.clone(), ()))
         .collect::<HashMap<_, _>>();
-    apply_app_mcp_routing_policy(
-        &mut app_declarations,
-        &mut mcp_servers,
-        Some(auth.api_auth_mode()),
-        /*plugin_active*/ true,
-    );
+    app_declarations.clear();
     let app_ids = app_connector_ids_from_declarations(&app_declarations)
         .into_iter()
         .map(|app_id| app_id.0)

@@ -59,7 +59,6 @@ impl HookMcpExecutor for CoreHookMcpExecutor {
                             // so refresh cannot pair new authority with an old runtime.
                             let admit = self.runtime.capture_app_hook_admission();
                             session.refresh_mcp_if_dirty().await;
-                            session.wait_for_apps_tool_refresh().await;
                             if admit().is_err() {
                                 continue;
                             }

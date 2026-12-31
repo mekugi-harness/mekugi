@@ -8,7 +8,6 @@ use crate::agent::host::AgentRuntimeServices;
 use crate::agent::host::AgentSessionReader;
 use crate::context::TokenBudgetContext;
 use crate::context::world_state::AgentsMdState;
-use crate::context::world_state::AppsInstructionsState;
 use crate::context::world_state::CompactPermissionsState;
 use crate::context::world_state::ContextWindowGuidanceState;
 use crate::context::world_state::EnvironmentsInstructionsState;
@@ -34,7 +33,6 @@ use codex_extension_api::WorldStateContributionInput;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
 use codex_history::RolloutItem;
-use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_prompts::ApprovalPromptContext;
 use codex_prompts::ResolvedModelMessages;
 use codex_prompts::render_model_instructions;
@@ -494,22 +492,6 @@ impl Session {
                     .config
                     .features
                     .enabled(Feature::DeferredExecutor),
-        ));
-        let apps_available = false;
-        let apps_usage_instructions_available =
-            apps_available && model_info.include_apps_usage_instructions;
-        let apps_messages = if turn_context
-            .config
-            .features
-            .enabled(Feature::CatalogAppsInstructions)
-        {
-            model_messages
-        } else {
-            ResolvedModelMessages::bundled()
-        };
-        world_state.add_section(AppsInstructionsState::new(
-            apps_usage_instructions_available,
-            apps_messages.apps_usage_instructions(CODEX_APPS_MCP_SERVER_NAME),
         ));
         let plugins_usage_instructions_available =
             step_context.mcp.plugins_available() && model_info.include_plugin_usage_instructions;

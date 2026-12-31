@@ -112,7 +112,6 @@ use tracing::field::Empty;
 use url::Url;
 
 mod account;
-pub(crate) mod conversation_history;
 mod telemetry;
 
 use account::McpToolAccountError;

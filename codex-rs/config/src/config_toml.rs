@@ -274,9 +274,6 @@ pub struct ConfigToml {
     /// Whether to inject the `<permissions instructions>` developer block.
     pub include_permissions_instructions: Option<bool>,
 
-    /// Whether to inject the `<apps_instructions>` developer block.
-    pub include_apps_instructions: Option<bool>,
-
     /// Whether to inject the `<environment_context>` user block.
     pub include_environment_context: Option<bool>,
 
@@ -433,7 +430,6 @@ pub struct ConfigToml {
     pub chatgpt_base_url: Option<String>,
 
     /// Optional product SKU forwarded on host-owned Codex Apps MCP requests.
-    pub apps_mcp_product_sku: Option<String>,
 
     /// Controls how Codex processes model responses.
     pub responses: Option<ResponsesToml>,
