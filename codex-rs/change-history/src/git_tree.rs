@@ -27,13 +27,24 @@ mod compare;
 pub use checkout::GitAction;
 pub use checkout::GitActivity;
 
+// Private repositories are initialized with --object-format=sha1. Git
+// resolves the empty tree even when it isn't present in the object store.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+#[derive(Debug, PartialEq, Eq)]
+enum RulePin {
+    Inline(Vec<u8>),
+    Blob(String),
+}
+
 /// One immutable private tree with eligibility rules and optional Git metadata.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GitSnapshot {
     identity: ShellRoot,
     administration: BTreeSet<PathBuf>,
     nested: BTreeMap<PathBuf, ShellRoot>,
-    token: String,
+    tree: String,
+    rules: RulePin,
     activity: GitActivity,
     checkouts: checkout::Checkouts,
 }
@@ -133,7 +144,7 @@ impl GitWorkspace {
             )?;
         }
         let identity = ShellRoot::read(root)?;
-        let mut exclusions = EvidenceExclusions::new(vec![identity.rules_root(root).to_owned()]);
+        let mut exclusions = EvidenceExclusions::new(identity.rules_root(root).to_owned());
         let mut paths = BTreeSet::new();
         let mut special_paths = BTreeSet::new();
         let mut administration = BTreeSet::new();
@@ -157,45 +168,64 @@ impl GitWorkspace {
                 );
                 continue;
             }
-            for entry in fs::read_dir(&directory)? {
-                let entry = entry?;
-                if entry.file_name() == ".git" {
-                    if directory != root {
-                        nested.insert(directory.clone(), ShellRoot::read(&directory)?);
+            // An empty directory (or just .git) needs no ignore reads.
+            let mut has_git = false;
+            let mut entries = fs::read_dir(&directory)?
+                .filter(|entry| {
+                    let git = entry
+                        .as_ref()
+                        .is_ok_and(|entry| entry.file_name() == ".git");
+                    has_git |= git;
+                    !git
+                })
+                .peekable();
+            if entries.peek().is_some() {
+                let rules = exclusions.children(&directory, &readable)?;
+                for entry in entries {
+                    let entry = entry?;
+                    let absolute = entry.path();
+                    let ty = entry.file_type()?;
+                    if rules.ignored(&absolute, ty.is_dir()) {
+                        continue;
                     }
-                    continue;
-                }
-                let absolute = entry.path();
-                let ty = entry.file_type()?;
-                if exclusions.ignored_with(&absolute, ty.is_dir(), &readable)? {
-                    continue;
-                }
-                if ty.is_dir() {
-                    directories.push(absolute);
-                } else {
-                    require_read(&readable, &absolute)?;
-                    let path = absolute.strip_prefix(root).map_err(io::Error::other)?;
-                    if ty.is_file() || ty.is_symlink() {
-                        paths.insert(path.to_owned());
+                    if ty.is_dir() {
+                        directories.push(absolute);
                     } else {
-                        // Never open a socket, FIFO or device. Pin its name so a
-                        // replacement cannot look like an addition or deletion.
-                        special_paths.insert(path.as_os_str().as_encoded_bytes().to_vec());
+                        require_read(&readable, &absolute)?;
+                        let path = absolute.strip_prefix(root).map_err(io::Error::other)?;
+                        if ty.is_file() || ty.is_symlink() {
+                            paths.insert(path.to_owned());
+                        } else {
+                            // Never open a socket, FIFO or device. Pin its name so a
+                            // replacement cannot look like an addition or deletion.
+                            special_paths.insert(path.as_os_str().as_encoded_bytes().to_vec());
+                        }
                     }
                 }
+            }
+            if has_git && directory != root {
+                nested.insert(directory.clone(), ShellRoot::read(&directory)?);
             }
         }
 
         // Explicit paths flatten nested checkouts and never import the user's
         // index, assume-unchanged bits, gitlinks, or Git-specific exclusions.
-        let previous = checked(private_git(&repo).args(["ls-files", "-z"]))?;
+        let previous = gix_index::File::at_or_default(
+            repo.join("index"),
+            gix_index::hash::Kind::Sha1,
+            /*skip_hash*/ false,
+            Default::default(),
+        )
+        .map_err(io::Error::other)?;
         let mut removed = Vec::new();
-        for name in previous.split(|&b| b == 0).filter(|name| !name.is_empty()) {
+        for entry in previous.entries() {
+            let name: &[u8] = entry.path(&previous);
             if !paths.contains(&path_from_git(name)?) {
                 removed.extend_from_slice(name);
                 removed.push(0);
             }
         }
+        drop(previous);
         if !removed.is_empty() {
             checked(
                 private_git(&repo)
@@ -209,7 +239,6 @@ impl GitWorkspace {
             // Resolve *all* attributes from an empty tree, not the real
             // worktree or index. Conversion or reading excluded attribute
             // files would both violate raw-byte evidence.
-            let empty = oid(&checked(private_git(&repo).arg("mktree"))?)?;
             let listed = input(private, |w| {
                 for path in paths {
                     w.write_all(path.as_os_str().as_encoded_bytes())?;
@@ -221,20 +250,32 @@ impl GitWorkspace {
                 private_git(&repo)
                     .current_dir(root)
                     .env("GIT_WORK_TREE", root)
-                    .arg(format!("--attr-source={empty}"))
+                    .arg(format!("--attr-source={EMPTY_TREE}"))
                     .args(["update-index", "--add", "--replace", "-z", "--stdin"])
                     .stdin(listed),
             )?;
         }
         let tree = oid(&checked(private_git(&repo).arg("write-tree"))?)?;
-        let rules = input(private, |w| {
-            serde_json::to_writer(w, &(exclusions.rules(), special_paths)).map_err(io::Error::other)
-        })?;
-        let rules = oid(&checked(
-            private_git(&repo)
-                .args(["hash-object", "-w", "--stdin", "--no-filters"])
-                .stdin(rules),
-        )?)?;
+        // Keep common pins local to the command. Bound retained memory
+        // even for large ignore files or many special paths.
+        let mut pin = tempfile::spooled_tempfile_in(64 * 1024, private);
+        {
+            let mut writer = io::BufWriter::new(&mut pin);
+            serde_json::to_writer(&mut writer, &(exclusions.rules(), special_paths))
+                .map_err(io::Error::other)?;
+            writer.flush()?;
+        }
+        let rules = match pin.into_inner() {
+            tempfile::SpooledData::InMemory(data) => RulePin::Inline(data.into_inner()),
+            tempfile::SpooledData::OnDisk(mut file) => {
+                file.rewind()?;
+                RulePin::Blob(oid(&checked(
+                    private_git(&repo)
+                        .args(["hash-object", "-w", "--stdin", "--no-filters"])
+                        .stdin(file),
+                )?)?)
+            }
+        };
         let directories = identity
             .in_checkout()
             .then_some(root)
@@ -243,7 +284,8 @@ impl GitWorkspace {
         let checkouts = checkout::Checkouts::capture(root, directories, &activity, &readable);
         Ok(GitSnapshot {
             identity,
-            token: format!("{tree}:{rules}"),
+            tree,
+            rules,
             administration,
             nested,
             checkouts,

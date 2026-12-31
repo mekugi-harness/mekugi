@@ -481,7 +481,7 @@ fn standalone_git_actions_verify_index_and_stash() {
         let before = f.capture(activity.clone());
         git_in(&f.root, &args);
         let after = f.capture(activity);
-        assert_ne!(before.token, after.token);
+        assert_ne!(before.tree, after.tree);
         assert!(f.compare(&before, &after).is_empty(), "{action:?}");
     }
 }
@@ -565,6 +565,106 @@ fn private_index_keeps_working_bytes_and_user_git_state() {
     );
     assert_eq!(git_in(&f.root, &["count-objects", "-v"]), objects);
     assert_eq!(git_in(&f.root, &["rev-parse", "HEAD"]), head);
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_removes_raw_index_names_and_rejects_corruption() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let f = Fixture::new();
+    let name = std::ffi::OsStr::from_bytes(b"raw-\n\xff");
+    let private = f.private.join("index.git");
+    f.write("keep", "before");
+    let initial = f.snapshot();
+    fs::write(f.root.join(name), "temporary").unwrap();
+    f.snapshot();
+    assert_eq!(
+        git_in(&private, &["ls-files", "-z"]),
+        b"keep\0raw-\n\xff\0".to_vec()
+    );
+    fs::remove_file(f.root.join(name)).unwrap();
+    assert_eq!(f.snapshot(), initial);
+
+    let index = private.join("index");
+    let mut corrupted = fs::read(&index).unwrap();
+    *corrupted.last_mut().unwrap() ^= 1;
+    fs::write(&index, &corrupted).unwrap();
+    fs::remove_file(f.root.join("keep")).unwrap();
+    GitWorkspace::snapshot(&f.root, &f.private, |_| true, GitActivity::default())
+        .expect_err("an unverified index cannot prove deletion");
+    assert_eq!(fs::read(&index).unwrap(), corrupted);
+}
+
+#[test]
+fn deep_siblings_share_rules_only_within_an_endpoint() {
+    let f = Fixture::new();
+    let parent = "a/b/c/d/e/f/g";
+    fs::create_dir_all(f.root.join(parent)).unwrap();
+    f.write(".ignore", "*.tmp\n!keep.tmp\n");
+    f.write("a/.gitignore", "keep.tmp\n!hide.tmp\n");
+    f.write("a/b/.ignore", "!near.tmp\n");
+    for name in ["hide.tmp", "keep.tmp", "near.tmp"] {
+        f.write(&format!("{parent}/{name}"), "before");
+    }
+    for i in 0..100 {
+        f.write(&format!("{parent}/{i}.tmp"), "ignored");
+    }
+    let probes = std::cell::Cell::new(0);
+    let before = GitWorkspace::snapshot(
+        &f.root,
+        &f.private,
+        |path| {
+            if path.ends_with(".ignore") || path.ends_with(".gitignore") {
+                probes.set(probes.get() + 1);
+            }
+            path.extension().is_none_or(|ext| ext != "tmp")
+                || path.ends_with("keep.tmp")
+                || path.ends_with("near.tmp")
+        },
+        GitActivity::default(),
+    )
+    .unwrap();
+    // Two rule probes per directory, plus the three admitted rule files.
+    assert_eq!(probes.get(), 2 * 8 + 3);
+    f.write("a/b/.ignore", "!near.tmp\n!hide.tmp\n");
+    for name in ["hide.tmp", "keep.tmp", "near.tmp"] {
+        f.write(&format!("{parent}/{name}"), "after");
+    }
+    let changes = f.compare(&before, &f.snapshot());
+    let paths: Vec<_> = changes.iter().map(|file| file.rel_path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "a/b/.ignore",
+            "a/b/c/d/e/f/g/keep.tmp",
+            "a/b/c/d/e/f/g/near.tmp"
+        ]
+    );
+}
+
+#[test]
+fn large_rule_pin_survives_later_index_refreshes() {
+    let f = Fixture::new();
+    f.write(".gitignore", format!("hidden\n#{}", "x".repeat(70_000)));
+    f.write("hidden", "existing");
+    f.write("removed", "old");
+    let before = f.snapshot();
+    assert!(matches!(before.rules, super::RulePin::Blob(_)));
+    f.write(".gitignore", "");
+    fs::remove_file(f.root.join("removed")).unwrap();
+    let after = f.snapshot();
+    assert!(matches!(after.rules, super::RulePin::Inline(_)));
+    f.write("removed", "new");
+    f.snapshot();
+    let changes = f.compare(&before, &after);
+    let paths: Vec<_> = changes.iter().map(|file| file.rel_path.as_str()).collect();
+    assert_eq!(paths, [".gitignore", "removed"]);
+    assert_eq!(
+        f.bytes(&changes[1].before),
+        FileSnapshot::Present(b"old".to_vec())
+    );
+    assert_eq!(changes[1].after, FileState::Missing);
 }
 
 #[test]
