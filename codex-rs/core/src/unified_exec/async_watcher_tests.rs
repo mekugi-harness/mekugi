@@ -105,8 +105,9 @@ async fn output_streams_bytes_from_before_the_watcher_starts(
     #[allow(deprecated)]
     let cwd = context.step_context.turn.cwd.clone().into();
     spawn_exit_watcher(
+        &context.session.services.unified_exec_manager,
         Arc::clone(&process),
-        &context,
+        Some(&context),
         vec!["proof".to_string()],
         cwd,
         /*process_id*/ 123,
@@ -333,8 +334,9 @@ async fn exit_watcher_waits_for_late_network_denial_before_classifying_end() -> 
         limit: 4,
     };
     spawn_exit_watcher(
+        &context.session.services.unified_exec_manager,
         Arc::clone(&process),
-        &context,
+        Some(&context),
         vec!["proof".to_string()],
         cwd,
         /*process_id*/ 123,

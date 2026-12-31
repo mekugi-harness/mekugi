@@ -71,6 +71,7 @@ pub(crate) struct ExecRequest<'a> {
     pub(crate) shell_snapshot: Option<&'a codex_exec_server::ShellSnapshotRequest>,
 }
 
+#[derive(Clone)]
 pub(crate) struct UnifiedExecContext {
     pub session: Arc<Session>,
     pub step_context: Arc<StepContext>,
@@ -184,10 +185,11 @@ impl Drop for ProcessIdReservation {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct UnifiedExecProcessManager {
     // Cleanup of background terminals is not a permanent session shutdown.
     pub(crate) command_writes: tokio_util::task::TaskTracker,
-    process_store: Mutex<ProcessStore>,
+    process_store: Arc<Mutex<ProcessStore>>,
     foreground_wait: tokio::time::Duration,
     publications: tokio_util::task::TaskTracker,
     pub(crate) launch_failure_writes: tokio_util::task::TaskTracker,
@@ -197,7 +199,7 @@ impl UnifiedExecProcessManager {
     pub(crate) fn new(foreground_wait_ms: u64) -> Self {
         Self {
             command_writes: tokio_util::task::TaskTracker::new(),
-            process_store: Mutex::new(ProcessStore::default()),
+            process_store: Arc::default(),
             publications: tokio_util::task::TaskTracker::new(),
             launch_failure_writes: tokio_util::task::TaskTracker::new(),
             foreground_wait: tokio::time::Duration::from_millis(
