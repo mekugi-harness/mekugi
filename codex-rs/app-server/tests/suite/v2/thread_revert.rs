@@ -2277,8 +2277,20 @@ async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> 
     assert!(detail.files[0].unified_diff.contains("-draft\n+final\n"));
 
     let review: ThreadChangesReadResponse = app
-        .request(|request_id| ClientRequest::ThreadChangesRead { request_id, params })
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: ThreadChangesReadParams {
+                include_turns: true,
+                ..params
+            },
+        })
         .await?;
+    assert_eq!(review.turns.len(), 1);
+    assert_eq!(review.turns[0].number, Some(1));
+    assert_eq!(
+        review.turns[0].prompt.as_deref(),
+        Some("Write files in all three scopes")
+    );
     assert_eq!(
         review
             .files
@@ -2321,6 +2333,8 @@ fn changes_params(thread_id: &str) -> ThreadChangesReadParams {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: None,
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: false,
         catalog_only: false,

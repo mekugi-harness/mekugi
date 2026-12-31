@@ -2941,6 +2941,12 @@ pub struct ThreadChangesReadParams {
     /// Restrict review to edits made by one member of the selected family.
     #[ts(optional = nullable)]
     pub caller_thread_id: Option<String>,
+    /// Include user-turn summaries on the first saved review or catalog page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_turns: bool,
+    /// Compose or inspect only these captured changes, in recorded order.
+    #[ts(optional = nullable)]
+    pub change_ids: Option<Vec<String>>,
     /// Read one execution's exact captured effects, not the composed session diff.
     #[ts(optional = nullable)]
     pub item_id: Option<String>,
@@ -3033,8 +3039,28 @@ pub struct ThreadChangeFileDiff {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct ThreadChangeTurn {
+    /// Causal turn in the reviewed thread. Empty for unattributed captures.
+    pub turn_id: String,
+    /// One-based transcript position, if available.
+    pub number: Option<u32>,
+    pub prompt: Option<String>,
+    pub change_ids: Vec<String>,
+    pub file_paths: Vec<String>,
+    /// Net counts. Not computed for metadata-only catalogs.
+    #[ts(type = "number | null")]
+    pub additions: Option<i64>,
+    #[ts(type = "number | null")]
+    pub deletions: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct ThreadChangesReadResponse {
     pub thread_id: String,
+    #[serde(default)]
+    pub turns: Vec<ThreadChangeTurn>,
     pub workspace: Option<String>,
     pub changes: Vec<ThreadChangeOrigin>,
     pub files: Vec<ThreadChangeFileDiff>,

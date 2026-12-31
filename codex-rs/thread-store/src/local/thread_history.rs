@@ -29,6 +29,7 @@ pub(super) use realtime_stream::list_realtime;
 pub(super) use realtime_stream::load_realtime_session;
 pub(super) use realtime_stream::load_realtime_session_head;
 pub(super) use search::search_thread_occurrences;
+pub use turn_lookup::ReviewTurn;
 pub(super) use turn_lookup::find_source_turn;
 pub(super) use turn_lookup::find_visible_item;
 pub(super) use turn_lookup::find_visible_turn;

@@ -255,9 +255,9 @@ impl LineCountQuery<'_> {
 
     /// Net counts for one author's captures, grouped by absolute path just
     /// like per-author file statistics. Gaps count as files, not known lines.
-    pub fn caller_totals(
+    pub fn caller_totals<'a>(
         &mut self,
-        records: &[ChangeRecord],
+        records: impl IntoIterator<Item = &'a ChangeRecord>,
     ) -> Result<(usize, usize, usize), ChangeHistoryError> {
         let files = fold_transitions(
             records,

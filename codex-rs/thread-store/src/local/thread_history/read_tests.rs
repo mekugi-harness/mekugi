@@ -1431,6 +1431,61 @@ async fn list_items_update_ordinals_use_selected_rollout_id() {
 }
 
 #[tokio::test]
+async fn review_turns_follow_replacement_rollout_and_retained_prefix() {
+    let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let original = rollout_path(home.path(), thread_id);
+    write_rollout_with_end(
+        &original, thread_id, /*history_base*/ None, /*next_ordinal*/ 6,
+    );
+    let replacement_id = ThreadId::new();
+    let path = home.path().join(format!(
+        "sessions/2026/07/16/rollout-2026-07-16T00-00-00-{thread_id}_{replacement_id}.jsonl"
+    ));
+    write_rollout_with_end(
+        &path,
+        thread_id,
+        Some(history_position(
+            &original, thread_id, /*end_ordinal_exclusive*/ 3,
+        )),
+        /*next_ordinal*/ 4,
+    );
+    let state = store.state_db().await.unwrap();
+    let mut metadata = state.get_thread(thread_id).await.unwrap().unwrap();
+    metadata.rollout_path = path;
+    state.upsert_thread(&metadata).await.unwrap();
+    let db = history_db(&store).await;
+    for (rollout, turn, ordinal) in [
+        (thread_id, "first", 1),
+        (thread_id, "discarded", 3),
+        (replacement_id, "correction", 4),
+    ] {
+        insert_turn(
+            db,
+            rollout,
+            turn,
+            ordinal,
+            "completed",
+            /*error_json*/ None,
+            Some(turn),
+            /*final_agent_item_id*/ None,
+        )
+        .await;
+        insert_item(db, rollout, turn, turn, ordinal + 1).await;
+    }
+    let turns = store.review_turns(thread_id, &[thread_id]).await.unwrap();
+    assert_eq!(
+        turns
+            .iter()
+            .map(|turn| (turn.thread_id.clone(), turn.prompt.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            (thread_id.to_string(), Some("first")),
+            (thread_id.to_string(), Some("correction"))
+        ]
+    );
+}
+
+#[tokio::test]
 async fn list_history_keeps_legacy_threads_unsupported() {
     let (_home, store, thread_id) = store_with_mode(ThreadHistoryMode::Legacy).await;
 

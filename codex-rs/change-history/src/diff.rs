@@ -306,7 +306,7 @@ impl FoldEndpoint for FileState {
 }
 
 fn fold_transitions<'a, T: FoldEndpoint>(
-    records: &'a [ChangeRecord],
+    records: impl IntoIterator<Item = &'a ChangeRecord>,
     path_filters: &[String],
     mode: &mut CompositionMode<'_>,
     mut states: impl FnMut(
@@ -315,7 +315,7 @@ fn fold_transitions<'a, T: FoldEndpoint>(
     ) -> Result<Option<(T, T)>, ChangeHistoryError>,
 ) -> Result<Vec<ComposedFileTransition<T>>, ChangeHistoryError> {
     let require_continuity = matches!(mode, CompositionMode::Mutation);
-    let mut ordered: Vec<&ChangeRecord> = records.iter().collect();
+    let mut ordered: Vec<&ChangeRecord> = records.into_iter().collect();
     ordered.sort_by_key(|r| r.sequence);
     let matched_abs = select_matching_abs_paths(&ordered, path_filters);
 
@@ -426,6 +426,46 @@ pub fn compose_diff(
     path_filters: &[String],
 ) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
     compose_diffs(store, records, path_filters, CompositionMode::StrictRead)
+}
+
+/// Compose only a selected set of captures. Keep net-zero paths for the
+/// original patch disclosure. Never show a diff across a gap: its endpoints
+/// can include edits made by an intervening turn or another caller.
+pub fn compose_selected_diff(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
+    let transitions =
+        fold_transitions(records, &[], &mut CompositionMode::StrictRead, |_, file| {
+            Ok(Some((
+                ReviewEndpoint::new(&file.before),
+                ReviewEndpoint::new(&file.after),
+            )))
+        })?;
+    transitions
+        .into_iter()
+        .map(|mut tr| {
+            if !tr.has_change() || (!tr.coverage_notes.is_empty() && tr.change_ids.len() > 1) {
+                let mut stats = tr.into_stats(None);
+                if stats.coverage_notes.is_empty() {
+                    stats.status = '=';
+                } else {
+                    stats.status = '?';
+                    stats.moved_from = None;
+                    stats.coverage_notes =
+                        vec!["No continuous baseline. Review the individual changes.".to_string()];
+                }
+                return Ok(ComposedFileDiff {
+                    unified_diff: String::new(),
+                    stats,
+                });
+            }
+            if let Some((first, last)) = tr.change_ids.first().zip(tr.change_ids.last()) {
+                ReviewEndpoint::read_text_pair(store, first, &mut tr.before, last, &mut tr.after)?;
+            }
+            Ok(tr.into_diff())
+        })
+        .collect()
 }
 
 /// Compose diffs with the readable file evidence, reporting each unreadable transition.

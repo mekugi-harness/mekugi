@@ -152,6 +152,8 @@ async fn saved_shell_caller_stats_count_net_workspace_edits() -> Result<()> {
                 catalog_only: false,
                 paths: None,
                 receipt_item_ids: None,
+                include_turns: false,
+                change_ids: None,
                 caller_counts_only: false,
                 per_capture: false,
                 limit: Some(1),

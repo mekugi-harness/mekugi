@@ -14,6 +14,88 @@ use super::thread_history_error;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
+/// Small causal index for change review. Only read prompts in the selected
+/// thread, never delegate instructions or tool output.
+pub struct ReviewTurn {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub root_turn_id: Option<String>,
+    pub prompt: Option<String>,
+}
+
+impl LocalThreadStore {
+    pub async fn review_turns(
+        &self,
+        selected: ThreadId,
+        family: &[ThreadId],
+    ) -> ThreadStoreResult<Vec<ReviewTurn>> {
+        // History rows are keyed by physical rollout, not the logical
+        // thread. Rewinds replace the leaf and retain only a parent prefix.
+        let mut segments = Vec::new();
+        for &member in family {
+            let Ok(lineage) = self.resolve_rollout_lineage_for_history_page(member).await else {
+                // A missing delegate must not suppress other members' labels.
+                continue;
+            };
+            for segment in lineage.segments() {
+                segments.push(serde_json::json!({
+                    "member": member,
+                    "rollout": segment.rollout_id(),
+                    "start": segment.start_ordinal(),
+                    "end": segment.end_ordinal(),
+                }));
+            }
+        }
+        let pool = self.thread_history_db().await?;
+        let mut rows = sqlx::query(
+            r#"
+WITH segments AS (
+    SELECT json_extract(value, '$.member') AS member,
+           json_extract(value, '$.rollout') AS rollout,
+           json_extract(value, '$.start') AS start_ordinal,
+           json_extract(value, '$.end') AS end_ordinal
+    FROM json_each(?2)
+)
+SELECT s.member AS thread_id, t.turn_id, t.root_turn_id,
+       (SELECT substr(json_extract(value, '$.text'), 1, 512)
+        FROM json_each(i.item_json, '$.content')
+        WHERE json_extract(value, '$.type') = 'text' LIMIT 1) AS prompt
+FROM segments AS s CROSS JOIN thread_turns AS t
+LEFT JOIN thread_items AS i ON s.member = ?1
+    AND i.thread_id = t.thread_id AND i.turn_id = t.turn_id
+    AND i.item_id = t.first_user_item_id
+    AND i.rollout_ordinal >= s.start_ordinal
+    AND (s.end_ordinal IS NULL OR i.rollout_ordinal < s.end_ordinal)
+WHERE t.thread_id = s.rollout AND t.rollout_ordinal >= s.start_ordinal
+    AND (s.end_ordinal IS NULL OR t.rollout_ordinal < s.end_ordinal)
+ORDER BY s.member, t.rollout_ordinal
+            "#,
+        )
+        .bind(selected.to_string())
+        .bind(serde_json::to_string(&segments).map_err(thread_history_error)?)
+        .fetch(pool);
+        let mut turns = Vec::new();
+        while let Some(row) = rows.try_next().await.map_err(thread_history_error)? {
+            let prompt: Option<String> = row.get("prompt");
+            turns.push(ReviewTurn {
+                thread_id: row.get("thread_id"),
+                turn_id: row.get("turn_id"),
+                root_turn_id: row.get("root_turn_id"),
+                prompt: prompt.map(|text| {
+                    codex_protocol::protocol::strip_user_message_prefix(&text)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(120)
+                        .collect()
+                }),
+            });
+        }
+        Ok(turns)
+    }
+}
+
 pub(in crate::local) struct TurnRow {
     pub rollout_id: ThreadId,
     pub rollout_ordinal: i64,

@@ -11,6 +11,7 @@ use codex_app_server_protocol::ThreadChangeCallerCounts;
 use codex_app_server_protocol::ThreadChangeCatalogState;
 use codex_app_server_protocol::ThreadChangeFileDiff;
 use codex_app_server_protocol::ThreadChangeOrigin;
+use codex_app_server_protocol::ThreadChangeTurn;
 use codex_app_server_protocol::ThreadChangesReadParams;
 use codex_app_server_protocol::ThreadChangesReadResponse;
 use codex_change_history::ChangeAuthor;
@@ -27,7 +28,10 @@ use codex_change_history::captured_diff_range_by;
 use codex_change_history::captured_file_stats;
 use codex_change_history::compose_diff;
 use codex_change_history::compose_endpoint_diff;
+use codex_change_history::compose_selected_diff;
 use codex_protocol::ThreadId;
+use codex_thread_store::LocalThreadStore;
+use codex_thread_store::ReviewTurn;
 
 use super::ThreadRequestProcessor;
 use super::thread_read_view_error;
@@ -86,9 +90,35 @@ impl ThreadRequestProcessor {
             root.into(),
         );
         let cursor = params.cursor.as_deref().map(parse_cursor).transpose()?;
+        let mut turns = Vec::new();
+        if params.include_turns
+            && cursor.is_none()
+            && let Some(local) = self
+                .thread_store
+                .as_any()
+                .downcast_ref::<LocalThreadStore>()
+        {
+            let family = if root == id {
+                self.state_db_spawn_subtree_thread_ids(id)
+                    .await
+                    .unwrap_or_else(|_| vec![id])
+            } else {
+                vec![id]
+            };
+            // The change store remains readable even without a history projection.
+            turns = local.review_turns(id, &family).await.unwrap_or_default();
+        }
         let line_counts = self.line_counts.clone();
         let response = tokio::task::spawn_blocking(move || {
-            read_changes(&line_counts, dir, workspace, member_scope, params, cursor)
+            read_changes(
+                &line_counts,
+                dir,
+                workspace,
+                member_scope,
+                params,
+                cursor,
+                turns,
+            )
         })
         .await
         .map_err(|error| internal_error(format!("could not read captured edits: {error}")))??;
@@ -117,6 +147,7 @@ fn read_changes(
     member_scope: Option<String>,
     params: ThreadChangesReadParams,
     cursor: Option<(u64, usize, usize)>,
+    turns: Vec<ReviewTurn>,
 ) -> Result<ThreadChangesReadResponse, JSONRPCErrorError> {
     if params.catalog_only && !params.per_capture {
         return Err(invalid_request("catalogOnly requires a per-capture review"));
@@ -141,6 +172,7 @@ fn read_changes(
     let read_error = |error| internal_error(format!("could not read captured edits: {error}"));
     let mut response = ThreadChangesReadResponse {
         thread_id: params.thread_id,
+        turns: Vec::new(),
         workspace,
         changes: Vec::new(),
         files: Vec::new(),
@@ -188,10 +220,17 @@ fn read_changes(
         .include_external
         .unwrap_or(mode == CapturePageMode::Patches);
     let include_ephemeral = params.include_ephemeral.unwrap_or(false);
+    let selected = params
+        .change_ids
+        .as_ref()
+        .map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
     let ids: Vec<_> = entries
         .into_iter()
         .filter(|entry| {
             entry.sequence <= sequence
+                && selected
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(entry.id.as_str()))
                 && (include_ephemeral || !entry.ephemeral_only)
                 && member_scope
                     .as_ref()
@@ -247,6 +286,14 @@ fn read_changes(
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
     response.incomplete = records.iter().any(|r| r.incomplete.is_some());
+    if params.include_turns && cursor.is_none() {
+        response.turns = review_groups(
+            &response.thread_id,
+            turns,
+            &records,
+            (!params.catalog_only).then(|| line_counts.query(&store)),
+        )?;
+    }
     if params.caller_counts_only {
         let mut query = line_counts.query(&store);
         let totals = query.workspace_totals(&records).map_err(read_error)?;
@@ -285,6 +332,8 @@ fn read_changes(
     } else {
         composed = if selected_paths.is_some() {
             compose_endpoint_diff(&store, &records)
+        } else if selected.is_some() {
+            compose_selected_diff(&store, &records)
         } else {
             compose_diff(&store, &records, &[])
         }
@@ -336,8 +385,11 @@ fn read_changes(
         response.files.push(wire_file(diff));
     }
     let all_origins = params.limit.is_none() && cursor.is_none();
-    let caller_index =
-        cursor.is_none() && !separate && params.item_id.is_none() && selected_paths.is_none();
+    let caller_index = cursor.is_none()
+        && selected.is_none()
+        && !separate
+        && params.item_id.is_none()
+        && selected_paths.is_none();
     for record in &records {
         let show = all_origins || page_ids.contains(&record.id);
         if show {
@@ -728,6 +780,95 @@ impl io::Write for JsonBudget {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+// Group before composition: a correction can cancel an earlier turn's entire
+// patch. Completion order is not a turn boundary (background shells, agents).
+fn review_groups(
+    thread: &str,
+    turns: Vec<ReviewTurn>,
+    records: &[ChangeRecord],
+    mut counts: Option<LineCountQuery<'_>>,
+) -> Result<Vec<ThreadChangeTurn>, JSONRPCErrorError> {
+    let mut labels = HashMap::new();
+    let mut roots = HashMap::new();
+    for turn in &turns {
+        // An automatic continuation with a causal parent is not another
+        // user turn. When inspecting a delegate, number its own local turns.
+        if turn.thread_id == thread
+            && turn
+                .root_turn_id
+                .as_ref()
+                .is_none_or(|root| root == &turn.turn_id || !labels.contains_key(root.as_str()))
+        {
+            let number = labels.len() as u32 + 1;
+            labels
+                .entry(turn.turn_id.as_str())
+                .or_insert((number, turn.prompt.as_ref()));
+        }
+        if let Some(root) = turn.root_turn_id.as_deref() {
+            roots.insert((turn.thread_id.as_str(), turn.turn_id.as_str()), root);
+        }
+    }
+    let mut groups = Vec::<Vec<&ChangeRecord>>::new();
+    let mut indices = HashMap::new();
+    for record in records {
+        if record.files.is_empty() {
+            continue;
+        }
+        let member = record.metadata.thread_id.as_str();
+        let turn = record.metadata.turn_id.as_str();
+        let root = roots
+            .get(&(member, turn))
+            .copied()
+            .filter(|id| labels.contains_key(id))
+            .unwrap_or(if member == thread { turn } else { "" });
+        let index = *indices.entry(root).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[index].push(record);
+    }
+    let mut result = Vec::new();
+    let mut ordered = indices.into_iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|(id, index)| {
+        std::cmp::Reverse((
+            !id.is_empty(),
+            labels.get(id).map_or(0, |(number, _)| *number),
+            *index,
+        ))
+    });
+    for (id, index) in ordered {
+        let group = &groups[index];
+        let mut paths = std::collections::BTreeSet::new();
+        // A metadata catalog already pages every path. Don't duplicate
+        // those paths in its first page, which has a smaller byte budget.
+        let totals =
+            if let Some(query) = &mut counts {
+                for record in group {
+                    paths.extend(record.files.iter().map(|file| &file.abs_path));
+                }
+                Some(query.caller_totals(group.iter().copied()).map_err(|err| {
+                    internal_error(format!("could not count turn changes: {err}"))
+                })?)
+            } else {
+                None
+            };
+        let label = labels.get(id);
+        result.push(ThreadChangeTurn {
+            turn_id: id.to_string(),
+            number: label.map(|(number, _)| *number),
+            prompt: label.and_then(|(_, prompt)| prompt.cloned()),
+            change_ids: group.iter().map(|record| record.id.to_string()).collect(),
+            file_paths: paths
+                .into_iter()
+                .map(|path| path.display().to_string())
+                .collect(),
+            additions: totals.map(|(_, added, _)| added as i64),
+            deletions: totals.map(|(_, _, removed)| removed as i64),
+        });
+    }
+    Ok(result)
 }
 
 fn caller_counts(

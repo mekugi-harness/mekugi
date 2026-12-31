@@ -26,6 +26,7 @@ pub use diff::compose_diff;
 pub use diff::compose_endpoint_diff;
 pub use diff::compose_review_diff;
 pub use diff::compose_review_summary;
+pub use diff::compose_selected_diff;
 pub use diff::compose_summary;
 pub use diff::normalize_abs_path;
 pub use diff::normalize_review_moves;

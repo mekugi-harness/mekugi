@@ -32,6 +32,7 @@ mod unarchive_thread;
 mod update_thread_metadata;
 
 pub use thread_history::ImageHydration;
+pub use thread_history::ReviewTurn;
 
 #[cfg(test)]
 #[path = "compression_writer_tests.rs"]

@@ -14,6 +14,16 @@ reusing their IDs.
 An empty Saved Diff means no saved evidence, not an unchanged workspace.
 Rewind is not a workspace checkpoint.
 
+Saved review groups capture IDs by originating user turn before composing
+files. A shell belongs to its launch turn even if it exits later.
+Delegate turns follow recorded causal roots. Missing links remain
+unattributed. Later corrections do not rewrite earlier turn patches.
+Individual IDs describe the original edits, not the hunks of a net diff.
+When selected edits lack a continuous baseline, the grouped browser
+review offers the original patches instead of a misleading net diff.
+Turn summaries on metadata-only catalogs carry IDs, not paths or counts.
+Read paths from the paginated file catalog.
+
 ## Agent-authored changes
 
 Stock JS cells expose a [seven-method `fs` global][fs] on the turn

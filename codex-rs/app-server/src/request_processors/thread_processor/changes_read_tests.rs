@@ -34,6 +34,7 @@ fn read_changes(
         member_scope,
         params,
         cursor,
+        Vec::new(),
     )
 }
 
@@ -148,6 +149,8 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
         catalog_only: false,
         paths: None,
         receipt_item_ids: Some(vec!["first".into(), "last".into()]),
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: false,
         limit: Some(1),
@@ -448,6 +451,8 @@ fn capture_pages_bound_encoded_payload_and_resume_inside_a_patch() {
         catalog_only: false,
         paths: None,
         receipt_item_ids: None,
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: true,
         limit: None,
@@ -521,6 +526,8 @@ fn capture_pages_preserve_origin_paths_and_fill_page_budget_across_chunks() {
         catalog_only: false,
         paths: None,
         receipt_item_ids: None,
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: true,
         limit: None,
@@ -611,6 +618,8 @@ fn capture_pages_fallback_when_origin_paths_exceed_page_budget() {
         catalog_only: false,
         paths: None,
         receipt_item_ids: None,
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: true,
         limit: Some(100),
@@ -675,6 +684,8 @@ fn capture_pages_paginate_large_rename_with_long_source_path() {
         catalog_only: false,
         paths: None,
         receipt_item_ids: None,
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: true,
         limit: None,
@@ -741,6 +752,8 @@ fn composed_review_pages_keep_totals_and_provenance_under_the_connector_limit() 
             catalog_only: false,
             paths: None,
             receipt_item_ids: None,
+            include_turns: false,
+            change_ids: None,
             caller_counts_only: false,
             per_capture: false,
             limit: Some(20),
@@ -885,6 +898,8 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 catalog_only: false,
                 paths: None,
                 receipt_item_ids: None,
+                include_turns: false,
+                change_ids: None,
                 caller_counts_only: false,
                 per_capture,
                 limit: Some(50),
@@ -936,6 +951,8 @@ fn composed_first_page_returns_all_file_paths_beyond_limit() {
         catalog_only: false,
         paths: None,
         receipt_item_ids: None,
+        include_turns: false,
+        change_ids: None,
         caller_counts_only: false,
         per_capture: false,
         limit: Some(1),
@@ -976,4 +993,119 @@ fn composed_first_page_returns_all_file_paths_beyond_limit() {
     .expect("second page");
     assert_eq!(second.files.len(), 1);
     assert!(second.file_paths.is_empty());
+}
+
+#[test]
+fn turn_review_keeps_corrections_and_late_delegate_captures_separate() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let dir = root.join("history");
+    let store = ChangeHistoryStore::open(&dir).unwrap();
+    let save = |thread: &str, turn: &str, path: &str, before: &str, after: &str| {
+        store
+            .record_change(
+                ChangeMetadata {
+                    thread_id: thread.into(),
+                    session_id: "session".into(),
+                    turn_id: turn.into(),
+                    call_id: path.into(),
+                    author: None,
+                    source_kind: ChangeSourceKind::AgentFs,
+                    workspace_root: root.to_owned(),
+                    created_at: 0,
+                    exit_code: None,
+                    summary: None,
+                },
+                vec![PendingFileChange {
+                    rel_path: path.into(),
+                    abs_path: root.join(path),
+                    moved_from: None,
+                    before: FileSnapshot::Present(before.as_bytes().to_vec()),
+                    after: FileSnapshot::Present(after.as_bytes().to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+            )
+            .unwrap()
+    };
+    let first = save("main", "a", "timeout", "10\n", "30\n");
+    let second = save("main", "b", "timeout", "30\n", "40\n");
+    let third = save("main", "b", "timeout", "40\n", "10\n");
+    let late = save("child", "c", "test", "x\n", "y\n");
+    save("child", "", "unknown", "x\n", "y\n");
+    let turns = || {
+        [
+            ("main", "a", "a"),
+            ("main", "continuation", "a"),
+            ("main", "b", "b"),
+            ("child", "c", "a"),
+        ]
+        .map(|(thread, turn, root)| super::ReviewTurn {
+            thread_id: thread.into(),
+            turn_id: turn.into(),
+            root_turn_id: Some(root.into()),
+            prompt: Some(turn.into()),
+        })
+    };
+    let request = |options| {
+        super::read_changes(
+            &Default::default(),
+            dir.clone(),
+            None,
+            None,
+            serde_json::from_value(options).unwrap(),
+            None,
+            turns().into(),
+        )
+        .unwrap()
+    };
+    let overview = request(serde_json::json!({"threadId":"main","includeTurns":true}));
+    assert_eq!(overview.turns.len(), 3);
+    assert_eq!(overview.turns[0].number, Some(2));
+    assert_eq!(
+        overview.turns[0].change_ids,
+        [second.id.to_string(), third.id.to_string()]
+    );
+    assert_eq!(
+        overview.turns[1].change_ids,
+        [first.id.to_string(), late.id.to_string()]
+    );
+    assert_eq!(overview.turns[2].turn_id, "");
+    let catalog = request(serde_json::json!({
+        "threadId":"main","includeTurns":true,"catalogOnly":true,"perCapture":true
+    }));
+    assert_eq!(catalog.turns[0].change_ids, overview.turns[0].change_ids);
+    assert!(catalog.turns[0].file_paths.is_empty());
+    assert_eq!(catalog.turns[0].additions, None);
+    let ids = &overview.turns[0].change_ids;
+    let correction = request(serde_json::json!({"threadId":"main","changeIds":ids}));
+    assert_eq!(correction.files.len(), 1);
+    assert!(correction.files[0].unified_diff.contains("-30\n+10\n"));
+    let original = request(
+        serde_json::json!({"threadId":"main","changeIds":ids,"perCapture":true,"paths":[root.join("timeout")],"limit":10}),
+    );
+    assert_eq!(original.files.len(), 2);
+    assert!(original.files[0].unified_diff.contains("-30\n+40\n"));
+    assert!(original.files[1].unified_diff.contains("-40\n+10\n"));
+
+    let reverted = request(serde_json::json!({
+        "threadId":"main", "changeIds":[first.id, second.id, third.id]
+    }));
+    assert_eq!(reverted.files[0].status, "=");
+    assert!(reverted.files[0].unified_diff.is_empty());
+    assert_eq!(reverted.files[0].change_ids.len(), 3);
+
+    let overlap = save("child", "c", "timeout", "10\n", "20\n");
+    let interrupted = request(serde_json::json!({
+        "threadId":"main", "changeIds":[first.id, overlap.id]
+    }));
+    assert_eq!(interrupted.files[0].status, "?");
+    assert!(interrupted.files[0].unified_diff.is_empty());
+    assert_eq!(interrupted.files[0].change_ids.len(), 2);
+    assert!(interrupted.incomplete);
+    assert!(
+        request(serde_json::json!({"threadId":"main","changeIds":[]}))
+            .files
+            .is_empty()
+    );
 }
