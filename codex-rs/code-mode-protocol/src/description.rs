@@ -164,6 +164,40 @@ pub enum CodeModeToolKind {
     Freeform,
 }
 
+/// The JS calling convention is independent of the host's JSON object schema.
+/// In particular, optional properties can vary between turns and providers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JsArguments {
+    Standard,
+    Empty,
+    String(&'static str),
+    WithOptions(&'static str),
+}
+
+impl JsArguments {
+    pub fn for_tool(tool: &ToolName, kind: CodeModeToolKind) -> Self {
+        if kind != CodeModeToolKind::Function {
+            return Self::Standard;
+        }
+        if tool.is_default_namespace() {
+            match tool.name.as_str() {
+                "title" => return Self::String("title"),
+                "send_message_to_user_async" => return Self::String("message"),
+                "get_context_remaining" => return Self::Empty,
+                "exec_command" => return Self::WithOptions("cmd"),
+                "view_image" => return Self::WithOptions("path"),
+                _ => {}
+            }
+        }
+        if (tool.is_default_namespace() || tool.namespace.as_deref() == Some("collaboration"))
+            && matches!(tool.name.as_str(), "inspect_agent" | "interrupt_agent")
+        {
+            return Self::String("target");
+        }
+        Self::Standard
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ToolDefinition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -466,6 +500,10 @@ pub fn build_exec_tool_description_and_definitions(
         for tool in deferred_tools {
             let global_name = normalize_code_mode_identifier(tool.name.as_str());
             let summary = deferred_tool_short_description(&tool.description);
+            let summary = match JsArguments::for_tool(&tool.tool_name, tool.kind) {
+                JsArguments::String(key) => format!("({key}: string) {summary}"),
+                _ => summary,
+            };
             if summary.is_empty() {
                 lines.push(format!("- `tools.{global_name}`"));
             } else {
@@ -574,7 +612,11 @@ pub fn render_code_mode_sample(
     input_type: String,
     output_type: String,
 ) -> String {
-    let signature = render_method_signature(tool_name, input_name, &input_type, &output_type);
+    let signature = render_method_signature(
+        tool_name,
+        &format!("{input_name}: {input_type}"),
+        &output_type,
+    );
     render_description_with_signature(description, &signature)
 }
 
@@ -590,25 +632,48 @@ fn render_description_with_signature(description: &str, signature: &str) -> Stri
 }
 
 pub fn render_code_mode_signature(definition: &ToolDefinition) -> String {
-    let input_name = match definition.kind {
-        CodeModeToolKind::Function => "args",
-        CodeModeToolKind::Freeform => "input",
+    let render_input = |schema: &JsonValue| {
+        render_json_schema_to_typescript_with_budget(
+            schema,
+            definition
+                .input_schema_max_bytes
+                .unwrap_or(crate::json_schema_types::DEFAULT_INPUT_SCHEMA_MAX_BYTES),
+            /*show_numeric_bounds*/ true,
+        )
     };
-    let input_type = match definition.kind {
-        CodeModeToolKind::Function => definition
-            .input_schema
-            .as_ref()
-            .map(|schema| {
-                render_json_schema_to_typescript_with_budget(
-                    schema,
-                    definition
-                        .input_schema_max_bytes
-                        .unwrap_or(crate::json_schema_types::DEFAULT_INPUT_SCHEMA_MAX_BYTES),
-                    /*show_numeric_bounds*/ true,
-                )
-            })
-            .unwrap_or_else(|| "unknown".to_string()),
-        CodeModeToolKind::Freeform => "string".to_string(),
+    let parameters = match JsArguments::for_tool(&definition.tool_name, definition.kind) {
+        JsArguments::Empty => String::new(),
+        JsArguments::String(key) => format!("{key}: string"),
+        JsArguments::WithOptions(key) => {
+            let mut params = format!("{key}: string");
+            if let Some(mut schema) = definition.input_schema.clone()
+                && let Some(fields) = schema
+                    .get_mut("properties")
+                    .and_then(JsonValue::as_object_mut)
+            {
+                fields.remove(key);
+                if !fields.is_empty() {
+                    if let Some(required) =
+                        schema.get_mut("required").and_then(JsonValue::as_array_mut)
+                    {
+                        required.retain(|field| field != key);
+                    }
+                    params.push_str(&format!(", options?: {}", render_input(&schema)));
+                }
+            }
+            params
+        }
+        JsArguments::Standard => match definition.kind {
+            CodeModeToolKind::Function => {
+                let input = definition
+                    .input_schema
+                    .as_ref()
+                    .map(render_input)
+                    .unwrap_or_else(|| "unknown".to_string());
+                format!("args: {input}")
+            }
+            CodeModeToolKind::Freeform => "input: string".to_string(),
+        },
     };
     let output_type = if let Some(structured_content_schema) =
         mcp_structured_content_schema(definition.output_schema.as_ref())
@@ -626,17 +691,12 @@ pub fn render_code_mode_signature(definition: &ToolDefinition) -> String {
             .map(render_json_schema_to_typescript)
             .unwrap_or_else(|| "unknown".to_string())
     };
-    render_method_signature(&definition.name, input_name, &input_type, &output_type)
+    render_method_signature(&definition.name, &parameters, &output_type)
 }
 
-fn render_method_signature(
-    tool_name: &str,
-    input_name: &str,
-    input_type: &str,
-    output_type: &str,
-) -> String {
+fn render_method_signature(tool_name: &str, parameters: &str, output_type: &str) -> String {
     let tool_name = normalize_code_mode_identifier(tool_name);
-    format!("{tool_name}({input_name}: {input_type}): Promise<{output_type}>;")
+    format!("{tool_name}({parameters}): Promise<{output_type}>;")
 }
 
 fn render_tool_heading(global_name: &str, raw_name: &str) -> String {

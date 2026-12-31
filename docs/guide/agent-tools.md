@@ -1,11 +1,19 @@
 # Agent tools and change review
 
+Inside `exec`, pass the command or image path first and any options
+second. For example, `await tools.exec_command("pwd", {workdir: "src"})`
+runs in `src` without moving the thread. Use `tools.title("Fix login")`
+to set the title and `tools.get_context_remaining()` to check the budget.
+Look up the current session's tool signatures in `ALL_TOOLS`.
+Single-object calls still work. Don't repeat the first argument in the
+options object or pass extra arguments.
+
 Call `cd(path)` once per JavaScript cell to move this thread. It takes
 effect only after the cell succeeds. Later statements in the same cell
 still use the original directory. For example:
 
 ```js
-const run = await tools.exec_command({cmd: "git worktree add ../fix"});
+const run = await tools.exec_command("git worktree add ../fix");
 if (run.exit_code === 0) cd("../fix");
 else text(run);
 ```

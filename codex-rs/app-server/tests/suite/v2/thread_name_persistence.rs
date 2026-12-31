@@ -117,7 +117,11 @@ async fn title_tool_publishes_and_persists_the_current_task() -> Result<()> {
     let steps = [("one", "Restore drafts"), ("two", "Test draft recovery")];
     let mut sequence = Vec::new();
     for (id, title) in steps {
-        let code = format!(r#"text(await tools.title({{title: " {title} "}}))"#);
+        let code = if id == "one" {
+            format!(r#"text(await tools.title({{title: " {title} "}}))"#)
+        } else {
+            format!(r#"text(await tools.title(" {title} "))"#)
+        };
         sequence.push(responses::sse(vec![
             responses::ev_response_created(id),
             responses::ev_custom_tool_call(id, "exec", &code),

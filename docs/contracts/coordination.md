@@ -140,7 +140,7 @@ Inherited from [product requirements](../product.md#user-requirements):
   even a partial JSON number can parse successfully.
 
   ```js
-  const r = await tools.exec_command({cmd: "printf 12345"});
+  const r = await tools.exec_command("printf 12345");
   if (r.status === "completed" && r.exit_code === 0 && !r.truncated) {
     text(JSON.parse(r.output));
   }

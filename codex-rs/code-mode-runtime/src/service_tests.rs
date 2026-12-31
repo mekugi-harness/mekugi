@@ -1759,6 +1759,123 @@ async fn global_scope_contains_only_allowed_items() {
 }
 
 #[tokio::test]
+async fn js_tool_arguments_reach_the_host_as_named_fields() {
+    struct EchoInput;
+    impl CodeModeSessionDelegate for EchoInput {
+        fn invoke_tool<'a>(
+            &'a self,
+            invocation: CodeModeNestedToolCall,
+            _cancellation_token: CancellationToken,
+        ) -> ToolInvocationFuture<'a> {
+            Box::pin(async move {
+                Ok(CodeModeToolResult::from(
+                    invocation.input.unwrap_or(JsonValue::Null),
+                ))
+            })
+        }
+
+        fn notify<'a>(
+            &'a self,
+            _call_id: String,
+            _cell_id: CellId,
+            _text: String,
+            _cancellation_token: CancellationToken,
+        ) -> NotificationFuture<'a> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn cell_closed(&self, _cell_id: &CellId) {}
+    }
+    let enabled_tools = [
+        ToolName::plain("title"),
+        ToolName::plain("get_context_remaining"),
+        ToolName::plain("exec_command"),
+        ToolName::plain("view_image"),
+        ToolName::plain("send_message_to_user_async"),
+        ToolName::namespaced("collaboration", "inspect_agent"),
+        ToolName::namespaced("collaboration", "interrupt_agent"),
+        ToolName::namespaced("mcp__other", "title"),
+    ]
+    .into_iter()
+    .map(|tool_name| ToolDefinition {
+        name: match &tool_name.namespace {
+            Some(ns) => format!("{ns}__{}", tool_name.name),
+            None => tool_name.name.clone(),
+        },
+        tool_name,
+        ..echo_tool()
+    })
+    .collect();
+    let source = r#"
+const options = Object.freeze({workdir:"src",tty:false,max_output_tokens:10});
+text([
+    await tools.get_context_remaining(),
+    await tools.get_context_remaining({}),
+    await tools.title("Check"),
+    await tools.title({title:"Check"}),
+    await tools.exec_command("pwd", options),
+    await tools.exec_command("pwd", undefined),
+    await tools.view_image("a.png", {detail:"original"}),
+    await tools.send_message_to_user_async("Done"),
+    await tools.collaboration__inspect_agent("/root/a"),
+    await tools.collaboration__interrupt_agent("/root/b"),
+    await tools.mcp__other__title({value:"Other"}),
+]);
+for (const invalid of [
+    () => tools.get_context_remaining({bad:true}),
+    () => tools.title("Check", {}),
+    () => tools.exec_command("pwd", {cmd:"other"}),
+    () => tools.exec_command("pwd", null),
+    () => tools.exec_command("pwd", {}, {}),
+    () => tools.exec_command({cmd:"pwd"}, options),
+    () => tools.mcp__other__title({}, {}),
+]) {
+    try { invalid(); } catch (e) {
+        if (/takes no arguments|too many arguments|do not repeat cmd|options must be an object/.test(String(e))) continue;
+        throw e;
+    }
+    throw Error("invalid call dispatched");
+}
+"#;
+    let service = InProcessCodeModeSession::new();
+    let response = service
+        .execute(
+            ExecuteRequest {
+                enabled_tools,
+                yield_time_ms: None,
+                ..execute_request(source)
+            },
+            Arc::new(EchoInput),
+            None,
+        )
+        .await
+        .unwrap()
+        .initial_response()
+        .await
+        .unwrap();
+    let RuntimeResponse::Result {
+        content_items,
+        error_text: None,
+        ..
+    } = response
+    else {
+        panic!("argument binding failed: {response:?}");
+    };
+    let [FunctionCallOutputContentItem::InputText { text }] = content_items.as_slice() else {
+        panic!("unexpected output: {content_items:?}");
+    };
+    assert_eq!(
+        serde_json::from_str::<JsonValue>(text).unwrap(),
+        serde_json::json!([
+            null, {}, {"title":"Check"}, {"title":"Check"},
+            {"cmd":"pwd","workdir":"src","tty":false,"max_output_tokens":10},
+            {"cmd":"pwd"}, {"path":"a.png","detail":"original"}, {"message":"Done"},
+            {"target":"/root/a"}, {"target":"/root/b"}, {"value":"Other"}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn fs_invalid_arguments_reject_without_invoking_a_tool() {
     let response = execute(
         &InProcessCodeModeSession::new(),
