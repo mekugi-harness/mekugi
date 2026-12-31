@@ -1,5 +1,5 @@
-use crate::cloud_plugin::MAX_CONNECTOR_IDS_PER_PLUGIN;
-use crate::cloud_plugin::MAX_PLUGIN_DISPLAY_NAME_CHARS;
+const MAX_PLUGIN_DISPLAY_NAME_CHARS: usize = 64;
+const MAX_CONNECTOR_IDS_PER_PLUGIN: usize = 64;
 use crate::plugin_contributor_state::SelectedPluginMetadata;
 use codex_core_plugins::PluginCatalogEntry;
 use codex_core_plugins::PluginSourceLocation;

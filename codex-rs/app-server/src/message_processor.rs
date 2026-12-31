@@ -260,7 +260,6 @@ impl ConnectionSessionState {
 }
 
 pub(crate) struct MessageProcessorArgs {
-    pub(crate) cloud_skill_provider: Option<Arc<dyn codex_skills_extension::SkillProvider>>,
     pub(crate) outgoing: Arc<OutgoingMessageSender>,
     pub(crate) config: Arc<Config>,
     /// Original project context, retained even when startup falls back to defaults.
@@ -286,7 +285,6 @@ impl MessageProcessor {
     /// `Sender` so handlers can enqueue messages to be written to stdout.
     pub(crate) fn new(args: MessageProcessorArgs) -> Self {
         let MessageProcessorArgs {
-            cloud_skill_provider,
             outgoing,
             config,
             startup_cwd,
@@ -362,7 +360,6 @@ impl MessageProcessor {
                     thread_manager: thread_manager.clone(),
                     environment_manager: Arc::clone(&environment_manager_for_extensions),
                     executor_skill_provider: Arc::clone(&executor_skill_provider),
-                    cloud_skill_provider: cloud_skill_provider.clone(),
                     git_attribution_base_url: config.chatgpt_base_url.clone(),
                     http_client_factory: config.http_client_factory(),
                     queue_service: queue_service.clone(),

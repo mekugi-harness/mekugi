@@ -1,5 +1,3 @@
-mod catalog_observability;
-mod cloud_plugin;
 mod plugin;
 mod plugin_contributor;
 mod plugin_contributor_state;

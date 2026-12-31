@@ -1729,13 +1729,6 @@ impl CodexThread {
 
     /// Refreshes this thread's Apps tools before returning their runtime state.
 
-    /// Refreshes cloud plugin and skill catalogs before input admission, without starting a turn.
-    /// Serializes publication with step preparation and marks MCP dirty for later reconciliation.
-    /// Accepts complete or partial catalogs; failed discovery remains retryable.
-    pub async fn refresh_cloud_plugins(&self) -> anyhow::Result<()> {
-        self.session.refresh_cloud_plugins().await
-    }
-
     /// Returns the environments configured for future turns.
     pub async fn environment_selections(&self) -> Vec<TurnEnvironmentSelection> {
         self.session.configured_environment_selections().await

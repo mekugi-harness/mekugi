@@ -39,7 +39,6 @@ pub(super) async fn build_test_processor(
     );
     let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
     let processor = Arc::new(MessageProcessor::new(MessageProcessorArgs {
-        cloud_skill_provider: None,
         outgoing,
         startup_cwd: Some(config.cwd.to_path_buf()),
         config,

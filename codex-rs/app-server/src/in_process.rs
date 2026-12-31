@@ -594,7 +594,6 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
         let mut processor_handle = tokio::spawn(async move {
             let (startup_warnings_tx, mut startup_warnings_rx) = mpsc::unbounded_channel();
             let processor = Arc::new(MessageProcessor::new(MessageProcessorArgs {
-                cloud_skill_provider: None,
                 outgoing: Arc::clone(&processor_outgoing),
                 config: args.config,
                 startup_cwd,

@@ -243,7 +243,6 @@ pub(crate) mod submission;
 pub(crate) use reasoning_effort::RequestEffortUsage;
 pub(crate) use submission::Submission;
 use submission::SubmissionOp;
-mod cloud_plugins;
 mod input_queue;
 mod mcp;
 mod mcp_prewarm;
@@ -4472,7 +4471,6 @@ impl Session {
                 extension_data.insert(messages.clone());
             }
             let captured_executor_discovery_v2 = executor_capability_discovery_v2.as_deref();
-            let catalogs = self.lock_cloud_catalogs().await;
             // MCP refresh can be large; keep it off the sampling request's stack.
             let mcp = Box::pin(self.mcp_runtime_for_step(
                 turn_context.as_ref(),
@@ -4569,7 +4567,6 @@ impl Session {
                     .or_cancel(cancellation_token)
                     .await?;
             }
-            drop(catalogs);
             extension_data.insert(selected_plugins);
             let tool_router = Arc::new(build_tool_router(
                 self.as_ref(),

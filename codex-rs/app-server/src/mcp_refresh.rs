@@ -545,7 +545,6 @@ enabled = false
                     sample_responses: Arc::new(
                         crate::thread_sample::SampleResponseRegistry::default(),
                     ),
-                    cloud_skill_provider: None,
                     event_sink: Arc::new(NoopExtensionEventSink),
                     auth_manager: auth_manager.clone(),
                     thread_manager: thread_manager.clone(),

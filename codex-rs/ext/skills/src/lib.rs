@@ -52,7 +52,6 @@ pub use managed::ManagedSkills;
 pub use managed::ManagedSkillsAuthority;
 pub use managed::ManagedSkillsTrust;
 pub use provider::ExecutorSkillProvider;
-pub use provider::FrozenCloudSkillProvider;
 pub use provider::HostSkillProvider;
 pub use provider::SkillProvider;
 pub use required::EnvironmentSkillRequirements;

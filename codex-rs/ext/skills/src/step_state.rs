@@ -184,9 +184,6 @@ pub(crate) enum SkillToolAuthority {
 impl SkillToolAuthority {
     pub(crate) fn from_authority(authority: &crate::catalog::SkillAuthority) -> Option<Self> {
         match &authority.kind {
-            SkillSourceKind::Cloud if authority.id == codex_mcp::CODEX_APPS_MCP_SERVER_NAME => {
-                Some(Self::Cloud)
-            }
             SkillSourceKind::Executor => Some(Self::Executor {
                 id: authority.id.clone(),
             }),

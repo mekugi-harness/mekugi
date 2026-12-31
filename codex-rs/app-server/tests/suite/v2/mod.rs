@@ -42,7 +42,6 @@ mod executor_skills;
 mod executor_skills_spawn;
 mod experimental_api;
 mod experimental_feature_list;
-mod frozen_cloud_skills;
 mod fs;
 #[path = "gateway_oauth_tests.rs"]
 mod gateway_oauth;

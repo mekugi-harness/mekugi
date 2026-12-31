@@ -33,7 +33,6 @@ pub(crate) struct ThreadExtensionDependencies {
     pub(crate) thread_manager: Weak<ThreadManager>,
     pub(crate) environment_manager: Arc<EnvironmentManager>,
     pub(crate) executor_skill_provider: Arc<dyn codex_skills_extension::SkillProvider>,
-    pub(crate) cloud_skill_provider: Option<Arc<dyn codex_skills_extension::SkillProvider>>,
     pub(crate) git_attribution_base_url: String,
     pub(crate) http_client_factory: HttpClientFactory,
     /// Process-scoped queue shared by idle dispatch and app-server requests.
@@ -51,7 +50,6 @@ pub(crate) fn thread_extensions(
         thread_manager,
         environment_manager,
         executor_skill_provider,
-        cloud_skill_provider,
         git_attribution_base_url,
         http_client_factory,
         queue_service,
@@ -79,12 +77,9 @@ pub(crate) fn thread_extensions(
             ImageGenerationStorage::Workspace => None,
         }
     });
-    let mut skill_providers = codex_skills_extension::SkillProviders::new()
+    let skill_providers = codex_skills_extension::SkillProviders::new()
         .with_executor_provider(executor_skill_provider)
         .with_host_provider(Arc::new(codex_skills_extension::HostSkillProvider::new()));
-    if let Some(provider) = cloud_skill_provider {
-        skill_providers = skill_providers.with_cloud_provider(provider);
-    }
     codex_skills_extension::install_with_providers(
         &mut builder,
         skill_providers,
