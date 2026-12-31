@@ -11,6 +11,7 @@ use codex_app_server_protocol::RateLimitWindow;
 use codex_features::Feature;
 use codex_history::InitialHistory;
 use codex_models_manager::model_info::model_info_from_slug;
+use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_protocol::gemini::GeminiAccounts;
@@ -173,6 +174,8 @@ pub(crate) async fn prepare(
     config.service_tier_choice = None;
     config.model_reasoning_effort = None;
     config.model_verbosity = None;
+    config.approvals_reviewer = ApprovalsReviewer::User;
+    config.requested_approvals_reviewer = None;
     if config.gemini_web.workspace_context == Some(false) {
         config
             .features
