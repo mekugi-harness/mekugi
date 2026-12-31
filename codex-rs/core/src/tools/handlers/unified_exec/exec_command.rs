@@ -189,6 +189,12 @@ impl ExecCommandHandler {
         );
         let turn_environment = selected_executor(&environments, &step_context.environments)?;
         let parsed = ParsedExecCommand::parse(&arguments, &session, turn_environment)?;
+        let explicit_workdir = parsed
+            .args
+            .workdir
+            .as_deref()
+            .is_some_and(|workdir| !workdir.is_empty());
+        let raw_cmd = parsed.args.cmd.clone();
         maybe_emit_implicit_skill_invocation(
             &session,
             &step_context,
@@ -215,11 +221,12 @@ impl ExecCommandHandler {
         let hook_command = prepared.hook_command.clone();
         let tool_cwd =
             (!prepared.turn_environment.environment().is_remote()).then(|| prepared.cwd.clone());
+        let code_mode_cell_id = match invocation.source {
+            ToolCallSource::CodeMode { cell_id, .. } => Some(cell_id),
+            ToolCallSource::Direct | ToolCallSource::DirectPlaintextMessage => None,
+        };
         let request = ExecCommandRequest {
-            cell_id: match invocation.source {
-                ToolCallSource::CodeMode { cell_id, .. } => Some(cell_id),
-                ToolCallSource::Direct | ToolCallSource::DirectPlaintextMessage => None,
-            },
+            cell_id: code_mode_cell_id.clone(),
             prepared,
             reservation,
         };
@@ -231,7 +238,21 @@ impl ExecCommandHandler {
             None => manager.exec_command(request, &context).await,
         };
         match result {
-            Ok(response) => Ok(boxed_tool_output(response)),
+            Ok(response) => {
+                if let (Some(cell_id), Some(cmd_cwd)) = (
+                    code_mode_cell_id.as_ref(),
+                    tool_cwd.as_ref().and_then(|cwd| cwd.to_abs_path().ok()),
+                ) {
+                    session.services.code_mode_service.record_exec_command_cwd(
+                        cell_id.as_str(),
+                        explicit_workdir.then(|| cmd_cwd.to_path_buf()),
+                        &raw_cmd,
+                        cmd_cwd.as_path(),
+                        response.exit_code == Some(0),
+                    );
+                }
+                Ok(boxed_tool_output(response))
+            }
             Err(UnifiedExecError::SandboxDenied { output, exit_code }) => {
                 Ok(boxed_tool_output(ExecCommandToolOutput {
                     handoff_reason: None,
