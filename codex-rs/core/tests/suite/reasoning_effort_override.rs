@@ -189,8 +189,7 @@ pub(super) async fn prediction_fork_requests() -> anyhow::Result<Vec<ResponsesRe
         }
         responses::strip_response_item_ids_from_json(responses::strip_metadata_from_json(body))
     };
-    // The ephemeral fork inherits the root declaration, then replaces its
-    // deferred list without the persistent thread's title tool.
+    // The fork inherits the root catalog but cannot rename the persistent thread.
     let mut prediction = comparable(2);
     let input = prediction["input"]
         .as_array_mut()
@@ -199,29 +198,22 @@ pub(super) async fn prediction_fork_requests() -> anyhow::Result<Vec<ResponsesRe
         .iter()
         .find_map(|item| responses::namespace_child_tool(item, "functions", "exec"))
         .expect("inherited exec");
-    let deferred = exec["description"]
-        .as_str()
-        .expect("exec description")
-        .split_once("### Deferred tools\n")
-        .expect("root deferred tools")
-        .1;
-    let (title, shared): (Vec<_>, Vec<_>) = deferred
-        .lines()
-        .partition(|line| line.starts_with("- `tools.title`"));
-    assert_eq!(title.len(), 1);
-    let expected = shared.join("\n");
+    let description = exec["description"].as_str().expect("exec description");
+    let signature = "### `tools.title(title: string): Promise<string>`";
+    assert_eq!(description.matches(signature).count(), 1);
+    assert!(!description.contains("- `tools.title`"));
     let pos = input
         .iter()
         .rposition(|item| item["role"] == "developer")
         .expect("fork tool update");
     let update = input.remove(pos);
-    let replacement = update["content"][0]["text"]
+    let removal = update["content"][0]["text"]
         .as_str()
-        .expect("catalog update")
-        .split_once("### Deferred tools\n")
-        .expect("replacement deferred tools")
-        .1;
-    assert_eq!(replacement, expected);
+        .expect("catalog update");
+    assert_eq!(
+        removal.lines().skip(1).collect::<Vec<_>>(),
+        ["- Tool: tools.title"]
+    );
     assert_eq!(prediction, comparable(3));
     Ok(requests)
 }

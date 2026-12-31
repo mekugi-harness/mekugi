@@ -491,7 +491,8 @@ git diff rust-v0.173.0 HEAD
 - A thread-scoped `account/rateLimits/read` uses the thread's Codex account
   and returns no quota on custom or overridden routes. Live Codex quota
   updates include the source thread ID and are not emitted for those routes.
-- Persistent main threads expose `tools.title(title)` in Code Mode.
+- Persistent main threads include `tools.title(title)` and its signature
+  in the initial Code Mode catalog without a discovery call.
   It renames the current thread via the same store and notification as
   `thread/name/set`. Successful tool calls emit a v2 `titleChange`
   item with a nullable previous title and the new title.

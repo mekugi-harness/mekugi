@@ -169,7 +169,7 @@ pub fn title_tool_spec() -> ToolSpec {
             Some(vec!["title".into()]),
             Some(false.into()),
         ),
-        output_schema: None,
+        output_schema: Some(json!({"type": "string"}).into()),
     })
 }
 

@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=8e413e620c499347):
-        - namespace/functions; hash=8545d20f595fc7e5
+00:additional_tools/developer (1; hash=82d8c79d20a57837):
+        - namespace/functions; hash=bea9d1d19ca515c1
           - custom/exec
           - function/wait
           - function/new_context
@@ -46,8 +46,8 @@ Settings:
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=56f3c29474c50457):
-        - namespace/functions; hash=072f2ad035993eb1
+08:additional_tools/developer (1; hash=2176b383dfc3039f):
+        - namespace/functions; hash=bdb0cdc2c51b1189
           - custom/exec
 09:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -57,8 +57,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 00)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=030d25fcf7b37280):
-        - namespace/functions; hash=3aea749c160c56aa
+00:additional_tools/developer (1; hash=0c2390defc5babd8):
+        - namespace/functions; hash=4e605ba93617ff52
           - custom/exec
           - function/wait
           - function/new_context

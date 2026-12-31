@@ -1101,7 +1101,7 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         && !turn_context.session_source.is_non_root_agent()
         && exec_enabled(registry)
     {
-        registry.add_with_exposure(crate::tools::handlers::Title, ToolExposure::Deferred);
+        registry.add(crate::tools::handlers::Title);
     }
 
     if context.wakeups_enabled && exec_enabled(registry) {

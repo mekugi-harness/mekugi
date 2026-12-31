@@ -18,8 +18,8 @@ Settings:
   tools (1; hash=f359ca6f02a419d6):
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=82b44368f35cfa22):
-        - namespace/functions; hash=f2d25c9244a7c038
+00:additional_tools/developer (1; hash=54abf2e634d188ce):
+        - namespace/functions; hash=2fc063a1774474c4
           - custom/exec
           - function/wait
           - function/new_context
@@ -49,8 +49,8 @@ Settings:
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=cbc7d240c27ef595):
-        - namespace/functions; hash=b3f1d20f7ae68f89
+08:additional_tools/developer (1; hash=fd09cb29d97b0b19):
+        - namespace/functions; hash=33263b17351c0c21
           - custom/exec
 09:message/user:
     Continue after disabling the cwd tool.
@@ -60,8 +60,8 @@ Settings:
 -- request 4 (turn) --
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=2fe45898712d665b):
-        - namespace/functions; hash=7cedbd0bbdb9e977
+12:additional_tools/developer (1; hash=4ef23e3ae43da343):
+        - namespace/functions; hash=a0397f4f0191828b
           - custom/exec
 13:message/developer:
     <tools>
@@ -76,8 +76,8 @@ Settings:
 -- request 6 (turn) --
 16:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-17:additional_tools/developer (1; hash=50d714a230973615):
-        - namespace/functions; hash=431cbe1d416b1023
+17:additional_tools/developer (1; hash=af51447eda7a0419):
+        - namespace/functions; hash=b15a7ac760888587
           - custom/exec
 18:message/developer:
     <tools>
