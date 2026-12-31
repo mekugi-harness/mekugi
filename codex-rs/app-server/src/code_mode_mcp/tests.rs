@@ -61,10 +61,20 @@ async fn recovery_survives_yield_and_applies_only_to_the_originating_session() {
         root.clone(),
         None,
     );
-    let session = super::McpSessionState::new(root.clone(), false, None);
+    let session = super::McpSessionState::new(
+        root.clone(),
+        false,
+        None,
+        std::time::Duration::from_millis(super::MAX_YIELD_TIME_MS),
+    );
     let subdir = root.join("override");
     std::fs::create_dir(&subdir).unwrap();
-    let other = super::McpSessionState::new(root, false, None);
+    let other = super::McpSessionState::new(
+        root,
+        false,
+        None,
+        std::time::Duration::from_millis(super::MAX_YIELD_TIME_MS),
+    );
     let code = format!(
         "// {}\nconst n = ;\nawait fs.writeFile('result', String(n));\ntext('abcdef'.repeat(n));",
         "x".repeat(1500)
@@ -161,7 +171,12 @@ async fn stale_recovery_cannot_discard_state_on_a_reconnected_host() -> anyhow::
         root.clone(),
         None,
     );
-    let session = super::McpSessionState::new(root, false, None);
+    let session = super::McpSessionState::new(
+        root,
+        false,
+        None,
+        std::time::Duration::from_millis(super::MAX_YIELD_TIME_MS),
+    );
     let exec = async |code: &str| {
         super::handle_exec_tool(&state, &session, None, &json!({"code": code})).await
     };
@@ -321,7 +336,8 @@ await utils.replaceFile("hello.txt", "world", "mekugi");
 const content = await fs.readFile("hello.txt", "utf8");
 const signature = name => ALL_TOOLS.find(t => t.name === name).signature;
 if (!signature("exec_command").includes("argv") ||
-    !signature("wait_command").includes("yield_time_ms") ||
+    signature("exec_command").includes("yield_time_ms") ||
+    signature("wait_command").includes("yield_time_ms") ||
     signature("wait_command").includes("wake_reason"))
   throw Error("ACP PTY signatures missing or replaced by native ones");
 const sh = await tools.exec_command({ cmd: "printf 'shell-ok'" });
@@ -819,6 +835,7 @@ async fn pty_handlers_match_the_acp_catalog() {
         json!({"argv":[]}),
         json!({"cmd":"true","unknown":true}),
         json!({"cmd":"true","env":{"N":4}}),
+        json!({"cmd":"true","yield_time_ms":1000}),
     ] {
         let tool = tools.iter().find(|t| t.name == "exec_command").unwrap();
         assert!(
@@ -836,6 +853,13 @@ async fn pty_handlers_match_the_acp_catalog() {
             .is_err()
         );
     }
+    for name in ["exec_command", "wait_command", "request_user_input_async"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        assert!(
+            tool.pauses_cell_deadline,
+            "{name} should pause cell deadline"
+        );
+    }
     assert_eq!(pty.tracked_session_count().await, 0);
 }
 
@@ -843,11 +867,11 @@ async fn pty_handlers_match_the_acp_catalog() {
 #[tokio::test]
 async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
     let tmp = TempDir::new().unwrap();
-    let pty = super::pty::PtyManager::new();
+    let pty = super::pty::PtyManager::with_foreground_wait(std::time::Duration::from_millis(80));
     let here = CellId::new("here".into());
     let other = CellId::new("other".into());
     let launch = async |cell: &CellId, cmd: &str| {
-        let input = json!({"cmd":cmd, "background":true, "login":false});
+        let input = json!({"cmd":cmd, "shell":"/bin/sh", "background":true, "login":false});
         pty.exec_command(cell.clone(), &input, tmp.path(), CancellationToken::new())
             .await
             .unwrap()["session_id"]
@@ -855,8 +879,16 @@ async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
             .unwrap()
     };
     let previous = launch(&other, "printf old").await;
-    let first = launch(&here, "printf one").await;
-    let second = launch(&here, "printf two").await;
+    let first = launch(
+        &here,
+        "while [ ! -f release ]; do sleep .01; done; printf one",
+    )
+    .await;
+    let second = launch(
+        &here,
+        "while [ ! -f release ]; do sleep .01; done; printf two",
+    )
+    .await;
     let wait = async |args: Value| {
         pty.wait_command(&here, &args, CancellationToken::new())
             .await
@@ -864,16 +896,18 @@ async fn cell_wait_collects_only_its_own_unread_results_and_retries_pending() {
     for invalid in [
         json!({"session_ids":[]}),
         json!({"wait_mode":"all"}),
+        json!({"yield_time_ms":0}),
         json!({"session_ids":[first,999]}),
         json!({"session_ids":[first,first]}),
     ] {
         assert!(wait(invalid).await.is_err());
     }
-    let early = wait(json!({"yield_time_ms":0})).await.unwrap();
+    let early = wait(json!({})).await.unwrap();
     assert_eq!(
         early,
         json!({"results":[], "pending":[{"session_id":first},{"session_id":second}]})
     );
+    std::fs::write(tmp.path().join("release"), "").unwrap();
     let done = wait(json!({})).await.unwrap();
     assert_eq!(
         done,
@@ -941,7 +975,7 @@ async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
     let err = pty
         .exec_command(
             CellId::new("launch".into()),
-            &json!({ "cmd": "sleep 30", "yield_time_ms": 5000 }),
+            &json!({ "cmd": "sleep 30" }),
             tmp.path(),
             cancel,
         )
@@ -955,7 +989,7 @@ async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
     let shutdown_err = pty
         .exec_command(
             CellId::new("launch".into()),
-            &json!({ "cmd": "printf hi", "yield_time_ms": 1000 }),
+            &json!({ "cmd": "printf hi" }),
             tmp.path(),
             CancellationToken::new(),
         )

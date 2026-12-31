@@ -33,8 +33,8 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_CONCURRENT_SESSIONS: usize = 32;
-const DEFAULT_YIELD_TIME_MS: u64 = 10_000;
-const MAX_YIELD_TIME_MS: u64 = 300_000;
+const DEFAULT_FOREGROUND_WAIT_MS: u64 = 300_000;
+const MAX_TIMEOUT_MS: u64 = 300_000;
 
 // ACP owns a PTY session, not a native turn. Its argv, stdin and polling
 // contracts must describe these handlers rather than unified exec.
@@ -70,11 +70,8 @@ struct ExecOptions {
     tty: bool,
     #[serde(default)]
     background: bool,
-    /// Foreground limit (max 300000 ms). Terminate instead of yielding.
+    /// Hard runtime limit in milliseconds (max 300000 ms). Terminates on expiry.
     timeout_ms: Option<u64>,
-    /// Foreground wait (default 10000, max 300000 ms). With both limits
-    /// set, terminate at yield_time_ms instead of timeout_ms.
-    yield_time_ms: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -82,7 +79,6 @@ struct ExecOptions {
 struct WaitArgs {
     #[schemars(length(min = 1))]
     session_ids: Option<Vec<u64>>,
-    yield_time_ms: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -204,13 +200,20 @@ struct CollectOutcome {
 
 pub(crate) struct PtyManager {
     next_id: AtomicU64,
+    foreground_wait: Duration,
     state: Mutex<PtySessionsState>,
 }
 
 impl PtyManager {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
+        Self::with_foreground_wait(Duration::from_millis(DEFAULT_FOREGROUND_WAIT_MS))
+    }
+
+    pub(crate) fn with_foreground_wait(foreground_wait: Duration) -> Self {
         Self {
             next_id: AtomicU64::new(1),
+            foreground_wait,
             state: Mutex::new(PtySessionsState {
                 sessions: HashMap::new(),
                 active_meta: HashMap::new(),
@@ -323,14 +326,12 @@ impl PtyManager {
 
         let background = options.background;
         let timeout_ms = options.timeout_ms;
-        let yield_time_ms = if background {
-            0
+        let wait_limit = if background {
+            Duration::ZERO
+        } else if let Some(ms) = timeout_ms {
+            Duration::from_millis(ms.min(MAX_TIMEOUT_MS))
         } else {
-            options
-                .yield_time_ms
-                .or(timeout_ms)
-                .unwrap_or(DEFAULT_YIELD_TIME_MS)
-                .min(MAX_YIELD_TIME_MS)
+            self.foreground_wait
         };
 
         let mut env: HashMap<String, String> = std::env::vars().collect();
@@ -425,7 +426,7 @@ impl PtyManager {
 
         let outcome = collect_output(
             &mut proc,
-            Duration::from_millis(yield_time_ms),
+            wait_limit,
             timeout_ms.is_some() && !background,
             proc_cancel,
         )
@@ -479,11 +480,7 @@ impl PtyManager {
             }
             selected
         };
-        let yield_ms = args
-            .yield_time_ms
-            .unwrap_or(DEFAULT_YIELD_TIME_MS)
-            .min(MAX_YIELD_TIME_MS);
-        let deadline = Instant::now() + Duration::from_millis(yield_ms);
+        let deadline = Instant::now() + self.foreground_wait;
         tokio::select! {
             _ = cancellation.cancelled() => return Err("command cancelled".to_string()),
             _ = futures::future::join_all(selected.iter_mut()

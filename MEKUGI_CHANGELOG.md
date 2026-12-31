@@ -70,6 +70,8 @@ git diff rust-v0.173.0 HEAD
   the per-call yield cap above the 120s default (up to 300s), `GET /mcp` SSE
   `roots/list` session-workdir tracking, and `POST /sessions/{id}/owner` plus
   `mcpSessionId` receipt metadata for out-of-band ACP session attribution.
+  Nested `exec_command` and `wait_command` drop `yield_time_ms` and pause
+  the cell deadline while waiting (up to the configured yield cap).
   Async questions, messages and `cd(path)` are nested in `exec`, alongside
   `fs`, `utils` and `ui`. The server uses its sibling `codex-code-mode-host`
   for bundled ACP sessions. The hidden

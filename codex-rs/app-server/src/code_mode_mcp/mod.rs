@@ -122,13 +122,18 @@ struct McpSessionState {
 }
 
 impl McpSessionState {
-    fn new(workdir: PathBuf, workdir_locked: bool, acp_session_id: Option<String>) -> Self {
+    fn new(
+        workdir: PathBuf,
+        workdir_locked: bool,
+        acp_session_id: Option<String>,
+        foreground_wait: Duration,
+    ) -> Self {
         Self {
             workdir: tokio::sync::RwLock::new(workdir),
             workdir_locked: AtomicBool::new(workdir_locked),
             acp_session_id: Mutex::new(acp_session_id),
             code_mode: Mutex::new(None),
-            pty: Arc::new(PtyManager::new()),
+            pty: Arc::new(PtyManager::with_foreground_wait(foreground_wait)),
             sse_tx: Mutex::new(None),
             next_server_req_id: AtomicU64::new(1),
             next_wakeup_id: AtomicU64::new(1),
@@ -330,11 +335,20 @@ fn nested_tool_definitions(shell_guidance: &str) -> Vec<ToolDefinition> {
             .into_iter()
             .filter_map(|spec| pty::adapt_tool(spec, shell_guidance)),
     );
-    codex_tools::collect_code_mode_tool_definitions(
+    let mut defs = codex_tools::collect_code_mode_tool_definitions(
         &specs,
         /*code_mode_input_schema_max_bytes*/ None,
         ToolCatalogFormat::Structured,
-    )
+    );
+    for def in &mut defs {
+        if matches!(
+            def.name.as_str(),
+            "exec_command" | "wait_command" | "request_user_input_async"
+        ) {
+            def.pauses_cell_deadline = true;
+        }
+    }
+    defs
 }
 
 fn resolve_host_program(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -879,6 +893,7 @@ async fn handle_mcp_post(
                     workdir,
                     workdir_locked,
                     acp_session_override,
+                    Duration::from_millis(state.max_yield_time_ms),
                 )),
             )
             .await;
@@ -1018,6 +1033,7 @@ async fn get_or_create_session(
         workdir,
         workdir_locked,
         acp_session_override,
+        Duration::from_millis(state.max_yield_time_ms),
     ));
     insert_session_bounded(state, sid, Arc::clone(&created)).await;
     created
