@@ -87,6 +87,11 @@ instructions. Ask for one by name when you want a specific read or review:
 | `msymbol` | Batched definitions/references | Go: `gopls`; JS/TS/JSON: TypeScript 7 `tsc`; Python: `pyright-langserver`; Rust: see below |
 | `mfinspect` | Structural outlines | None |
 
+For reads, `mcat`, `mfinspect`, `msymbol` and `mchanges` skip unknown flags.
+Only the flag itself is skipped, so `mcat -r file.rs 1:5` reads lines 1 to 5.
+Use `--` before paths starting with a dash. Commands that can write files
+(`mchanges apply`, `mchanges revert` and `mrun`) still reject unknown flags.
+
 Shell commands receive `SESSION_TMP`, a prepared private scratch directory
 appended to `PATH` and listed in the model's environment facts
 (`on_path="true"` on `<session_tmp>`). Use `"$SESSION_TMP/name"` instead of

@@ -226,7 +226,10 @@ fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
                 thread_id = Some(val.clone());
             }
             other if other.starts_with('-') => {
-                return Err(format!("unknown flag `{other}`"));
+                // Never ignore a potential safeguard like --dry-run on writes.
+                if matches!(mode, CommandMode::Revert | CommandMode::Apply) {
+                    return Err(format!("unknown flag `{other}`"));
+                }
             }
             positional => {
                 if paths.is_empty() && looks_like_change_id_or_range(positional) {

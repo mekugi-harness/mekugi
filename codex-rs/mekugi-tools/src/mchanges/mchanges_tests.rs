@@ -119,7 +119,12 @@ fn list_summary_diff_history_and_path_scoped_revert_apply() {
     );
     assert_eq!(r1.id.as_str(), "amber1");
 
-    let list_out = f.run(&["--list"]);
+    for action in ["apply", "revert"] {
+        let out = f.run(&[action, "--dry-run", "amber1"]);
+        assert!(out.stderr.contains("unknown flag `--dry-run`"));
+    }
+
+    let list_out = f.run(&["-r", "--list"]);
     assert_eq!(list_out.exit_code, 0);
     assert!(list_out.stdout.contains("amber1") && list_out.stdout.contains("mchanges_apply"));
 

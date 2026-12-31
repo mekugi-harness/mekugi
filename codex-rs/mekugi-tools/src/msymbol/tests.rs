@@ -41,13 +41,9 @@ fn cli_parsing_and_validation() {
     assert_eq!(out.exit_code, 1);
     assert!(out.stderr.contains("mode must be def or refs"));
 
-    let out = execute(&s(&["def", "a.go", "Foo", "2"]), false);
+    let out = execute(&s(&["-r", "def", "a.go", "--extra=yes", "Foo", "2"]), false);
     assert_eq!(out.exit_code, 1);
     assert!(out.stderr.contains("N requires an explicit LINE"));
-
-    let out = execute(&s(&["--max-tokens", "100", "def", "a.go", "Foo"]), false);
-    assert_eq!(out.exit_code, 1);
-    assert!(out.stderr.contains("unknown option"));
 
     let out = execute(&s(&["--workspace", "", "def", "a.go", "Foo"]), false);
     assert_eq!(out.exit_code, 1);

@@ -237,7 +237,7 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
             continue;
         }
         if !ended && arg.starts_with('-') {
-            return Err(format!("unknown option {arg:?}"));
+            continue;
         }
         operands.push(arg);
     }
