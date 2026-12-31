@@ -322,3 +322,6 @@ fn managed_config_path_from_debug_env() -> Option<PathBuf> {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod agy_agent_tests;

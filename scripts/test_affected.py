@@ -419,6 +419,26 @@ class AffectedPlanTests(unittest.TestCase):
             ],
         )
 
+    def test_agy_profile_inputs_select_drift_check(self):
+        for path in (
+            "internal/acpbridge/mekugi_agent.md",
+            "internal/acpbridge/mekugi_agent.md.tmpl",
+            "codex-rs/tools/src/code_mode_mcp_contract.rs",
+            "codex-rs/code-mode-protocol/src/description.rs",
+            "codex-rs/models-manager/prompt_stripped.md",
+            "codex-rs/app-server/src/code_mode_mcp/pty.rs",
+        ):
+            with self.subTest(path=path):
+                plan = AFFECTED.plan_affected([path], ROOT)
+                self.assertTrue(
+                    plan.rust_fallback
+                    or (
+                        "--bin-test",
+                        "codex-app-server:mekugi-app-server=agy_agent_matches_mcp_catalog",
+                    )
+                    in plan.native_tests
+                )
+
     def test_changed_runtime_library_test_is_not_replaced_by_default_lane(self):
         plan = AFFECTED.plan_affected(
             ["codex-rs/core/src/config/config_tests.rs"], ROOT

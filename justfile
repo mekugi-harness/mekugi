@@ -549,6 +549,14 @@ clippy *args:
 test-rust *args:
     {{ just }} _test-env python3 runtime/build.py nextest "$@"
 
+# Render the embedded agy profile from the native Code Mode catalog.
+write-agy-agent:
+    MEKUGI_WRITE_AGY_AGENT=1 {{ just }} check-agy-agent
+
+# Compare the checked-in profile with the current template and tool contracts.
+check-agy-agent:
+    {{ just }} test-native -- -p codex-app-server --bin mekugi-app-server -- agy_agent_matches_mcp_catalog
+
 # Regenerate codex-rs/core/config.schema.json.
 [working-directory('codex-rs')]
 write-config-schema:

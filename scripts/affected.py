@@ -607,6 +607,22 @@ def plan_affected(
             if rel_path.startswith("codex-rs/app-server-protocol/schema/typescript/"):
                 webui = True
 
+    # The default native lane already runs all app-server binary tests.
+    if not rust_fallback and (
+        any(
+            path.startswith("internal/acpbridge/mekugi_agent.md") for path in normalized
+        )
+        or rust_packages.intersection(
+            {"codex-code-mode-protocol", "codex-tools", "codex-models-manager"}
+        )
+    ):
+        native_tests.add(
+            (
+                "--bin-test",
+                "codex-app-server:mekugi-app-server=agy_agent_matches_mcp_catalog",
+            )
+        )
+
     resolved_go = ("./...",) if go_workspace else tuple(sorted(go_packages))
     resolved_rust = tuple(sorted(rust_packages))
     return VerificationPlan(
