@@ -84,7 +84,7 @@ title(args: { title: string; })
 ## Inside `exec`
 
 Run JavaScript code to orchestrate/compose tool calls
-- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
+- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and files or shell redirection for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
 - Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
 - Filter large results in JS; print each result once.
@@ -106,7 +106,7 @@ Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: n
 `await utils.replaceFile(path, transform)` edits UTF-8 via a sync or async string transform, skipping unchanged writes. Shorthand `await utils.replaceFile(path, oldText, newText, opts?)` uses the same literal checks.
 
 ### `exec_command`
-Run a shell command or argv. Wait for a returned session_id with wait_command.
+Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
 
 exec tool declaration:
 ```ts
@@ -115,38 +115,38 @@ declare const tools: { exec_command(args: {
   background?: boolean;
   // Shell command to execute.
   cmd: string;
-  env?: { [key: string]: string; };
-  // Defaults to true.
+  // Request login-shell startup. Omit to inherit.
   login?: boolean;
+  // Output token budget (default 10000, subject to policy).
+  max_output_tokens?: number /* minimum: 0.0 */;
   // Shell binary. Defaults to the user's shell.
   shell?: string;
-  // Initial pipe input. Incompatible with tty.
-  stdin?: string;
-  // Foreground limit (max 300000 ms). Terminate instead of yielding.
+  // Hard runtime limit in milliseconds. Expiry terminates the process group.
   timeout_ms?: number /* minimum: 0.0 */;
   // Open a PTY. Output arrives in batches. No stdin.
   tty?: boolean;
-  // Working directory relative to the cell cwd.
+  // Command directory. Defaults and relative paths use the cell `workdir` or session cwd.
   workdir?: string;
-  // Foreground wait (default 10000, max 300000 ms). With both limits set, terminate at yield_time_ms instead of timeout_ms.
-  yield_time_ms?: number /* minimum: 0.0 */;
-} | {
-  // Executable followed by arguments, without a shell.
-  argv: Array<string>;
-  // Return a session_id immediately after launch.
-  background?: boolean;
-  env?: { [key: string]: string; };
-  // Initial pipe input. Incompatible with tty.
-  stdin?: string;
-  // Foreground limit (max 300000 ms). Terminate instead of yielding.
-  timeout_ms?: number /* minimum: 0.0 */;
-  // Open a PTY. Output arrives in batches. No stdin.
-  tty?: boolean;
-  // Working directory relative to the cell cwd.
-  workdir?: string;
-  // Foreground wait (default 10000, max 300000 ms). With both limits set, terminate at yield_time_ms instead of timeout_ms.
-  yield_time_ms?: number /* minimum: 0.0 */;
-}): Promise<{ exit_code: number; output: string; } | { output: string; session_id: number; }>; };
+}): Promise<{
+  chunk_id?: string;
+  // Run ID for mekugi:run/<id>.
+  event_call_id?: string;
+  exit_code?: number;
+  handoff_reason?: "requested" | "foreground_wait_elapsed";
+  log_error?: string;
+  // Full log for rg/mcat.
+  log_path?: string;
+  original_token_count: number;
+  output: string;
+  returned_token_count: number;
+  // Session ID for wait_command.
+  session_id?: number;
+  status: "completed" | "backgrounded" | "interactive";
+  termination_reason?: "timeout" | "cancelled" | "failed";
+  total_lines?: number;
+  truncated: boolean;
+  wall_time_seconds: number;
+}>; };
 ```
 
 ### `request_user_input_async`
@@ -192,15 +192,33 @@ declare const tools: { send_message_to_user_async(args: {
 ```
 
 ### `wait_command`
-Wait for all, collecting each once. Read output from results. Rewait only on pending IDs. For long waits, schedule one wake-up instead of polling.
+Wait for all or reread results. May wake on idle, PTY output or after 5 min. Rewait on pending IDs.
 
 exec tool declaration:
 ```ts
 declare const tools: { wait_command(args: {
+  // Combined completed output budget.
+  max_output_tokens?: number /* minimum: 0.0 */;
   // Distinct IDs, including earlier cells. Omit for this cell's uncollected sessions.
-  session_ids?: Array<number /* minimum: 0.0 */>;
-  yield_time_ms?: number /* minimum: 0.0 */;
-}): Promise<{ pending: Array<{ session_id: number; }>; results: Array<{ exit_code: number; output: string; session_id: number; status: "completed"; }>; }>; };
+  session_ids?: Array<number>;
+}): Promise<{ pending: Array<{ elapsed_ms: number; idle_ms: number; log_path?: string; output_tail?: string; session_id: number; status: "running" | "interactive" | "finalizing"; }>; results: Array<{
+  chunk_id?: string;
+  // Run ID for mekugi:run/<id>.
+  event_call_id?: string;
+  exit_code?: number;
+  log_error?: string;
+  // Full log for rg/mcat.
+  log_path?: string;
+  original_token_count: number;
+  output: string;
+  returned_token_count: number;
+  session_id: number;
+  status: "completed";
+  termination_reason?: "timeout" | "cancelled" | "failed";
+  total_lines?: number;
+  truncated: boolean;
+  wall_time_seconds: number;
+} | { event_call_id: string; result_blocked: boolean; session_id: number; status: "completed"; }>; waited_ms: number; wake_reason: "completed" | "wait_elapsed" | "output_idle" | "interactive_output" | "steered"; }>; };
 ```
 
 - Use `workdir` for a cell-specific cwd. An explicit first-line
