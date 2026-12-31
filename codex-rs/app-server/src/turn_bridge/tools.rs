@@ -174,7 +174,7 @@ pub(super) fn specs() -> Value {
         {
             "name": PUBLIC_TOOL_NAME,
             "description": format!(
-                "Run shell commands, edit files, inspect git repos, build, test and deploy in the active Mekugi turn.\n{exec}\nGemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed. Only after a tool step limit, end with [mekugi:continue] on its own line to continue."
+                "Run shell commands, edit files, inspect git repos, build, test and deploy in the active Mekugi turn.\n{exec}\nGemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed. If authorized work remains unfinished when stopping (not waiting on the user), end with [mekugi:continue] on its own line to continue."
             ),
             "inputSchema": contract::schema::<Exec>(),
         },
