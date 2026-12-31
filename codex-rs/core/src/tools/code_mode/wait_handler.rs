@@ -229,6 +229,13 @@ impl CodeModeWaitHandler {
                     .observe(None, &response, || super::recovery_workspace(&step_context));
                 let fs_receipt = service.finish_cell_fs(&exec, &response).await;
                 super::emit_media_items(&exec, &call_id, &response).await;
+                let context_window_id = exec.session.current_window_id().await;
+                let cd_nudge_hint = service.finish_cell_cd_nudge(
+                    &cell_id,
+                    &response,
+                    &step_context,
+                    &context_window_id,
+                );
                 step_context.request_cd(&call_id, &response);
                 let (output, figure_usage) = handle_runtime_response_with_usage(
                     &step_context.settings.model_info,
@@ -243,6 +250,7 @@ impl CodeModeWaitHandler {
                     fs_receipt,
                     runs,
                     recovery_hint,
+                    cd_nudge_hint,
                 );
                 super::record_code_mode_figure_use(&exec, &call_id, figure_usage);
                 Ok(boxed_tool_output(output))

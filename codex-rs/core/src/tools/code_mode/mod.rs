@@ -1,3 +1,4 @@
+mod cd_nudge;
 mod command_runs;
 mod delegate;
 mod execute_handler;
@@ -136,6 +137,7 @@ struct CellReceipts {
 
 pub(crate) struct CodeModeService {
     runs: Mutex<command_runs::RunIndex>,
+    cd_nudge: Mutex<cd_nudge::CdNudgeTracker>,
     session: OnceCell<Arc<dyn CodeModeSession>>,
     session_provider: Arc<dyn CodeModeSessionProvider>,
     availability: Result<(), String>,
@@ -165,6 +167,7 @@ impl CodeModeService {
             availability,
             dispatch_broker,
             runs: Mutex::default(),
+            cd_nudge: Mutex::default(),
             shell_changes: Mutex::new(fs_receipt::ShellChangeTracker::default()),
             recovery: Default::default(),
             default_exec_yield_time_ms: config.default_exec_yield_time_ms,
@@ -179,6 +182,59 @@ impl CodeModeService {
     pub(crate) fn with_truncated_output_dir(mut self, dir: PathBuf) -> Self {
         self.truncated_output_dir = Some(dir);
         self
+    }
+
+    pub(crate) fn record_exec_command_cwd(
+        &self,
+        cell_id: &str,
+        explicit_workdir: Option<PathBuf>,
+        cmd: &str,
+        cmd_cwd: &Path,
+        succeeded: bool,
+    ) {
+        if let Ok(mut tracker) = self.cd_nudge.lock() {
+            tracker.record_exec_command(cell_id, explicit_workdir, cmd, cmd_cwd, succeeded);
+        }
+    }
+
+    pub(crate) fn reset_cd_nudge_streak(&self) {
+        if let Ok(mut tracker) = self.cd_nudge.lock() {
+            tracker.reset_streak();
+        }
+    }
+
+    pub(super) fn finish_cell_cd_nudge(
+        &self,
+        cell_id: &CellId,
+        response: &RuntimeResponse,
+        step: &StepContext,
+        context_window_id: &str,
+    ) -> Option<String> {
+        let mut tracker = self.cd_nudge.lock().ok()?;
+        match response {
+            RuntimeResponse::Yielded { .. } => None,
+            RuntimeResponse::Terminated { .. } => {
+                tracker.discard_cell(cell_id.as_str());
+                None
+            }
+            RuntimeResponse::Result {
+                requested_cwd,
+                error_text,
+                ..
+            } => {
+                let requested_cd = requested_cwd.is_some() && error_text.is_none();
+                let current_cwd = step
+                    .environments
+                    .single_local_environment()
+                    .and_then(|env| env.cwd().to_abs_path().ok());
+                tracker.finish_cell(
+                    cell_id.as_str(),
+                    requested_cd,
+                    current_cwd.as_deref(),
+                    context_window_id,
+                )
+            }
+        }
     }
 
     /// Prewarming alone creates no state. An executed cell can leave store() values behind.
@@ -679,6 +735,7 @@ fn handle_runtime_response(
         fs_receipt,
         Default::default(),
         None,
+        None,
     )
     .0
 }
@@ -695,6 +752,7 @@ fn handle_runtime_response_with_usage(
     fs_receipt: Option<String>,
     runs: command_runs::Receipts,
     recovery_hint: Option<String>,
+    cd_nudge_hint: Option<String>,
 ) -> (CodeModeToolOutput, codex_code_mode::CodeModeFigureUsage) {
     let script_status = format_script_status(&response);
     let supports_original = can_request_original_image_detail(model_info);
@@ -774,6 +832,9 @@ fn handle_runtime_response_with_usage(
     // The target is control information, not script output. A tiny client
     // or host budget must not truncate the only copy of the recovery ID.
     if let Some(text) = recovery_hint {
+        content_items.push(FunctionCallOutputContentItem::InputText { text });
+    }
+    if let Some(text) = cd_nudge_hint {
         content_items.push(FunctionCallOutputContentItem::InputText { text });
     }
     (

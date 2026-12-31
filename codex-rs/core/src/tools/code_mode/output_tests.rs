@@ -238,6 +238,7 @@ fn server_mode_fs_receipt_never_steals_command_label_when_output_looks_like_scri
         Some("Changed: a.txt".to_string()),
         Default::default(),
         None,
+        None,
     )
     .0;
     let ResponseInputItem::CustomToolCallOutput { output, .. } = output.to_response_item(

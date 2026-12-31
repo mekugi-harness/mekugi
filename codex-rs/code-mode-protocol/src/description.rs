@@ -37,7 +37,7 @@ const EXEC_GLOBALS: &str = r#"- Global helpers:
 const MEDIA_GLOBALS: &str = r#"- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs)."#;
 const SESSION_GLOBALS: &str = r#"- `ui` tagged template emits a view (returns undefined): `` ui`const rows=${data}; <Table data={rows}/>` ``. `text(ui.help())`.
-- `cd(path)`: Once per cell. Sets thread cwd for later steps and resume only after the cell succeeds (relative or absolute; finish shells and other cells first). Use `workdir` for one command.
+- `cd(path)`: Switch thread cwd for multi-step work (e.g. entering a worktree or another repo). Applies to later steps and resume only after the cell succeeds (once per cell; relative or absolute; finish shells and other cells first). Use `workdir` only for a one-off command.
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session."#;
 
 fn exec_description_template() -> String {
@@ -415,13 +415,6 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(guidance.to_string());
     }
 
-    let preamble = messages
-        .and_then(|messages| messages.mcp_typescript_preamble.as_deref())
-        .unwrap_or(MCP_TYPESCRIPT_PREAMBLE);
-    if !preamble.is_empty() {
-        sections.push(format!("Shared MCP Types:\n```ts\n{preamble}\n```"));
-    }
-
     if !enabled_tools.is_empty() {
         let mut current_namespace: Option<&str> = None;
         let mut seen_namespaces = BTreeSet::new();
@@ -495,6 +488,13 @@ pub fn build_exec_tool_description_and_definitions(
         }
 
         sections.push(nested_tool_sections.join("\n\n"));
+    }
+
+    let preamble = messages
+        .and_then(|messages| messages.mcp_typescript_preamble.as_deref())
+        .unwrap_or(MCP_TYPESCRIPT_PREAMBLE);
+    if !preamble.is_empty() {
+        sections.push(format!("Shared MCP Types:\n```ts\n{preamble}\n```"));
     }
 
     if !deferred_tools.is_empty() {
@@ -1154,13 +1154,15 @@ bar"
         );
         assert_eq!(entries[0].description, super::FS_DESCRIPTION);
         let catalog_start = description.find("## mcp__sample\n").unwrap();
+        let mcp_types_start = description.find("\n\nShared MCP Types:").unwrap();
+        assert!(mcp_types_start > catalog_start);
         assert_eq!(
             entries[1..]
                 .iter()
                 .map(|entry| entry.description.as_str())
                 .collect::<Vec<_>>()
                 .join("\n\n"),
-            &description[catalog_start..]
+            &description[catalog_start..mcp_types_start]
         );
 
         // Full descriptions repeat a returning namespace heading; update entries keep one identity.

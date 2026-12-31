@@ -143,14 +143,14 @@ fn exec_override_preserves_runtime_sections() {
             Some(""),
             None,
             format!(
-                "{FS_DESCRIPTION}\n\nShared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```\n\n{declaration}\n\n{deferred_section}"
+                "{FS_DESCRIPTION}\n\n{declaration}\n\nShared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```\n\n{deferred_section}"
             ),
         ),
         (
             Some("  {{ image_helper }}\n"),
             Some("  {{ default_exec_yield_time_ms }}\n"),
             format!(
-                "{FS_DESCRIPTION}\n\n  {{{{ image_helper }}}}\n\n\nShared MCP Types:\n```ts\n  {{{{ default_exec_yield_time_ms }}}}\n\n```\n\n{declaration}\n\n{deferred_section}"
+                "{FS_DESCRIPTION}\n\n  {{{{ image_helper }}}}\n\n\n{declaration}\n\nShared MCP Types:\n```ts\n  {{{{ default_exec_yield_time_ms }}}}\n\n```\n\n{deferred_section}"
             ),
         ),
     ] {

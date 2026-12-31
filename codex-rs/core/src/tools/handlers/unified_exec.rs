@@ -30,7 +30,7 @@ pub(crate) use exec_command::ExecCommandHandlerOptions;
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExecCommandArgs {
     // Resolved separately before command preparation.
-    /// Working directory for the command. Defaults to the turn cwd.
+    /// One-off working directory for this command. Defaults to the turn cwd; call `cd(path)` to switch thread cwd for multi-step work.
     pub(crate) workdir: Option<String>,
     /// Environment id from <environment_context>. Omit for the primary environment.
     environment_id: Option<String>,

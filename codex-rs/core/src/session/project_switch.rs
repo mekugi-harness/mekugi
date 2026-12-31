@@ -244,6 +244,7 @@ impl Session {
         self.flush_rollout()
             .await
             .map_err(|err| format!("Project changed but failed to flush settings: {err}"))?;
+        self.services.code_mode_service.reset_cd_nudge_streak();
         Ok(cwd)
     }
 }
