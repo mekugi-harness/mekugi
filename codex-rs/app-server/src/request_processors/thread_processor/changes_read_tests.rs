@@ -764,8 +764,8 @@ fn composed_review_pages_keep_totals_and_provenance_under_the_connector_limit() 
             .into_iter()
             .enumerate()
         {
-            let page =
-                read_changes(dir.clone(), None, None, params.clone(), cursor).expect("review page");
+            let page = read_changes(dir.clone(), None, None, params.clone(), cursor.take())
+                .expect("review page");
             assert!(serde_json::to_vec(&page).expect("encode page").len() < MAX_RESPONSE_BYTES);
             assert_eq!(page.file_count, 4);
             assert_eq!((page.total_additions, page.total_deletions), (4, 0));
@@ -1110,42 +1110,51 @@ fn turn_review_keeps_corrections_and_late_delegate_captures_separate() {
     );
 }
 
+fn init_git_repo(root: &Path) {
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .expect("init git repo");
+    assert!(status.success(), "git init failed");
+}
+
 #[test]
 fn gitattributes_marks_generated_and_sorts_last() {
-    let temp = TempDir::new().expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
     let dir = temp.path().join("store");
     let root = temp.path().join("workspace");
     let external = temp.path().join("external");
     std::fs::create_dir_all(&root).expect("create workspace");
     std::fs::create_dir_all(&external).expect("create external");
-    gix::init(&root).expect("init git repo");
+    init_git_repo(&root);
     std::fs::write(
         root.join(".gitattributes"),
         "*.snap linguist-generated\nignored.json mekugi-ignore\n",
     )
     .expect("write .gitattributes");
 
-    let store = ChangeHistoryStore::create(&dir).expect("create store");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open store");
     let mut call = 0usize;
     let mut save = |rel: &str, abs: std::path::PathBuf, scope: ChangeScope| {
         call += 1;
         store
             .record_change(
-                ChangeRecordInput {
-                    id: format!("c{call}"),
+                ChangeMetadata {
                     thread_id: "main".into(),
-                    author: ChangeAuthor::Main,
-                    source_kind: ChangeSourceKind::AgentFs,
+                    session_id: "session".into(),
                     turn_id: "t1".into(),
                     call_id: format!("call-{call}"),
+                    author: None,
+                    source_kind: ChangeSourceKind::AgentFs,
                     workspace_root: root.clone(),
                     created_at: 100 + call as i64,
-                    incomplete: None,
+                    exit_code: Some(0),
+                    summary: None,
                 },
-                vec![FileEvidence {
+                vec![PendingFileChange {
                     rel_path: rel.into(),
                     abs_path: abs,
-                    kind: FileChangeKind::Modify,
                     moved_from: None,
                     before: FileSnapshot::Present(b"old\n".to_vec()),
                     after: FileSnapshot::Present(b"new\n".to_vec()),
@@ -1232,31 +1241,31 @@ fn gitattributes_marks_generated_and_sorts_last() {
 
 #[test]
 fn non_git_workspace_skips_gitattributes() {
-    let temp = TempDir::new().expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
     let dir = temp.path().join("store");
     let root = temp.path().join("plain-dir");
     std::fs::create_dir_all(&root).expect("create dir");
     std::fs::write(root.join(".gitattributes"), "*.snap linguist-generated\n")
         .expect("write .gitattributes");
 
-    let store = ChangeHistoryStore::create(&dir).expect("create store");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open store");
     store
         .record_change(
-            ChangeRecordInput {
-                id: "c1".into(),
+            ChangeMetadata {
                 thread_id: "main".into(),
-                author: ChangeAuthor::Main,
-                source_kind: ChangeSourceKind::AgentFs,
+                session_id: "session".into(),
                 turn_id: "t1".into(),
                 call_id: "call-1".into(),
+                author: None,
+                source_kind: ChangeSourceKind::AgentFs,
                 workspace_root: root.clone(),
                 created_at: 100,
-                incomplete: None,
+                exit_code: Some(0),
+                summary: None,
             },
-            vec![FileEvidence {
+            vec![PendingFileChange {
                 rel_path: "out.snap".into(),
                 abs_path: root.join("out.snap"),
-                kind: FileChangeKind::Modify,
                 moved_from: None,
                 before: FileSnapshot::Present(b"old\n".to_vec()),
                 after: FileSnapshot::Present(b"new\n".to_vec()),
@@ -1282,33 +1291,33 @@ fn non_git_workspace_skips_gitattributes() {
 
 #[test]
 fn composed_pagination_stays_stable_across_live_gitattributes_edits() {
-    let temp = TempDir::new().expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
     let dir = temp.path().join("store");
     let root = temp.path().join("workspace");
     std::fs::create_dir_all(&root).expect("create workspace");
-    gix::init(&root).expect("init git repo");
+    init_git_repo(&root);
     std::fs::write(root.join(".gitattributes"), "c.snap linguist-generated\n")
         .expect("write .gitattributes");
 
-    let store = ChangeHistoryStore::create(&dir).expect("create store");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open store");
     for (idx, rel) in ["a.rs", "b.rs", "c.snap"].into_iter().enumerate() {
         store
             .record_change(
-                ChangeRecordInput {
-                    id: format!("c{}", idx + 1),
+                ChangeMetadata {
                     thread_id: "main".into(),
-                    author: ChangeAuthor::Main,
-                    source_kind: ChangeSourceKind::AgentFs,
+                    session_id: "session".into(),
                     turn_id: "t1".into(),
                     call_id: format!("call-{}", idx + 1),
+                    author: None,
+                    source_kind: ChangeSourceKind::AgentFs,
                     workspace_root: root.clone(),
                     created_at: 100 + idx as i64,
-                    incomplete: None,
+                    exit_code: Some(0),
+                    summary: None,
                 },
-                vec![FileEvidence {
+                vec![PendingFileChange {
                     rel_path: rel.into(),
                     abs_path: root.join(rel),
-                    kind: FileChangeKind::Modify,
                     moved_from: None,
                     before: FileSnapshot::Present(b"old\n".to_vec()),
                     after: FileSnapshot::Present(b"new\n".to_vec()),
