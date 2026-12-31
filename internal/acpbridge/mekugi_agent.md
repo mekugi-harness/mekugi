@@ -110,11 +110,9 @@ Runs to exit or hands off once. Background completion includes output or a tail 
 
 exec tool declaration:
 ```ts
-declare const tools: { exec_command(args: {
+declare const tools: { exec_command(cmd: string, options?: {
   // Return a session_id immediately after launch.
   background?: boolean;
-  // Shell command to execute.
-  cmd: string;
   // Request login-shell startup. Omit to inherit.
   login?: boolean;
   // Output token budget (default 10000, subject to policy).
@@ -185,10 +183,7 @@ Message the user mid-turn.
 
 exec tool declaration:
 ```ts
-declare const tools: { send_message_to_user_async(args: {
-  // Markdown with optional mekugi-ui fences.
-  message: string;
-}): Promise<{ accepted: boolean; }>; };
+declare const tools: { send_message_to_user_async(message: string): Promise<{ accepted: boolean; }>; };
 ```
 
 ### `wait_command`

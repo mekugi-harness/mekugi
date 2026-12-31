@@ -32,34 +32,68 @@ pub(super) fn js_helper_callback(
     count_helper(scope, &name);
 }
 
+fn tool_input(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments<'_>,
+    tool: &codex_protocol::ToolName,
+    kind: codex_code_mode_protocol::CodeModeToolKind,
+) -> Result<Option<serde_json::Value>, String> {
+    use codex_code_mode_protocol::JsArguments;
+    use serde_json::Value;
+
+    let shape = JsArguments::for_tool(tool, kind);
+    let first = args.get(0);
+    if first.is_string()
+        && let JsArguments::String(key) | JsArguments::WithOptions(key) = shape
+    {
+        let Some(primary) = v8_value_to_json(scope, first)? else {
+            return Err(format!("{tool} requires {key}"));
+        };
+        let mut fields = match args.length() {
+            1 => serde_json::Map::new(),
+            2 if matches!(shape, JsArguments::WithOptions(_)) => {
+                if args.get(1).is_undefined() {
+                    serde_json::Map::new()
+                } else if let Some(Value::Object(fields)) = v8_value_to_json(scope, args.get(1))? {
+                    fields
+                } else {
+                    return Err(format!("{tool} options must be an object"));
+                }
+            }
+            _ => return Err(format!("too many arguments for {tool}")),
+        };
+        if fields.contains_key(key) {
+            return Err(format!("{tool}: do not repeat {key} in options"));
+        }
+        fields.insert(key.to_owned(), primary);
+        return Ok(Some(Value::Object(fields)));
+    }
+    // Original one-object calls keep their wire representation, including for
+    // restored cells. Never dispatch a call after silently dropping options.
+    if args.length() > 1 {
+        return Err(format!("too many arguments for {tool}"));
+    }
+    let input = v8_value_to_json(scope, first)?;
+    if shape == JsArguments::Empty
+        && let Some(value) = &input
+        && !matches!(value, Value::Object(fields) if fields.is_empty())
+    {
+        return Err(format!("{tool} takes no arguments"));
+    }
+    Ok(input)
+}
+
 pub(super) fn tool_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
-    let input = if args.length() == 0 {
-        Ok(None)
-    } else {
-        v8_value_to_json(scope, args.get(0))
-    };
-    let input = match input {
-        Ok(input) => input,
-        Err(error_text) => {
-            throw_type_error(scope, &error_text);
-            return;
-        }
-    };
-
     let tool_index = v8::Local::<v8::Uint32>::try_from(args.data()).ok();
     let (tool_name, tool_kind, pauses_cell_deadline) = {
         let Some(state) = scope.get_slot::<RuntimeState>() else {
             throw_type_error(scope, "runtime state unavailable");
             return;
         };
-        // Input serialization can call exit() from a getter or toJSON.
-        if state.exit_requested {
-            return;
-        }
         // Only the private fs callback is constructed without tool index data.
         if let Some(index) = tool_index {
             let Some(tool) = state.enabled_tools.get(index.value() as usize) else {
@@ -76,6 +110,20 @@ pub(super) fn tool_callback(
         }
     };
 
+    let input = match tool_input(scope, &args, &tool_name, tool_kind) {
+        Ok(input) => input,
+        Err(error_text) => {
+            throw_type_error(scope, &error_text);
+            return;
+        }
+    };
+    // Input serialization can call exit() from a getter or toJSON.
+    if scope
+        .get_slot::<RuntimeState>()
+        .is_some_and(|state| state.exit_requested)
+    {
+        return;
+    }
     let Some(resolver) = v8::PromiseResolver::new(scope) else {
         throw_type_error(scope, "failed to create tool promise");
         return;

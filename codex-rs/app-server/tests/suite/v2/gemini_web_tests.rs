@@ -867,8 +867,8 @@ async fn exercise_devbox(
         LIMIT,
         Call::Exec {
             request: fresh_request(),
-            input: r#"await tools.title({title:"Inspect project"})
-text(await tools.exec_command({cmd:"pwd"}))"#
+            input: r#"await tools.title("Inspect project")
+text(await tools.exec_command("pwd"))"#
                 .into(),
         }
         .invoke(ticket),

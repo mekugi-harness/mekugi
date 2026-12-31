@@ -303,18 +303,11 @@ fn tool_spec_to_mcp_json(spec: &ToolSpec) -> Value {
     let ToolSpec::Function(tool) = spec else {
         panic!("code_mode_mcp only converts function ToolSpec values");
     };
-    // Native deferred tools can lead with a compact argument hint. MCP
-    // already supplies the schema and agy renders it as TypeScript.
-    let description = tool
-        .description
-        .strip_prefix("({")
-        .and_then(|hint| hint.split_once("}) "))
-        .map_or(tool.description.as_str(), |(_, text)| text);
     let input_schema = serde_json::to_value(&tool.parameters)
         .unwrap_or_else(|_| json!({ "type": "object", "properties": {} }));
     json!({
         "name": tool.name,
-        "description": description,
+        "description": tool.description,
         "inputSchema": input_schema,
     })
 }

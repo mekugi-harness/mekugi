@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=285ce4c3ade3b918):
-        - namespace/functions; hash=2927f813a5735688
+00:additional_tools/developer (1; hash=010fed396c3c8806):
+        - namespace/functions; hash=47d64e917d3abc00
           - custom/exec
           - function/wait
           - function/new_context
@@ -76,8 +76,8 @@ Settings:
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):

@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=22e19066312c1de5):
-        - namespace/functions; hash=654ca34a931fbf0f
+00:additional_tools/developer (1; hash=8e413e620c499347):
+        - namespace/functions; hash=8545d20f595fc7e5
           - custom/exec
           - function/wait
           - function/new_context
@@ -52,8 +52,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 03)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=22e19066312c1de5):
-        - namespace/functions; hash=654ca34a931fbf0f
+00:additional_tools/developer (1; hash=8e413e620c499347):
+        - namespace/functions; hash=8545d20f595fc7e5
           - custom/exec
           - function/wait
           - function/new_context
@@ -107,10 +107,7 @@ Settings: same as window 1
 
     exec tool declaration:
     ```ts
-    declare const tools: { view_image(args: {
-      // Local filesystem path to an image file.
-      path: string;
-    }): Promise<{
+    declare const tools: { view_image(path: string): Promise<{
       // Data URL for the loaded image.
       image_url: string;
     }>; };

@@ -335,10 +335,11 @@ await fs.writeFile("hello.txt", "hello world\n");
 await utils.replaceFile("hello.txt", "world", "mekugi");
 const content = await fs.readFile("hello.txt", "utf8");
 const signature = name => ALL_TOOLS.find(t => t.name === name).signature;
-if (!signature("exec_command").includes("max_output_tokens") ||
+if (!signature("exec_command").startsWith("exec_command(cmd: string, options?: {") ||
+    !signature("exec_command").includes("max_output_tokens") ||
     !signature("wait_command").includes("wake_reason"))
   throw Error("missing unified exec signatures");
-const sh = await tools.exec_command({ cmd: "printf 'shell-ok'", max_output_tokens: 100 });
+const sh = await tools.exec_command("printf 'shell-ok'", { max_output_tokens: 100 });
 const job = await tools.exec_command({ cmd: "printf 'bg-ok'", background: true });
 const waited = await tools.wait_command({});
 if (sh.status !== "completed" || job.handoff_reason !== "requested" ||
@@ -348,7 +349,7 @@ if (sh.status !== "completed" || job.handoff_reason !== "requested" ||
 const reread = await tools.wait_command({session_ids:[job.session_id]});
 if (reread.results[0].chunk_id !== waited.results[0].chunk_id)
   throw Error("wait did not retain the same completed command");
-image(await tools.view_image({ path: "dot.png" }));
+image(await tools.view_image("dot.png"));
 ui`<Text>Built-in Check</Text>`;
 text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waited.results[0].output.trim());
 "#.replace("EXPECTED_TOOLS", &json!(expected).to_string());

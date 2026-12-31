@@ -1869,7 +1869,7 @@ async fn code_mode_only_exposes_default_namespace_tools_directly() {
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("view_image(args:"));
+    assert!(!exec.description.contains("view_image("));
 }
 
 #[tokio::test]
@@ -1926,7 +1926,7 @@ async fn code_mode_excludes_default_namespace_tools() {
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("view_image(args:"));
+    assert!(!exec.description.contains("view_image("));
 }
 
 #[tokio::test]

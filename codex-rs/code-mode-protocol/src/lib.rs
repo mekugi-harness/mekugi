@@ -40,6 +40,7 @@ pub use description::CodeModeToolKind;
 pub use description::EnabledToolMetadata;
 pub use description::ExecDefinition;
 pub use description::ImageDetailVisibility;
+pub use description::JsArguments;
 pub use description::ParsedExecSource;
 pub use description::ToolDefinition;
 pub use description::ToolNamespaceDescription;

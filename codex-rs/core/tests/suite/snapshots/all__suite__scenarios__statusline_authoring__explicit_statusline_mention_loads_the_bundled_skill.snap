@@ -6,8 +6,8 @@ Scenario: A user requests the bundled statusline skill by name.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4b506f9ed901915e):
-        - namespace/functions; hash=9f9151e4a20162ea
+00:additional_tools/developer (1; hash=03a1644f9a9aa23c):
+        - namespace/functions; hash=a319ad014dfaf074
           - custom/exec
           - function/wait
           - function/new_context

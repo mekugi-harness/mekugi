@@ -73,11 +73,9 @@ Source references (used in `new_context` `reload.sources`, `spawn_agent` `preloa
 
 exec tool declaration:
 ```ts
-declare const tools: { exec_command(args: {
+declare const tools: { exec_command(cmd: string, options?: {
   // Return a session_id immediately after launch.
   background?: boolean;
-  // Shell command to execute.
-  cmd: string;
   // Request login-shell startup. Omit to inherit.
   login?: boolean;
   // Output token budget (default 10000, subject to policy).
@@ -117,7 +115,7 @@ Get the remaining tokens in the current context window.
 
 exec tool declaration:
 ```ts
-declare const tools: { get_context_remaining(args: {}): Promise<{
+declare const tools: { get_context_remaining(): Promise<{
   // Remaining tokens in the current context window, or null when unavailable.
   tokens_left: number | null;
 }>; };
@@ -134,10 +132,7 @@ View a local image file from the filesystem when visual inspection is needed. Us
 
 exec tool declaration:
 ```ts
-declare const tools: { view_image(args: {
-  // Local filesystem path to an image file.
-  path: string;
-}): Promise<{
+declare const tools: { view_image(path: string): Promise<{
   // Image detail hint returned by view_image. Returns `high` for default resized behavior or `original` when original resolution is preserved.
   detail: "high" | "original";
   // Data URL for the loaded image.
@@ -177,13 +172,13 @@ declare const tools: { wait_command(args: {
 
 ### Deferred tools
 - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and trigger a turn if it is idle. If the target is already running, deliver the task promptly at m...
-- `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, context usage and completed compactions without loading it or starting work. Unavailable values are...
-- `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its previous status. The agent remains available for messages and follow-up tasks.
+- `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, service tier, context usage and completed compactions without loading it or starting work. Unavailable values are...
+- `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, and return its previous status. The agent remains available for messages and follow-up tasks.
 - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
 - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
 - `tools.collaboration__spawn_agent`: No picker-visible model overrides are currently loaded.
 - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant agents. Messages sent to you and new user input also end the wait. Omit yield_time_ms to w...
-- `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
+- `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task is clear; update if it changes. Threads have no default title.
 
 {
   "format": {

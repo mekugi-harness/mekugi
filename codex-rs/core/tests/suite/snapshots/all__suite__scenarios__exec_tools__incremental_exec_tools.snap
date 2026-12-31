@@ -6,8 +6,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=6fb4df9908b84099):
-        - namespace/functions; hash=b7f482078afb572b
+00:additional_tools/developer (1; hash=1e037e961d5211f1):
+        - namespace/functions; hash=c8fa4ffd0d1102cf
           - custom/exec
           - function/wait
           - function/new_context
@@ -78,14 +78,14 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 17:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.mcp__echo_service__echo
@@ -114,13 +114,13 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 21:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -163,8 +163,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 2 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=6fb4df9908b84099):
-        - namespace/functions; hash=b7f482078afb572b
+00:additional_tools/developer (1; hash=1e037e961d5211f1):
+        - namespace/functions; hash=c8fa4ffd0d1102cf
           - custom/exec
           - function/wait
           - function/new_context
@@ -229,14 +229,14 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 17:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.mcp__echo_service__echo
@@ -264,13 +264,13 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 21:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -317,8 +317,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 3 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=6fb4df9908b84099):
-        - namespace/functions; hash=b7f482078afb572b
+00:additional_tools/developer (1; hash=1e037e961d5211f1):
+        - namespace/functions; hash=c8fa4ffd0d1102cf
           - custom/exec
           - function/wait
           - function/new_context
@@ -383,14 +383,14 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 17:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.mcp__echo_service__echo
@@ -418,13 +418,13 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 21:message/developer:
     <tools>
     Removed deferred tool namespaces:
@@ -477,8 +477,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 4 (after request 12: input diverged at item 00)
 -- request 13 (turn) --
-00:additional_tools/developer (1; hash=745c802a3501af9d):
-        - namespace/functions; hash=54660c85d93a2dfd
+00:additional_tools/developer (1; hash=08c336eb05a08c34):
+        - namespace/functions; hash=ab997677e2fabb6a
           - custom/exec
           - function/wait
           - function/new_context
