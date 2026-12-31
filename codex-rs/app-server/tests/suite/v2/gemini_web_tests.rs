@@ -1744,3 +1744,56 @@ async fn devbox_timeout_after_worker_exit_drains_buffered_reply() -> Result<()> 
     assert_eq!(final_text, "Recovered after timeout.");
     Ok(())
 }
+
+#[tokio::test]
+async fn inter_session_agent_message_is_delivered_in_gemini_web_request_input() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": home,
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = started["thread"]["id"]
+        .as_str()
+        .context("thread id")?
+        .to_string();
+
+    send(&mut app, &thread, "initial turn").await?;
+
+    let body = "Foreign sender: {\"actorId\":\"sender-session\"}\nQuick coordination check.";
+    let _ = rpc(
+        &mut app,
+        "thread/inject_items",
+        json!({
+            "threadId": thread,
+            "items": [{
+                "type": "agent_message",
+                "author": "/root/worker",
+                "recipient": "/root",
+                "content": [{"type": "input_text", "text": body}],
+            }],
+        }),
+    )
+    .await?;
+
+    send(&mut app, &thread, "follow-up turn").await?;
+
+    let req = captured(home)?;
+    let input = req["input"].as_array().context("request input array")?;
+    let agent_msg = input
+        .iter()
+        .find(|item| item["type"] == "agent_message")
+        .context("expected agent_message in Gemini Web request input")?;
+    assert_eq!(agent_msg["author"], "/root/worker");
+    assert_eq!(agent_msg["recipient"], "/root");
+    assert_eq!(agent_msg["content"][0]["type"], "input_text");
+    assert_eq!(agent_msg["content"][0]["text"], body);
+    Ok(())
+}

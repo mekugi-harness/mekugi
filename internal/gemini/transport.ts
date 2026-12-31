@@ -43,6 +43,11 @@ async function encode(client: GeminiWebClient, request: StreamRequest, signal: A
     attachments.push(await client.uploadFile(bytes, mime, filename, signal));
   };
   for (const item of request.input) {
+    if (item.type === "agent_message") {
+      const formatted = formatAgentMessage(item);
+      if (formatted) text.push(formatted);
+      continue;
+    }
     const parts = item.type === "message" ? item.content
       : item.type === "function_call_output" ? item.output : [];
     if (typeof parts === "string") {
@@ -58,6 +63,28 @@ async function encode(client: GeminiWebClient, request: StreamRequest, signal: A
   }
   for (const [name, url] of request.files) await upload(url, name);
   return { prompt: text.join("\n\n"), attachments };
+}
+
+function formatAgentMessage(
+  item: Extract<ResponseItem, { type: "agent_message" }>,
+): string | null {
+  const parts: string[] = [];
+  for (const part of item.content) {
+    if (part.type === "input_text" && part.text.length > 0) {
+      parts.push(part.text);
+    }
+  }
+  if (parts.length === 0) return null;
+  const body = parts.join("\n\n");
+  const header =
+    item.author && item.recipient
+      ? `Agent message from ${item.author} to ${item.recipient}:`
+      : item.author
+        ? `Agent message from ${item.author}:`
+        : item.recipient
+          ? `Agent message to ${item.recipient}:`
+          : "Agent message:";
+  return `${header}\n${body}`;
 }
 
 const DEVBOX_CONTEXT_RE =

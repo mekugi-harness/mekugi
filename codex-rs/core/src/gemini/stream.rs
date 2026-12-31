@@ -22,6 +22,7 @@ use codex_code_mode::devbox::TurnSocket;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
+use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ReasoningItemReasoningSummary;
@@ -209,13 +210,7 @@ impl Transport {
                 .unwrap_or_default();
             // Pass the real request items, not the top-level model instructions,
             // tool definitions, copied prompts or a transcript reconstructed from disk.
-            input.retain(|item| {
-                matches!(
-                    item,
-                    ResponseItem::Message { .. }
-                        | ResponseItem::FunctionCallOutput { call_id: None, .. }
-                )
-            });
+            input.retain(|item| is_request_input_item(item));
             Worker::start(json!({
                 "op": "stream",
                 "accountId": self.binding.account_id,
@@ -627,19 +622,16 @@ fn retain_unsampled_items(
     items.retain(|entry| {
         // The remote already has its own response. A prior failed request
         // can be newer than the sampling watermark; never resubmit it.
+        // Unsampled inter-agent messages may carry an earlier turn id (e.g.
+        // queued at turn end or shutdown) and must still be delivered.
         if matches!(&entry.item, ResponseItem::Message { role, .. } if role == "assistant")
-            || (is_instruction_turn_boundary(entry)
+            || (!matches!(&entry.item, ResponseItem::AgentMessage { .. })
+                && is_instruction_turn_boundary(entry)
                 && entry.item.turn_id().is_some_and(|id| id != turn_id))
         {
             return false;
         }
-        if suspended
-            && !matches!(
-                &entry.item,
-                ResponseItem::Message { .. }
-                    | ResponseItem::FunctionCallOutput { call_id: None, .. }
-            )
-        {
+        if suspended && !is_request_input_item(&entry.item) {
             return false;
         }
         if through.is_some_and(|through| {
@@ -674,6 +666,41 @@ fn retain_unsampled_items(
     }
 }
 
+fn is_request_input_item(item: &ResponseItem) -> bool {
+    matches!(
+        item,
+        ResponseItem::Message { .. }
+            | ResponseItem::AgentMessage { .. }
+            | ResponseItem::FunctionCallOutput { call_id: None, .. }
+    )
+}
+
+fn format_agent_message(
+    author: &str,
+    recipient: &str,
+    content: &[AgentMessageInputContent],
+) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in content {
+        if let AgentMessageInputContent::InputText { text } = part
+            && !text.is_empty()
+        {
+            parts.push(text.as_str());
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let body = parts.join("\n\n");
+    let header = match (author.is_empty(), recipient.is_empty()) {
+        (false, false) => format!("Agent message from {author} to {recipient}:"),
+        (false, true) => format!("Agent message from {author}:"),
+        (true, false) => format!("Agent message to {recipient}:"),
+        (true, true) => "Agent message:".to_string(),
+    };
+    Some(format!("{header}\n{body}"))
+}
+
 fn append_midturn_notices<'a>(
     reply_text: &mut String,
     input: impl IntoIterator<Item = &'a ResponseItem>,
@@ -689,6 +716,16 @@ fn append_midturn_notices<'a>(
                     {
                         parts.push(std::borrow::Cow::Borrowed(text.as_str()));
                     }
+                }
+            }
+            ResponseItem::AgentMessage {
+                author,
+                recipient,
+                content,
+                ..
+            } => {
+                if let Some(text) = format_agent_message(author, recipient, content) {
+                    parts.push(std::borrow::Cow::Owned(text));
                 }
             }
             ResponseItem::FunctionCallOutput {
@@ -847,6 +884,149 @@ mod tests {
                 "Git: main advanced",
                 "<codex_internal_context source=\"command_sessions\">\n{\"exit_code\":0}\n</codex_internal_context>",
             ]
+        );
+    }
+
+    fn agent_message(
+        author: &str,
+        recipient: &str,
+        text: &str,
+        seq: u64,
+        sampled: Option<u64>,
+        turn_id: Option<&str>,
+    ) -> ResponseItemEnvelope {
+        let mut item = ResponseItem::AgentMessage {
+            id: None,
+            author: author.into(),
+            recipient: recipient.into(),
+            content: vec![AgentMessageInputContent::InputText { text: text.into() }],
+            internal_chat_message_metadata_passthrough: None,
+        };
+        if let Some(turn_id) = turn_id {
+            item.set_turn_id_if_missing(turn_id);
+        }
+        ResponseItemEnvelope {
+            item,
+            metadata: Some(CodexHarnessMetadata {
+                history_sequence: Some(seq),
+                sampled_through_sequence: sampled,
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn retain_unsampled_items_keeps_unsampled_agent_messages_across_modes() {
+        let mut idle_items = vec![
+            agent_message(
+                "/root/old",
+                "/root",
+                "already sampled",
+                1,
+                Some(1),
+                Some("turn_1"),
+            ),
+            text_message("assistant", "previous answer", 2, Some(1)),
+            agent_message(
+                "/root",
+                "/root",
+                "Foreign sender: {\"actorId\":\"sender-1\"}\nPlease reply",
+                3,
+                Some(1),
+                Some("turn_1"),
+            ),
+        ];
+
+        retain_unsampled_items(
+            &mut idle_items,
+            "turn_2",
+            /*suspended*/ false,
+            /*has_cursor*/ true,
+            /*workspace_context*/ true,
+        );
+
+        assert_eq!(idle_items.len(), 1);
+        assert!(is_request_input_item(&idle_items[0].item));
+        assert!(matches!(
+            &idle_items[0].item,
+            ResponseItem::AgentMessage { author, recipient, content, .. }
+            if author == "/root"
+                && recipient == "/root"
+                && matches!(
+                    content.as_slice(),
+                    [AgentMessageInputContent::InputText { text }]
+                    if text.contains("Please reply")
+                )
+        ));
+
+        let mut suspended_items = vec![
+            text_message("user", "initial prompt", 1, Some(0)),
+            agent_message(
+                "/root/worker",
+                "/root",
+                "midturn mail",
+                2,
+                Some(1),
+                Some("turn_1"),
+            ),
+        ];
+        retain_unsampled_items(
+            &mut suspended_items,
+            "turn_1",
+            /*suspended*/ true,
+            /*has_cursor*/ true,
+            /*workspace_context*/ true,
+        );
+        assert_eq!(suspended_items.len(), 1);
+        assert!(matches!(
+            suspended_items[0].item,
+            ResponseItem::AgentMessage { .. }
+        ));
+
+        let mut no_workspace_items = vec![agent_message(
+            "/root/worker",
+            "/root",
+            "no workspace mail",
+            2,
+            Some(1),
+            Some("turn_2"),
+        )];
+        retain_unsampled_items(
+            &mut no_workspace_items,
+            "turn_2",
+            /*suspended*/ false,
+            /*has_cursor*/ true,
+            /*workspace_context*/ false,
+        );
+        assert_eq!(no_workspace_items.len(), 1);
+    }
+
+    #[test]
+    fn append_midturn_notices_formats_agent_messages_with_sender_and_body() {
+        let mut reply = String::from("Script completed\nOutput:\nok");
+        let notices = vec![ResponseItem::AgentMessage {
+            id: None,
+            author: "/root/worker".into(),
+            recipient: "/root".into(),
+            content: vec![
+                AgentMessageInputContent::InputText {
+                    text: "Coordination check".into(),
+                },
+                AgentMessageInputContent::EncryptedContent {
+                    encrypted_content: "opaque".into(),
+                },
+                AgentMessageInputContent::InputText {
+                    text: "Captured diff".into(),
+                },
+            ],
+            internal_chat_message_metadata_passthrough: None,
+        }];
+
+        append_midturn_notices(&mut reply, &notices);
+
+        assert_eq!(
+            reply,
+            "Script completed\nOutput:\nok\n\nAgent message from /root/worker to /root:\nCoordination check\n\nCaptured diff"
         );
     }
 

@@ -521,6 +521,60 @@ try {
     ].join("\n"),
   );
 
+  // Inter-session agent_message delivered immediately after an auto-continue turn.
+  frames.length = 0;
+  ps.replies.push([psFrameThought, answer("Acknowledged coordination check.")]);
+  await run({
+    ...request,
+    cursor: frames.findLast((frame) => frame.type === "cursor")?.cursor ?? null,
+    input: [
+      {
+        type: "message",
+        role: "user",
+        content: [{
+          type: "input_text",
+          text: [
+            '<codex_internal_context source="devbox">',
+            "Start every Mekugi Devbox exec this turn with:",
+            '// @exec: {"receipt":"6afbc7f084874c0f96cabcd3e3df4325"}',
+            'For wait and schedule_wakeup pass ticket "6afbc7f084874c0f96cabcd3e3df4325".',
+            "</codex_internal_context>",
+          ].join("\n"),
+        }],
+      },
+      {
+        type: "agent_message",
+        author: "/root",
+        recipient: "/root",
+        content: [
+          {
+            type: "input_text",
+            text: 'Foreign sender: {"actorId":"01a2ccef-a690-7733-9b48-e3c0fbd4c63c"}\nQuick coordination check: please reply.',
+          },
+          {
+            type: "encrypted_content",
+            encrypted_content: "ignored-ciphertext",
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(visible(), "Acknowledged coordination check.");
+  assert.equal(
+    ps.text(-1),
+    [
+      '<codex_internal_context source="devbox">',
+      "Start every Mekugi Devbox exec this turn with:",
+      '// @exec: {"receipt":"6afbc7f084874c0f96cabcd3e3df4325"}',
+      'For wait and schedule_wakeup pass ticket "6afbc7f084874c0f96cabcd3e3df4325".',
+      "</codex_internal_context>",
+      "",
+      "Agent message from /root to /root:",
+      'Foreign sender: {"actorId":"01a2ccef-a690-7733-9b48-e3c0fbd4c63c"}',
+      "Quick coordination check: please reply.",
+    ].join("\n"),
+  );
+
   frames.length = 0;
   const card = pbB(13, pbB(35, pbB(154, [
     ...pbS(3, "Allow preview?"), ...pbB(7, pbS(1, "Yes")),
