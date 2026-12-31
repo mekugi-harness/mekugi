@@ -274,9 +274,6 @@ pub struct ConfigToml {
     /// Whether to inject the `<permissions instructions>` developer block.
     pub include_permissions_instructions: Option<bool>,
 
-    /// Whether to inject the `<apps_instructions>` developer block.
-    pub include_apps_instructions: Option<bool>,
-
     /// Whether to inject the `<environment_context>` user block.
     pub include_environment_context: Option<bool>,
 

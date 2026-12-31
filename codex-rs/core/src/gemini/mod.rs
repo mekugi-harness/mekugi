@@ -179,7 +179,6 @@ pub(crate) async fn prepare(
             .disable(Feature::CodexHooks)
             .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?;
         config.include_skill_instructions = false;
-        config.include_apps_instructions = false;
         config.include_environment_context = false;
         config.project_doc_max_bytes = 0;
     }
