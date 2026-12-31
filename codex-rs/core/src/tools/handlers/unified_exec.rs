@@ -20,7 +20,7 @@ use std::sync::Arc;
 mod exec_command;
 pub(crate) mod preparation;
 mod wait_command;
-pub(super) use wait_command::WaitArgs;
+pub(crate) use wait_command::WaitArgs;
 pub use wait_command::WaitCommandHandler;
 
 pub use exec_command::ExecCommandHandler;
@@ -31,11 +31,9 @@ pub(crate) use exec_command::ExecCommandHandlerOptions;
 pub(crate) struct ExecCommandArgs {
     // Resolved separately before command preparation.
     /// Working directory for the command. Defaults to the turn cwd.
-    #[serde(rename = "workdir")]
-    _workdir: Option<String>,
+    pub(crate) workdir: Option<String>,
     /// Environment id from <environment_context>. Omit for the primary environment.
-    #[serde(rename = "environment_id")]
-    _environment_id: Option<String>,
+    environment_id: Option<String>,
     /// Shell command to execute.
     pub(crate) cmd: String,
     /// Shell binary. Defaults to the user's shell.
@@ -44,14 +42,14 @@ pub(crate) struct ExecCommandArgs {
     login: Option<bool>,
     /// Open a PTY. Output arrives in batches. No stdin.
     #[serde(default)]
-    tty: bool,
+    pub(crate) tty: bool,
     /// Return a session_id immediately after launch.
     #[serde(default)]
-    background: bool,
+    pub(crate) background: bool,
     /// Hard runtime limit in milliseconds. Expiry terminates the process group.
-    timeout_ms: Option<u64>,
+    pub(crate) timeout_ms: Option<u64>,
     /// Output token budget (default 10000, subject to policy).
-    max_output_tokens: Option<usize>,
+    pub(crate) max_output_tokens: Option<usize>,
     /// Approval override. Omit for the default. Use `require_escalated` to request approval.
     sandbox_permissions: Option<SandboxPermissions>,
     /// Filesystem or network access, only with `with_additional_permissions`.
@@ -60,6 +58,26 @@ pub(crate) struct ExecCommandArgs {
     justification: Option<String>,
     /// Reusable approval prefix for `cmd`, only with `require_escalated`, e.g. ["git", "pull"].
     prefix_rule: Option<Vec<String>>,
+}
+
+impl ExecCommandArgs {
+    pub(crate) fn local_command(&self) -> Result<ResolvedCommand, String> {
+        if self.environment_id.is_some()
+            || self.sandbox_permissions.is_some()
+            || self.additional_permissions.is_some()
+            || self.justification.is_some()
+            || self.prefix_rule.is_some()
+        {
+            return Err(
+                "Environment selection and permission overrides require a native turn.".into(),
+            );
+        }
+        get_command(
+            self,
+            Arc::new(crate::shell::default_user_shell()),
+            /*allow_login_shell*/ true,
+        )
+    }
 }
 
 #[derive(Debug, Deserialize)]

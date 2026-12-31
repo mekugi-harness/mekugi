@@ -22,6 +22,8 @@ pub(crate) mod command_log;
 mod command_sessions;
 mod command_wait;
 mod errors;
+mod mcp;
+pub use mcp::McpShell;
 mod oneshot;
 pub(crate) mod output;
 mod process;

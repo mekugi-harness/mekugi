@@ -57,13 +57,19 @@ impl WaitArgs {
 
 pub struct WaitCommandHandler;
 
+impl WaitCommandHandler {
+    pub(crate) fn spec_with_steering(&self, steering: bool) -> ToolSpec {
+        super::super::shell_spec::create_wait_command_tool(steering)
+    }
+}
+
 impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
     fn tool_name(&self) -> ToolName {
         ToolName::plain("wait_command")
     }
 
     fn spec(&self) -> ToolSpec {
-        super::super::shell_spec::create_wait_command_tool()
+        self.spec_with_steering(/*steering*/ true)
     }
 
     fn supports_parallel_tool_calls(&self) -> bool {

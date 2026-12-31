@@ -22,7 +22,7 @@ const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string |
 const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block."#;
 const EXEC_PRAGMA: &str = r#"Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer)."#;
 const EXEC_INTRO: &str = r#"Run JavaScript code to orchestrate/compose tool calls
-- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
+- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and {{ script_data }} for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
 - Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
 - Filter large results in JS; print each result once."#;
@@ -41,17 +41,19 @@ const SESSION_GLOBALS: &str = r#"- `ui` tagged template emits a view (returns un
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session."#;
 
 fn exec_description_template() -> String {
+    let intro = EXEC_INTRO.replace("{{ script_data }}", "argv/stdin");
     format!(
-        "{EXEC_INTRO} {NATIVE_SHELL}\n\n{EXEC_GLOBALS}\n{MEDIA_GLOBALS}\n{SESSION_GLOBALS}\n{{{{ all_tools }}}}"
+        "{intro} {NATIVE_SHELL}\n\n{EXEC_GLOBALS}\n{MEDIA_GLOBALS}\n{SESSION_GLOBALS}\n{{{{ all_tools }}}}"
     )
 }
 
-/// The ACP transport supplies its own shell semantics, budgets and tool list.
+/// The ACP transport supplies its own budgets and tool list.
 /// Unlike native deferred tools, every nested call needs its signature here.
 pub fn acp_exec_description(tools: &[ToolDefinition]) -> String {
+    let intro = EXEC_INTRO.replace("{{ script_data }}", "files or shell redirection");
     let globals = EXEC_GLOBALS.replace("{{ image_helper }}", UNIFIED_IMAGE_HELPER_DESCRIPTION);
     let mut sections = vec![
-        format!("{EXEC_INTRO}\n\n{globals}\n{SESSION_GLOBALS}\n{SIGNATURE_ALL_TOOLS}"),
+        format!("{intro}\n\n{globals}\n{SESSION_GLOBALS}\n{SIGNATURE_ALL_TOOLS}"),
         FS_DESCRIPTION.replace("turn cwd", "the cell `workdir` or session cwd"),
     ];
     for tool in tools {

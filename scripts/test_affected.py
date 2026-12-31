@@ -426,7 +426,9 @@ class AffectedPlanTests(unittest.TestCase):
             "codex-rs/tools/src/code_mode_mcp_contract.rs",
             "codex-rs/code-mode-protocol/src/description.rs",
             "codex-rs/models-manager/prompt_stripped.md",
-            "codex-rs/app-server/src/code_mode_mcp/pty.rs",
+            "codex-rs/core/src/tools/handlers/shell_spec.rs",
+            "codex-rs/core/src/tools/code_mode_mcp_contract.rs",
+            "codex-rs/app-server/src/code_mode_mcp/mod.rs",
         ):
             with self.subTest(path=path):
                 plan = AFFECTED.plan_affected([path], ROOT)

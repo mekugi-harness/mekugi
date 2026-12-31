@@ -38,7 +38,7 @@ async fn wait(selected: Vec<TerminalSession>) -> Value {
         })
         .into_json();
     let codex_tools::ToolSpec::Function(wait) =
-        crate::tools::handlers::shell_spec::create_wait_command_tool()
+        crate::tools::handlers::shell_spec::create_wait_command_tool(/*steering*/ true)
     else {
         panic!("wait_command must be a function")
     };
