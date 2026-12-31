@@ -72,6 +72,18 @@ func TestHeadlessWrapRedirectedEntryPoint(t *testing.T) {
 	}
 }
 
+func TestHeadlessResumeRequiresExplicitThread(t *testing.T) {
+	got, err := parseHeadlessArgs(nil, []string{"--yolo", "-m", "model", "resume", "saved-id"})
+	if err != nil || got.resumeThread != "saved-id" || slices.Contains(got.overrides, "resume") {
+		t.Fatalf("resume: %+v, %v", got, err)
+	}
+	for _, args := range [][]string{{"--yolo", "resume"}, {"--yolo", "resume", "--last"}, {"resume", "saved-id"}} {
+		if _, err := parseHeadlessArgs(nil, args); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+}
+
 func TestHeadlessRequiresExplicitAuthorization(t *testing.T) {
 	code, err := wrapCodex(t.Context(), nil, []string{"headless"})
 	if code != 2 || err == nil || !strings.Contains(err.Error(), "--yolo") {

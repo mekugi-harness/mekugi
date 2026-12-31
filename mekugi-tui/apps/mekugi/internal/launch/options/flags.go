@@ -56,7 +56,7 @@ func newFlags(stderr io.Writer, config *Config) *flag.FlagSet {
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: mekugi [flags] [Codex arguments...]")
 		fmt.Fprintln(stderr, "       mekugi [flags] codex [Codex arguments...]")
-		fmt.Fprintln(stderr, "       mekugi [flags] codex headless --yolo [-m MODEL] [-c KEY=VALUE] < prompt.txt")
+		fmt.Fprintln(stderr, "       mekugi [flags] codex headless --yolo [-m MODEL] [-c KEY=VALUE] [resume THREAD_ID] < prompt.txt")
 		fmt.Fprintln(stderr, "       mekugi auth login [--device-auth | --with-api-key]")
 		fmt.Fprintln(stderr, "       mekugi auth <status|logout>")
 		fmt.Fprintln(stderr, "       mekugi connector [--listen ADDRESS] [--socket PATH] [--token-file PATH] [--origin URL]")

@@ -44,7 +44,6 @@ type headlessSessionConfig struct {
 	environment []string
 	prompt      string
 	output      io.Writer
-	allowResume bool
 	parsed      *parsedHeadlessArgs
 	finalize    func() error
 }
@@ -55,7 +54,7 @@ type parsedHeadlessArgs struct {
 	resumeThread string
 }
 
-func parseHeadlessArgs(routerArgs, args []string, allowResume bool) (parsedHeadlessArgs, error) {
+func parseHeadlessArgs(routerArgs, args []string) (parsedHeadlessArgs, error) {
 	options, err := launchoptions.Parse(routerArgs)
 	if err != nil {
 		return parsedHeadlessArgs{}, err
@@ -68,11 +67,7 @@ func parseHeadlessArgs(routerArgs, args []string, allowResume bool) (parsedHeadl
 	if options.RequireCustomProvider && options.Profile == "" {
 		return parsedHeadlessArgs{}, errors.New("mekugi requires a custom Responses provider profile: configure NAME.config.toml and run mekugi -p NAME; use mekugi codex for native OpenAI")
 	}
-	target := headlessServerArgs
-	if allowResume {
-		target = headlessResumeArgs
-	}
-	launch, err := adaptAppServerArgs(expandReasoningShortcuts(cliArgs), target)
+	launch, err := adaptAppServerArgs(expandReasoningShortcuts(cliArgs), headlessServerArgs)
 	if err != nil {
 		return parsedHeadlessArgs{}, err
 	}
@@ -88,7 +83,7 @@ func parseHeadlessArgs(routerArgs, args []string, allowResume bool) (parsedHeadl
 // runHeadless runs a single-prompt noninteractive session directly against
 // mekugi-app-server without sessionapi.Hub or a renderer.
 func runHeadless(ctx context.Context, routerArgs, args []string, input io.Reader, output io.Writer) (int, error) {
-	parsed, err := parseHeadlessArgs(routerArgs, args, false)
+	parsed, err := parseHeadlessArgs(routerArgs, args)
 	if err != nil {
 		return 2, err
 	}
@@ -112,7 +107,7 @@ func runHeadless(ctx context.Context, routerArgs, args []string, input io.Reader
 func runHeadlessSession(ctx context.Context, cfg headlessSessionConfig) (code int, runErr error) {
 	parsed := cfg.parsed
 	if parsed == nil {
-		p, err := parseHeadlessArgs(cfg.routerArgs, cfg.args, cfg.allowResume)
+		p, err := parseHeadlessArgs(cfg.routerArgs, cfg.args)
 		if err != nil {
 			return 2, err
 		}
@@ -400,6 +395,9 @@ func runHeadlessHost(ctx context.Context, cmd *exec.Cmd, options launchoptions.C
 					}
 					if opened.Thread.ID == "" {
 						return rootThread, fmt.Errorf("%s: missing thread id", req.Method)
+					}
+					if resumeThread != "" && opened.Thread.ID != resumeThread {
+						return rootThread, errors.New("thread/resume returned a different thread")
 					}
 					rootThread = opened.Thread.ID
 					params := map[string]any{"threadId": rootThread, "input": appserver.Input(prompt)}

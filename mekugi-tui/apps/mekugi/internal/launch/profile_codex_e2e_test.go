@@ -476,7 +476,6 @@ func TestProfileLaunchProcess(t *testing.T) {
 			environment: admitted,
 			prompt:      "Continue the fixture task",
 			output:      os.Stdout,
-			allowResume: resume != "",
 		})
 		if err != nil || code != 0 {
 			t.Fatalf("code=%d err=%v", code, err)

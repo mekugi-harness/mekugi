@@ -77,7 +77,10 @@ mekugi codex headless --yolo < prompt.txt
 Headless requires `--yolo` and one nonempty stdin prompt up to 16 MiB.
 It translates launch settings such as `-m` and passes app-server options
 such as `--strict-config` through unchanged. Mekugi owns the stdio transport.
-Resume and positional prompts are not supported. Interactive launches use
+To continue a saved thread, pass `resume THREAD_ID` after the flags.
+Use the root `params.threadId` from `mekugi/headless/completed`.
+Headless rejects the session picker, `--last` and positional prompts.
+Interactive launches use
 per-thread settings on the shared server, not server startup options.
 Headless supports the same native collaboration and child preloads as the
 interactive client: Main waits for required child outcomes, and shutdown

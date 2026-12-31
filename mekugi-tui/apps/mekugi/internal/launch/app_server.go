@@ -61,7 +61,6 @@ type serverArgTarget uint8
 const (
 	interactiveServerArgs serverArgTarget = iota
 	headlessServerArgs
-	headlessResumeArgs
 )
 
 func adaptAppServerArgs(args []string, target serverArgTarget) (appServerLaunch, error) {
@@ -108,18 +107,13 @@ func adaptAppServerArgs(args []string, target serverArgTarget) (appServerLaunch,
 		}
 		switch arg {
 		case "resume":
-			if target == headlessServerArgs {
-				launch.args = append(launch.args, arg)
-				continue
-			}
 			if resumeCommand {
 				return appServerLaunch{}, fmt.Errorf("UI accepts only one resume command")
 			}
 			resumeCommand = true
 		case "--last":
 			if target == headlessServerArgs {
-				launch.args = append(launch.args, arg)
-				continue
+				return appServerLaunch{}, fmt.Errorf("headless resume requires an explicit thread ID")
 			}
 			if !resumeCommand || launch.resume != "" {
 				return appServerLaunch{}, fmt.Errorf("use resume --last without a thread ID")
@@ -162,6 +156,9 @@ func adaptAppServerArgs(args []string, target serverArgTarget) (appServerLaunch,
 		}
 	}
 	if resumeCommand && launch.resume == "" {
+		if target == headlessServerArgs {
+			return appServerLaunch{}, fmt.Errorf("headless resume requires an explicit thread ID")
+		}
 		launch.resume = "--pick" // The UI opens its session picker.
 	}
 	if launch.yolo {
