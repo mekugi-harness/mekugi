@@ -234,10 +234,13 @@ git diff rust-v0.173.0 HEAD
   new user message or an accepted prompt answer clears the mode.
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
   runs compare private Git trees under the launch directory, including
-  explicit workdirs and directories outside Git. Undo checks the recorded
+  explicit workdirs and directories outside Git. Each endpoint refreshes
+  the private index and loads ignore rules once per directory. Small
+  rule sets stay with the invocation. Larger ones use private Git storage.
+  The retained record format is unchanged. Undo checks the recorded
   directory and checkout identities before writing to the original paths.
-  Older records without checkout evidence
-  remain readable but cannot authorize writes. Verified Git transitions, such
+  Older records without checkout evidence remain readable but cannot
+  authorize writes. Verified Git transitions, such
   as adding a linked worktree or rebasing, do not create edit receipts
   or enter rewind. Other changes in the same command remain eligible.
   Comparisons skip sockets, named
