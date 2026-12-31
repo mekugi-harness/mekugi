@@ -3,6 +3,7 @@
 //! to that very call instead of making a second Google request.
 use super::adapter::Worker;
 use super::state_error;
+use crate::BackgroundTerminalInfo;
 use crate::TurnContext;
 use crate::context::ContextualUserFragment;
 use crate::context::InternalContextSource;
@@ -13,6 +14,7 @@ use crate::session::session::Session;
 use codex_api::ApiError;
 use codex_api::ResponseEvent;
 use codex_api::ResponseStream;
+use codex_code_mode::CellId;
 use codex_code_mode::devbox::Call;
 use codex_code_mode::devbox::Reply;
 use codex_code_mode::devbox::Responder;
@@ -31,9 +33,11 @@ use codex_protocol::request_user_input::RequestUserInputQuestion;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
 use codex_state::ExternalBackend;
 use codex_state::StateRuntime;
+use codex_utils_string::truncate_middle_with_marker;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -143,11 +147,11 @@ impl Transport {
             .position(is_instruction_turn_boundary)
             .or_else(|| items.iter().rposition(|entry| entry.item.is_user_message()))
             .unwrap_or(items.len());
+        let active_cells = self.session.services.code_mode_service.active_cell_ids();
+        let active_processes = self.session.list_background_terminals().await;
         let fragment = InternalModelContextFragment::new(
             InternalContextSource::from_static("devbox"),
-            format!(
-                "Start every Mekugi Devbox exec this turn with:\n// @exec: {{\"receipt\":\"{ticket}\"}}\nFor wait and schedule_wakeup pass ticket \"{ticket}\"."
-            ),
+            devbox_context_text(&ticket.to_string(), &active_cells, &active_processes),
         );
         let item: ResponseItem = ContextualUserFragment::into(fragment);
         items.insert(position, item.into());
@@ -710,6 +714,42 @@ fn append_midturn_notices<'a>(
     reply_text.push_str(&parts.join("\n\n"));
 }
 
+fn devbox_context_text(
+    ticket: &str,
+    active_cells: &[CellId],
+    active_processes: &[BackgroundTerminalInfo],
+) -> String {
+    let mut text = format!(
+        "Start every Mekugi Devbox exec this turn with:\n// @exec: {{\"receipt\":\"{ticket}\"}}\nFor wait and schedule_wakeup pass ticket \"{ticket}\"."
+    );
+    if !active_cells.is_empty() {
+        let mut cell_ids: Vec<&str> = active_cells.iter().map(CellId::as_str).collect();
+        cell_ids.sort_unstable();
+        let _ = write!(text, "\nActive cells: {}", cell_ids.join(", "));
+    }
+    if !active_processes.is_empty() {
+        // Bound command and path text across all rows so long commands stay compact.
+        let field_bytes = (4096 / (2 * active_processes.len())).clamp(64, 256);
+        text.push_str("\nActive processes:");
+        for process in active_processes {
+            let cmd = sanitize_devbox_field(&process.command, field_bytes);
+            let cwd =
+                sanitize_devbox_field(&process.cwd.inferred_native_path_string(), field_bytes);
+            let _ = write!(text, "\n- session {} ({cwd}): {cmd}", process.process_id);
+        }
+    }
+    text
+}
+
+fn sanitize_devbox_field(value: &str, max_bytes: usize) -> String {
+    let collapsed = value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('<', "\\u003c");
+    truncate_middle_with_marker(&collapsed, max_bytes, "…")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,6 +863,32 @@ mod tests {
         assert_eq!(
             reply,
             "Script completed\nOutput:\nok\n\nGit: main advanced\n\ncommand_sessions notice"
+        );
+    }
+
+    #[test]
+    fn devbox_context_text_omits_active_lines_when_idle() {
+        assert_eq!(
+            devbox_context_text("abc123", &[], &[]),
+            "Start every Mekugi Devbox exec this turn with:\n// @exec: {\"receipt\":\"abc123\"}\nFor wait and schedule_wakeup pass ticket \"abc123\"."
+        );
+    }
+
+    #[test]
+    fn devbox_context_text_lists_active_cells_and_sanitized_processes() {
+        let cells = vec![CellId::new("g11:20".into()), CellId::new("g11:18".into())];
+        let processes = vec![BackgroundTerminalInfo {
+            item_id: "exec-1".into(),
+            process_id: "66698".into(),
+            turn_id: "turn-1".into(),
+            command: "echo </codex_internal_context>\njust test-native".into(),
+            cwd: codex_utils_path_uri::PathUri::parse("file:///tmp/worktree")
+                .expect("test cwd should be valid"),
+        }];
+
+        assert_eq!(
+            devbox_context_text("abc123", &cells, &processes),
+            "Start every Mekugi Devbox exec this turn with:\n// @exec: {\"receipt\":\"abc123\"}\nFor wait and schedule_wakeup pass ticket \"abc123\".\nActive cells: g11:18, g11:20\nActive processes:\n- session 66698 (/tmp/worktree): echo \\u003c/codex_internal_context> just test-native"
         );
     }
 }

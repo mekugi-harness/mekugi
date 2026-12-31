@@ -1148,6 +1148,128 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn steer_preempts_exchange_and_reports_active_cells_and_processes() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("suspend"), "2")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": home,
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    let turn = rpc(
+        &mut app,
+        "turn/start",
+        json!({
+            "threadId": thread,
+            "input": [{"type": "text", "text": "initial turn"}],
+        }),
+    )
+    .await?;
+    let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let ticket1 = ticket(&captured(home)?)?;
+
+    // Launch a long-running shell command that yields an active cell and process.
+    let exec_result = timeout(
+        LIMIT,
+        Call::Exec {
+            request: fresh_request(),
+            input: r#"// @exec: {"yield_time_ms":500}
+await tools.exec_command({ cmd: "sleep 60" });"#
+                .into(),
+        }
+        .invoke(ticket1),
+    )
+    .await??;
+    let cell_id = exec_result
+        .yielded
+        .clone()
+        .expect("long-running command should yield a live cell");
+
+    // Wait until the spawned process is registered in unified_exec before steering.
+    let register_deadline = tokio::time::Instant::now() + LIMIT;
+    loop {
+        let listed = rpc(
+            &mut app,
+            "thread/backgroundTerminals/list",
+            json!({ "threadId": thread }),
+        )
+        .await?;
+        if listed.to_string().contains("sleep 60") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < register_deadline,
+            "timed out waiting for sleep 60 to register: {listed}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    std::fs::write(home.join("suspend"), "1")?;
+    rpc(
+        &mut app,
+        "turn/steer",
+        json!({
+            "threadId": thread,
+            "expectedTurnId": turn["turn"]["id"],
+            "input": [{"type": "text", "text": "preempting steer"}],
+        }),
+    )
+    .await?;
+
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    let next = loop {
+        let req = captured(home)?;
+        if req["input"].to_string().contains("preempting steer") {
+            break req;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for steered request: {req}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let next_input = next["input"].to_string();
+    assert!(
+        next_input.contains(&format!("Active cells: {cell_id}")),
+        "steered devbox context should list active cell {cell_id}: {next_input}"
+    );
+    assert!(
+        next_input.contains("Active processes:") && next_input.contains("sleep 60"),
+        "steered devbox context should list active process: {next_input}"
+    );
+
+    let ticket2 = ticket(&next)?;
+    let terminated = timeout(
+        LIMIT,
+        Call::Wait {
+            request: fresh_request(),
+            cell_id,
+            yield_time_ms: 5_000,
+            max_tokens: None,
+            terminate: true,
+        }
+        .invoke(ticket2),
+    )
+    .await??;
+    assert!(
+        terminated.text.contains("terminated") || terminated.success,
+        "should be able to terminate prior cell with rotated ticket: {terminated:?}"
+    );
+
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    Ok(())
+}
+
 #[test_case::test_case(false; "lost reply")]
 #[test_case::test_case(true; "turn interrupted")]
 #[tokio::test]

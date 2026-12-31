@@ -642,6 +642,10 @@ impl CodeModeService {
         self.dispatch_broker.close_cell(cell_id);
     }
 
+    pub(crate) fn active_cell_ids(&self) -> Vec<CellId> {
+        self.dispatch_broker.active_cell_ids()
+    }
+
     pub(crate) fn has_active_cells(&self) -> bool {
         !self.dispatch_broker.active_cell_ids().is_empty()
     }
