@@ -1099,21 +1099,6 @@ mod tests {
                 serde_json::json!({"threadId": "unused"}),
                 "Goals",
             ),
-            (
-                "app/list",
-                serde_json::json!({"forceRefetch": true}),
-                "ChatGPT Apps",
-            ),
-            (
-                "app/read",
-                serde_json::json!({"appIds": ["unused"]}),
-                "ChatGPT Apps",
-            ),
-            (
-                "app/installed",
-                serde_json::json!({"forceRefresh": true}),
-                "ChatGPT Apps",
-            ),
         ];
         for (id, (method, params, service)) in cases.into_iter().enumerate() {
             let request: ClientRequest = serde_json::from_value(serde_json::json!({

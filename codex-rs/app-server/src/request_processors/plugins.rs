@@ -1154,7 +1154,6 @@ impl PluginRequestProcessor {
                     }
                     None => None,
                 };
-                let app_summaries = Vec::new();
                 let visible_skills = outcome.plugin.skills.iter().filter(|skill| {
                     skill.matches_product_restriction_for_product(
                         self.thread_manager.session_source().restriction_product(),
@@ -1218,7 +1217,6 @@ impl PluginRequestProcessor {
                             event_name: hook.event_name.into(),
                         })
                         .collect(),
-                    apps: app_summaries,
                     app_templates: Vec::new(),
                     mcp_servers: outcome.plugin.mcp_server_names,
                     scheduled_tasks: None,
@@ -1243,9 +1241,8 @@ impl PluginRequestProcessor {
                 .map_err(|err| {
                     remote_plugin_catalog_error_to_jsonrpc(err, "read remote plugin details")
                 })?;
-                let app_summaries = Vec::new();
                 self.convert_remote_plugins(&config.plugins, move |manager, policy| {
-                    remote_plugin_detail_to_info(remote_detail, app_summaries, policy, manager)
+                    remote_plugin_detail_to_info(remote_detail, policy, manager)
                 })
                 .await?
             }
@@ -1619,11 +1616,8 @@ impl PluginRequestProcessor {
             .await;
         }
 
-        let apps_needing_auth = Vec::new();
-
         Ok(PluginInstallResponse {
             auth_policy: result.auth_policy.into(),
-            apps_needing_auth,
         })
     }
 
@@ -1712,7 +1706,6 @@ impl PluginRequestProcessor {
                 );
                 return Ok(PluginInstallResponse {
                     auth_policy: remote_detail.summary.auth_policy,
-                    apps_needing_auth: Vec::new(),
                 });
             }
         };
@@ -1720,7 +1713,6 @@ impl PluginRequestProcessor {
         if !config.plugins.allows_plugin(&result.plugin_id.as_key()) {
             return Ok(PluginInstallResponse {
                 auth_policy: remote_detail.summary.auth_policy,
-                apps_needing_auth: Vec::new(),
             });
         }
 
@@ -1743,11 +1735,8 @@ impl PluginRequestProcessor {
             .await;
         }
 
-        let apps_needing_auth = Vec::new();
-
         Ok(PluginInstallResponse {
             auth_policy: remote_detail.summary.auth_policy,
-            apps_needing_auth,
         })
     }
 
@@ -2155,7 +2144,6 @@ fn remote_plugin_share_discoverability_to_info(
 
 fn remote_plugin_detail_to_info(
     detail: RemoteCatalogPluginDetail,
-    apps: Vec<AppSummary>,
     plugin_policy: &PluginsConfigToml,
     manager: &codex_core_plugins::PluginsManager,
 ) -> PluginDetail {
@@ -2216,7 +2204,6 @@ fn remote_plugin_detail_to_info(
         skills,
         onboarding_skill,
         hooks: Vec::new(),
-        apps,
         app_templates,
         mcp_servers: detail.mcp_servers,
         scheduled_tasks: detail.scheduled_tasks,

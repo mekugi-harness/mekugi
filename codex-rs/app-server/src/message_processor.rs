@@ -1879,11 +1879,6 @@ impl MessageProcessor {
             ClientRequest::PluginShareDelete { params, .. } => {
                 self.plugin_processor.plugin_share_delete(params).await
             }
-            ClientRequest::AppsRead { .. }
-            | ClientRequest::AppsList { .. }
-            | ClientRequest::AppsInstalled { .. } => {
-                Err(invalid_request("ChatGPT Apps are not supported by Mekugi"))
-            }
             ClientRequest::SkillsConfigWrite { params, .. } => {
                 self.catalog_processor.skills_config_write(params).await
             }
