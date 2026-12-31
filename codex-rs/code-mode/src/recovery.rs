@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::Digest;
 use sha2::Sha256;
 use tokio_util::sync::CancellationToken;
@@ -29,6 +29,7 @@ use crate::ToolDefinition;
 use crate::is_recovery_candidate;
 
 const MAX_TARGETS: usize = 4;
+static NEXT_RECOVERY_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
 pub struct ExecRecovery<Workspace = ()>(Mutex<State<Workspace>>);
@@ -288,7 +289,7 @@ impl<W: Default + PartialEq> ExecRecovery<W> {
             }
         };
         let hint = failed.then(|| {
-            let id = format!("r{}", URL_SAFE_NO_PAD.encode(rand::random::<[u8; 9]>()));
+            let id = format!("rec{}", NEXT_RECOVERY_ID.fetch_add(1, Ordering::Relaxed));
             let hint = format!(
                 "\nRecover: // @exec: {{\"recover\":\"{id}\"}} then @@ <line> with -old/+new lines."
             );

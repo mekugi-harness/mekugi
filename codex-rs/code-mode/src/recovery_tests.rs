@@ -200,3 +200,20 @@ fn competing_repairs_have_one_owner() {
         }
     });
 }
+
+#[test]
+fn recovery_ids_increment_monotonically_with_rec_prefix() {
+    let recovery = ExecRecovery::default();
+    let source = script(1_500);
+    let parse_num = |pragma: String| -> u64 {
+        let id = pragma
+            .strip_prefix("// @exec: {\"recover\":\"rec")
+            .and_then(|s| s.strip_suffix("\"}"))
+            .expect("rec<N> pragma");
+        id.parse().expect("numeric recovery id")
+    };
+    let first = parse_num(target(&recovery, attempt(&recovery, &source), "1"));
+    let second = parse_num(target(&recovery, attempt(&recovery, &source), "2"));
+    assert!(first >= 1);
+    assert!(second > first);
+}
