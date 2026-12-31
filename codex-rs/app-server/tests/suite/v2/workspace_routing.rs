@@ -222,7 +222,10 @@ async fn stable_clients_do_not_treat_failed_workspace_discovery_as_unrestricted(
         server.read_stream_until_error_message(RequestId::Integer(request)),
     )
     .await??;
-    assert_eq!(error.error.message, "workspace routing discovery failed");
+    assert_eq!(
+        error.error.message,
+        "workspace routing discovery failed: HTTP 503 Service Unavailable"
+    );
     backend.reset().await;
     Mock::given(path("/backend-api/wham/accounts/check"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"accounts": [{

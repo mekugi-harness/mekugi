@@ -732,6 +732,27 @@ pub fn is_runtime_auth_denial(
     )
 }
 
+const CLOUDFLARE_BLOCKED_MESSAGE: &str =
+    "Access blocked by Cloudflare. This usually happens when connecting from a restricted region";
+const CHATGPT_BLOCKED_MESSAGE: &str =
+    "Access blocked by ChatGPT. This usually happens when connecting from a restricted region";
+
+/// Recognizes HTML block pages, which replace the API's JSON error.
+/// The result contains no text from the page, such as the client's IP address.
+pub fn access_blocked_message(status: StatusCode, body: &str) -> Option<String> {
+    if status != StatusCode::FORBIDDEN {
+        return None;
+    }
+    let message = if body.contains("Cloudflare") && body.contains("blocked") {
+        CLOUDFLARE_BLOCKED_MESSAGE
+    } else if body.contains("<p>Unable to load site</p>") {
+        CHATGPT_BLOCKED_MESSAGE
+    } else {
+        return None;
+    };
+    Some(format!("{message} (status {status})"))
+}
+
 const UNEXPECTED_RESPONSE_BODY_MAX_BYTES: usize = 1000;
 
 impl UnexpectedResponseError {

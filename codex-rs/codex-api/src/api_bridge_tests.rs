@@ -253,6 +253,29 @@ fn map_api_error_maps_cloudflare_blocked_response_to_user_message() {
 }
 
 #[test]
+fn map_api_error_maps_chatgpt_block_page_to_user_message() {
+    // The page puts more than 1,000 bytes of CSS before its message.
+    let body = format!(
+        "<html><head><style global>{}</style></head><body><p>Unable to load site</p>\
+         <span>If you are using a VPN, try turning it off.</span>\
+         <span>[IP:192.0.2.1 | Ray ID:ray-id]</span></body></html>",
+        "a".repeat(1000)
+    );
+    let err = map_api_error(ApiError::Transport(TransportError::Http {
+        retry_after: None,
+        status: http::StatusCode::FORBIDDEN,
+        url: Some("http://example.com/blocked".to_string()),
+        headers: None,
+        body: Some(body),
+    }));
+
+    assert_eq!(
+        err.to_string(),
+        "Access blocked by ChatGPT. This usually happens when connecting from a restricted region (status 403 Forbidden), url: http://example.com/blocked"
+    );
+}
+
+#[test]
 fn map_api_error_maps_cyber_policy_from_400_body() {
     let body = serde_json::json!({
         "error": {

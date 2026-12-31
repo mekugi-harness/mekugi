@@ -83,6 +83,8 @@ pub(super) enum WorkspaceRoutingError {
     DiscoveryFailed,
     #[error("workspace routing discovery failed: {0}")]
     DiscoveryTransport(String),
+    #[error("workspace routing discovery failed: {0}")]
+    DiscoveryRejected(String),
     #[error("selected workspace missing from routing discovery")]
     MissingWorkspace,
     #[error("duplicate workspace in routing discovery")]
@@ -677,12 +679,15 @@ fn classify_discovery_error(
             tracing::warn!(cause = %cause, "workspace routing discovery blocked by network policy");
             WorkspaceRoutingError::DiscoveryTransport(cause)
         }
-        codex_backend_client::RequestError::UnexpectedStatus { status, .. } => {
+        codex_backend_client::RequestError::UnexpectedStatus { status, body, .. } => {
             tracing::warn!(
                 status = status.as_u16(),
                 "workspace routing discovery failed"
             );
-            WorkspaceRoutingError::DiscoveryFailed
+            WorkspaceRoutingError::DiscoveryRejected(
+                codex_protocol::error::access_blocked_message(*status, body)
+                    .unwrap_or_else(|| format!("HTTP {status}")),
+            )
         }
         codex_backend_client::RequestError::Other(inner) => {
             if let Some(http_error) =
