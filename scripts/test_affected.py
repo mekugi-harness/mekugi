@@ -421,8 +421,8 @@ class AffectedPlanTests(unittest.TestCase):
 
     def test_agy_profile_inputs_select_drift_check(self):
         for path in (
-            "internal/acpbridge/mekugi_agent.md",
-            "internal/acpbridge/mekugi_agent.md.tmpl",
+            "internal/acpbridge/agy_agent.md",
+            "internal/acpbridge/agy_agent.md.tmpl",
             "codex-rs/tools/src/code_mode_mcp_contract.rs",
             "codex-rs/code-mode-protocol/src/description.rs",
             "codex-rs/models-manager/prompt_stripped.md",

@@ -609,9 +609,7 @@ def plan_affected(
 
     # The default native lane already runs all app-server binary tests.
     if not rust_fallback and (
-        any(
-            path.startswith("internal/acpbridge/mekugi_agent.md") for path in normalized
-        )
+        any(path.startswith("internal/acpbridge/agy_agent.md") for path in normalized)
         or rust_packages.intersection(
             {"codex-code-mode-protocol", "codex-tools", "codex-models-manager"}
         )

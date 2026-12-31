@@ -744,7 +744,9 @@ impl ThreadRequestProcessor {
         if codex_core::thread_capabilities::for_provider(&config.model_provider_id)
             .is_some_and(|cap| !cap.fork || !cap.side_thread)
         {
-            return Err(invalid_request("Gemini Web cannot fork a sample thread."));
+            return Err(invalid_request(
+                "Provider does not support forking a sample thread.",
+            ));
         }
         if automatic_prediction {
             if config.model_provider_id != codex_model_provider_info::OPENAI_PROVIDER_ID {
@@ -2543,10 +2545,12 @@ impl ThreadRequestProcessor {
         let (thread_id, thread) = self.load_thread(&thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
         let config_snapshot = thread.config_snapshot().await;
-        if codex_core::gemini::capabilities(&config_snapshot.model_provider_id)
+        if codex_core::thread_capabilities::for_provider(&config_snapshot.model_provider_id)
             .is_some_and(|cap| !cap.revert)
         {
-            return Err(invalid_request("Gemini Web cannot revert remote turns."));
+            return Err(invalid_request(
+                "Provider does not support reverting turns.",
+            ));
         }
         if config_snapshot.ephemeral {
             return Err(invalid_request(
@@ -5981,7 +5985,7 @@ impl ThreadRequestProcessor {
             })
         {
             return Err(invalid_request(
-                "Gemini Web cannot fork or attach a side thread.",
+                "Provider does not support forking or attaching a side thread.",
             ));
         }
         let loaded_parent = self
