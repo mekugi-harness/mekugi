@@ -719,6 +719,10 @@ git diff rust-v0.173.0 HEAD
   receipts can also carry Git-comparable endpoints in the optional
   `catalogState` field. Older clients may ignore them. External and
   ephemeral files are available with the corresponding scope flags.
+  Workspace files matching Git attributes `linguist-generated` or
+  `mekugi-ignore` carry `generated: true` and sort last in composed reviews
+  (non-Git workspaces skip attribute evaluation). Older clients ignore the
+  optional field.
   Composed and caller-filtered pages keep their totals and continue at the
   next file when a reply would exceed the connector limit; the first composed
   page also returns `filePaths` for all files in that snapshot. An oversized
