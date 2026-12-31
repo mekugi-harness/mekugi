@@ -17,6 +17,16 @@
       "description": "In perCapture reads, return endpoint identities without opening snapshot blobs. Catalog rows omit patches; their line counts and page line totals are -1 (not computed).",
       "type": "boolean"
     },
+    "changeIds": {
+      "description": "Compose or inspect only these captured changes, in recorded order.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "cursor": {
       "type": [
         "string",
@@ -36,6 +46,10 @@
         "boolean",
         "null"
       ]
+    },
+    "includeTurns": {
+      "description": "Include user-turn summaries on the first saved review or catalog page.",
+      "type": "boolean"
     },
     "itemId": {
       "description": "Read one execution's exact captured effects, not the composed session diff.",

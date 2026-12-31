@@ -184,6 +184,62 @@
         "workspace"
       ],
       "type": "object"
+    },
+    "ThreadChangeTurn": {
+      "properties": {
+        "additions": {
+          "description": "Net counts. Not computed for metadata-only catalogs.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "changeIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deletions": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "filePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "description": "One-based transcript position, if available.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turnId": {
+          "description": "Causal turn in the reviewed thread. Empty for unattributed captures.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "changeIds",
+        "filePaths",
+        "turnId"
+      ],
+      "type": "object"
     }
   },
   "properties": {
@@ -237,6 +293,13 @@
     "totalDeletions": {
       "format": "int64",
       "type": "integer"
+    },
+    "turns": {
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/ThreadChangeTurn"
+      },
+      "type": "array"
     },
     "workspace": {
       "type": [

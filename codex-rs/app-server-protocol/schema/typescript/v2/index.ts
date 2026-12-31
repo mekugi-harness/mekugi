@@ -569,6 +569,7 @@ export type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 export type { ThreadChangeCatalogState } from "./ThreadChangeCatalogState";
 export type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";
 export type { ThreadChangeOrigin } from "./ThreadChangeOrigin";
+export type { ThreadChangeTurn } from "./ThreadChangeTurn";
 export type { ThreadChangesReadParams } from "./ThreadChangesReadParams";
 export type { ThreadChangesReadResponse } from "./ThreadChangesReadResponse";
 export type { ThreadChangesUpdatedNotification } from "./ThreadChangesUpdatedNotification";

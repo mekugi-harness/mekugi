@@ -20,6 +20,14 @@ includeEphemeral?: boolean,
  */
 callerThreadId?: string | null,
 /**
+ * Include user-turn summaries on the first saved review or catalog page.
+ */
+includeTurns?: boolean,
+/**
+ * Compose or inspect only these captured changes, in recorded order.
+ */
+changeIds?: Array<string> | null,
+/**
  * Read one execution's exact captured effects, not the composed session diff.
  */
 itemId?: string | null,

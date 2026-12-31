@@ -4,8 +4,9 @@
 import type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 import type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";
 import type { ThreadChangeOrigin } from "./ThreadChangeOrigin";
+import type { ThreadChangeTurn } from "./ThreadChangeTurn";
 
-export type ThreadChangesReadResponse = { threadId: string, workspace: string | null, changes: Array<ThreadChangeOrigin>, files: Array<ThreadChangeFileDiff>,
+export type ThreadChangesReadResponse = { threadId: string, turns: Array<ThreadChangeTurn>, workspace: string | null, changes: Array<ThreadChangeOrigin>, files: Array<ThreadChangeFileDiff>,
 /**
  * All composed file paths in this review snapshot (populated on the first composed page).
  */
