@@ -18,7 +18,7 @@ const (
 	defaultAgyAutoCompactTokens = int64(350_000)
 )
 
-//go:embed mekugi_agent.md
+//go:embed agy_agent.md
 var agyAgentTemplate string
 
 // Only the static prefix belongs in the shared --agent file. The final

@@ -40,7 +40,7 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   native shell catalog (`core/src/tools/code_mode_mcp_contract.rs`) and
   standalone MCP launch context (`core/src/unified_exec/mcp.rs`),
   agy profile generation (`app-server/src/agy_agent_tests.rs`,
-  `internal/acpbridge/mekugi_agent.md.tmpl`, `just write-agy-agent`),
+  `internal/acpbridge/agy_agent.md.tmpl`, `just write-agy-agent`),
   executor filesystem observations and effects (`exec-server`),
   thread cwd (`core/src/session/project_switch.rs`, `tools/src/code_mode_mcp_contract.rs`),
   cwd hooks (`core/src/hook_runtime.rs`, `hooks/src/registry.rs`,

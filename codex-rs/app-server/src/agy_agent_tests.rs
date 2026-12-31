@@ -61,9 +61,9 @@ fn render_agent(template: &str) -> String {
 #[test]
 fn agy_agent_matches_mcp_catalog() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/acpbridge");
-    let template = std::fs::read_to_string(dir.join("mekugi_agent.md.tmpl")).unwrap();
+    let template = std::fs::read_to_string(dir.join("agy_agent.md.tmpl")).unwrap();
     let expected = render_agent(&template);
-    let file = dir.join("mekugi_agent.md");
+    let file = dir.join("agy_agent.md");
     if std::env::var_os("MEKUGI_WRITE_AGY_AGENT").as_deref() == Some("1".as_ref()) {
         std::fs::write(&file, &expected).unwrap();
     }

@@ -500,8 +500,8 @@ Inspect `process.jsonl` for timestamps, PID, build and exit evidence; read
 `stderr.previous.log` before `stderr.log` for the retained tail. Stderr is bounded
 to 1 MiB per server. These files are unsanitized and expire after 14 inactive days.
 
-For the bundled agy agent, edit `internal/acpbridge/mekugi_agent.md.tmpl`
-or the owning native tool contract, not `mekugi_agent.md`. Run
+For the bundled agy agent, edit `internal/acpbridge/agy_agent.md.tmpl`
+or the owning native tool contract, not `agy_agent.md`. Run
 `just write-agy-agent` and review the generated diff. `just check-agy-agent`
 checks drift without writing. The last slot is resolved at session creation,
 not from the build machine. The app-server binary tests check the same
