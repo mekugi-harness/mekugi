@@ -389,13 +389,13 @@ struct ExecArgs<'a> {
     max_output_tokens: Option<usize>,
 }
 
-/// Both MCP discovery and the embedded agy agent consume this catalog.
-/// The caller supplies host-specific or portable shell helper guidance.
-pub fn code_mode_mcp_catalog(shell_guidance: &str) -> (Vec<Value>, Vec<ToolDefinition>) {
-    code_mode_mcp_catalog_with_max_yield(shell_guidance, MAX_YIELD_TIME_MS)
+/// The bundled agy launcher requests the maximum yield window. Its static
+/// profile supplies portable shell guidance separately from host discovery.
+pub fn agy_code_mode_mcp_catalog() -> (Vec<Value>, Vec<ToolDefinition>) {
+    code_mode_mcp_catalog("", MAX_CONFIGURABLE_YIELD_TIME_MS)
 }
 
-fn code_mode_mcp_catalog_with_max_yield(
+fn code_mode_mcp_catalog(
     shell_guidance: &str,
     max_yield_time_ms: u64,
 ) -> (Vec<Value>, Vec<ToolDefinition>) {
@@ -434,7 +434,7 @@ fn create_server_state_with_max_yield(
     let guidance = std::env::var_os("PATH")
         .map(|path| codex_tools::code_mode_mcp_contract::mcp_shell_guidance(&path))
         .unwrap_or_default();
-    let (tools, nested_tools) = code_mode_mcp_catalog_with_max_yield(&guidance, max_yield_time_ms);
+    let (tools, nested_tools) = code_mode_mcp_catalog(&guidance, max_yield_time_ms);
     let mcp_tools_list = json!({ "tools": tools });
     Arc::new(ServerState {
         provider,

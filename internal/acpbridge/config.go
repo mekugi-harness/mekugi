@@ -119,18 +119,22 @@ func AgyDefaultConfig(defaultCwd string, mcpURL string, mcpToken string) AgentCo
 	}
 	var servers []MCPServerConfig
 	if url := strings.TrimSpace(mcpURL); url != "" {
-		srv := MCPServerConfig{
-			Name: "mekugi-code-mode",
-			Type: "http",
-			URL:  url,
+		if geminiDir, err := ensureAgyGeminiOverlayDir(url, strings.TrimSpace(mcpToken)); err == nil && geminiDir != "" {
+			args = append(args, "--gemini-dir", geminiDir)
+		} else {
+			srv := MCPServerConfig{
+				Name: "mekugi-code-mode",
+				Type: "http",
+				URL:  url,
+			}
+			if token := strings.TrimSpace(mcpToken); token != "" {
+				srv.Headers = []HTTPHeader{{
+					Name:  "Authorization",
+					Value: "Bearer " + token,
+				}}
+			}
+			servers = append(servers, srv)
 		}
-		if token := strings.TrimSpace(mcpToken); token != "" {
-			srv.Headers = []HTTPHeader{{
-				Name:  "Authorization",
-				Value: "Bearer " + token,
-			}}
-		}
-		servers = append(servers, srv)
 	}
 	autoReview := true
 	ctxTokens, ctxPercent := ResolveContextWindow()
@@ -208,6 +212,120 @@ func ensureEmbeddedMekugiAgentDir() (string, error) {
 		}
 	}
 	return root, nil
+}
+
+
+// ensureAgyGeminiOverlayDir builds a launch-scoped ~/.gemini overlay directory
+// so agy acp loads mekugi-code-mode from config/mcp_config.json with
+// timeoutSeconds=-1 (disabling agy's 180s MCP tool-call timeout) while sharing
+// auth, state, settings, and other MCP servers with ~/.gemini.
+func ensureAgyGeminiOverlayDir(mcpURL, mcpToken string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", fmt.Errorf("resolve home dir for agy gemini overlay: %w", err)
+	}
+	srcGemini := filepath.Join(home, ".gemini")
+	info, err := os.Stat(srcGemini)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("source ~/.gemini dir unavailable")
+	}
+	base := defaultMekugiStateBase()
+	if base == "" {
+		base = os.TempDir()
+	}
+	overlayRoot := filepath.Join(base, "mekugi", "acp-gemini")
+	overlayConfig := filepath.Join(overlayRoot, "config")
+	if err := os.MkdirAll(overlayConfig, 0o700); err != nil {
+		return "", fmt.Errorf("create agy gemini overlay dir: %w", err)
+	}
+	if err := syncOverlaySymlinks(srcGemini, overlayRoot, "config"); err != nil {
+		return "", err
+	}
+	srcConfig := filepath.Join(srcGemini, "config")
+	if cfgInfo, err := os.Stat(srcConfig); err == nil && cfgInfo.IsDir() {
+		if err := syncOverlaySymlinks(srcConfig, overlayConfig, "mcp_config.json"); err != nil {
+			return "", err
+		}
+	}
+	merged := map[string]any{}
+	if existing, err := os.ReadFile(filepath.Join(srcConfig, "mcp_config.json")); err == nil && len(existing) > 0 {
+		_ = json.Unmarshal(existing, &merged)
+	}
+	servers, _ := merged["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	entry := map[string]any{
+		"url":            mcpURL,
+		"timeoutSeconds": -1,
+	}
+	if mcpToken != "" {
+		entry["headers"] = map[string]string{
+			"Authorization": "Bearer " + mcpToken,
+		}
+	}
+	servers["mekugi-code-mode"] = entry
+	merged["mcpServers"] = servers
+
+	data, err := json.Marshal(merged)
+	if err != nil {
+		return "", fmt.Errorf("marshal agy mcp_config.json: %w", err)
+	}
+	dest := filepath.Join(overlayConfig, "mcp_config.json")
+	tmp := dest + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return "", fmt.Errorf("write agy mcp_config.json: %w", err)
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("commit agy mcp_config.json: %w", err)
+	}
+	return overlayRoot, nil
+}
+
+func syncOverlaySymlinks(srcDir, dstDir, skipName string) error {
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", srcDir, err)
+	}
+	wanted := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == skipName {
+			continue
+		}
+		wanted[name] = filepath.Join(srcDir, name)
+	}
+	// Remove stale symlinks that no longer exist in srcDir.
+	if dstEntries, err := os.ReadDir(dstDir); err == nil {
+		for _, entry := range dstEntries {
+			name := entry.Name()
+			if name == skipName {
+				continue
+			}
+			if _, ok := wanted[name]; !ok {
+				if entry.Type()&os.ModeSymlink != 0 {
+					_ = os.Remove(filepath.Join(dstDir, name))
+				}
+			}
+		}
+	}
+	for name, target := range wanted {
+		linkPath := filepath.Join(dstDir, name)
+		if cur, err := os.Readlink(linkPath); err == nil && cur == target {
+			continue
+		}
+		if fi, err := os.Lstat(linkPath); err == nil {
+			if fi.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			_ = os.Remove(linkPath)
+		}
+		if err := os.Symlink(target, linkPath); err != nil {
+			return fmt.Errorf("symlink %s -> %s: %w", linkPath, target, err)
+		}
+	}
+	return nil
 }
 
 func defaultMekugiStateBase() string {

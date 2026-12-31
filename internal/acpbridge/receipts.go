@@ -7,20 +7,23 @@ import (
 	json "encoding/json/v2"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 const maxReceiptFileBytes = 2 << 20
 
 type storedCodeModeReceipt struct {
-	Version int            `json:"version"`
-	Items   jsontext.Value `json:"items,omitzero"`
-	Ops     jsontext.Value `json:"ops,omitzero"`
+	Version      int            `json:"version"`
+	Items        jsontext.Value `json:"items,omitzero"`
+	Ops          jsontext.Value `json:"ops,omitzero"`
+	MCPSessionID string         `json:"mcpSessionId,omitempty"`
 }
 
 type codeModeReceipt struct {
-	Items jsontext.Value
-	Ops   jsontext.Value
+	Items        jsontext.Value
+	Ops          jsontext.Value
+	MCPSessionID string
 }
 
 func (r codeModeReceipt) empty() bool {
@@ -77,12 +80,59 @@ func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput
 		return codeModeReceipt{}, false
 	}
 	if rec.Version == 2 && len(rec.Items) > 0 && rec.Items.Kind() == '[' {
-		return codeModeReceipt{Items: rec.Items}, true
+		return codeModeReceipt{Items: rec.Items, MCPSessionID: rec.MCPSessionID}, true
 	}
 	if rec.Version == 1 && len(rec.Ops) > 0 && rec.Ops.Kind() == '[' {
-		return codeModeReceipt{Ops: rec.Ops}, true
+		return codeModeReceipt{Ops: rec.Ops, MCPSessionID: rec.MCPSessionID}, true
 	}
 	return codeModeReceipt{}, false
+}
+
+
+func (b *Bridge) bindMCPSessionOwner(parent context.Context, acpSessionID, mcpSessionID string) {
+	if acpSessionID == "" || mcpSessionID == "" {
+		return
+	}
+	if strings.ContainsAny(mcpSessionID, "/\\") || strings.Contains(mcpSessionID, "..") {
+		return
+	}
+	b.mu.Lock()
+	if b.boundMCPSessions[mcpSessionID] == acpSessionID {
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Unlock()
+
+	base := b.codeModeMCPBaseURL()
+	if base == "" {
+		return
+	}
+	payload, err := json.Marshal(map[string]string{"acpSessionId": acpSessionID})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, figureUpstreamTimeout)
+	defer cancel()
+	endpoint := base + "/sessions/" + url.PathEscape(mcpSessionID) + "/owner"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if b.figureUpstreamToken != "" {
+		req.Header.Set("Authorization", "Bearer "+b.figureUpstreamToken)
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+		b.mu.Lock()
+		b.boundMCPSessions[mcpSessionID] = acpSessionID
+		b.mu.Unlock()
+	}
 }
 
 // Receipt keys use the original source for exec and the cell ID for wait.

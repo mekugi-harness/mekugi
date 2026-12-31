@@ -1,5 +1,5 @@
 //! The committed agent doubles as the first-request golden for ACP.
-use codex_app_server::code_mode_mcp_catalog;
+use codex_app_server::agy_code_mode_mcp_catalog;
 use codex_code_mode::acp_exec_description;
 use codex_code_mode::render_json_schema_to_typescript;
 use codex_models_manager::model_info::STRIPPED_BASE_INSTRUCTIONS;
@@ -9,7 +9,7 @@ use std::path::Path;
 
 fn render_agent(template: &str) -> String {
     // No build-host PATH, clock, or project facts in the shared agent.
-    let (tools, mut nested) = code_mode_mcp_catalog("");
+    let (tools, mut nested) = agy_code_mode_mcp_catalog();
     // agy offloads MCP image blocks to disk. Its own reader shows the pixels.
     let image = codex_core::code_mode_mcp_contract::view_image_tool_spec();
     nested.retain(|tool| tool.name != image.name());
