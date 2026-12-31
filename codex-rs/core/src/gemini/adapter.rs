@@ -85,9 +85,26 @@ impl Worker {
     }
 
     pub(super) async fn write(&mut self, message: impl Serialize) -> Result<()> {
-        self.input.write_all(&serde_json::to_vec(&message)?).await?;
-        self.input.write_all(b"\n").await?;
+        let mut bytes = serde_json::to_vec(&message)?;
+        bytes.push(b'\n');
+        self.input.write_all(&bytes).await?;
         Ok(())
+    }
+
+    pub(super) async fn notify(&mut self, message: impl Serialize) -> Result<()> {
+        let mut bytes = serde_json::to_vec(&message)?;
+        bytes.push(b'\n');
+        match self.input.write_all(&bytes).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::BrokenPipe => {
+                // The worker may have already buffered its final frames or error
+                // and exited before this control hint arrived; let `read()`
+                // drain stdout instead of failing early with a raw EPIPE.
+                tracing::warn!(%err, "Gemini Web worker stdin closed before control message");
+                Ok(())
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     pub(super) async fn read<T: DeserializeOwned>(&mut self) -> Result<T> {

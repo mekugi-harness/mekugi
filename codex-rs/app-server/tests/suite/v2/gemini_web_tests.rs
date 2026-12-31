@@ -65,6 +65,12 @@ else:
     if (home / "block").exists():
         assert sys.stdin.readline() == ""
         sys.exit()
+    if (home / "exit-during-tool").exists():
+        assert json.loads(sys.stdin.readline()) == {"tool":True}
+        send({"type":"text","text":"Recovered after timeout."})
+        send({"type":"done"})
+        (home / "worker-exited").write_text("1")
+        sys.exit(0)
     if (home / "suspend").exists():
         calls = int((home / "suspend").read_text() or "2")
         (home / "suspend").unlink()
@@ -1520,5 +1526,99 @@ command = "{}"
     assert!(after_reset_usage["tokenUsage"]["outputTokensPerSecond"].is_null());
 
     app.shutdown_gracefully().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn devbox_timeout_after_worker_exit_drains_buffered_reply() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("exit-during-tool"), "")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": home,
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    let _turn = rpc(
+        &mut app,
+        "turn/start",
+        json!({
+            "threadId": thread,
+            "input": [{"type": "text", "text": "worker exits mid-tool"}],
+        }),
+    )
+    .await?;
+    let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let ticket = ticket(&captured(home)?)?;
+
+    let mut running = Box::pin(
+        Call::Exec {
+            request: fresh_request(),
+            input: r#"const result = await tools.exec_command({
+            cmd: "until test -f release; do sleep 0.02; done; echo finished",
+            timeout_ms: 15000
+        })
+        text(result.output)"#
+                .into(),
+        }
+        .invoke(ticket),
+    );
+    tokio::select! {
+        result = &mut running => anyhow::bail!("command did not block: {result:?}"),
+        started = timeout(LIMIT, async {
+            while notification(&mut app, "item/started").await?["item"]["type"] != "commandExecution" {}
+            Ok::<_, anyhow::Error>(())
+        }) => started??,
+    }
+    timeout(LIMIT, async {
+        while !home.join("worker-exited").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    // Simulate turn_bridge timing out after the worker already buffered its
+    // final reply and exited. Resuming must not fail with BrokenPipe.
+    drop(running);
+    std::fs::write(home.join("release"), "")?;
+
+    let mut final_text = String::new();
+    let completed = timeout(LIMIT, async {
+        loop {
+            let msg = app
+                .read_stream_until_matching_notification(
+                    "agentMessage delta or turn completed",
+                    |n| {
+                        matches!(
+                            n.method.as_str(),
+                            "item/agentMessage/delta" | "turn/completed"
+                        )
+                    },
+                )
+                .await?;
+            match msg.method.as_str() {
+                "item/agentMessage/delta" => {
+                    if let Some(params) = msg.params
+                        && let Some(delta) = params["delta"].as_str()
+                    {
+                        final_text.push_str(delta);
+                    }
+                }
+                "turn/completed" => {
+                    break Ok::<_, anyhow::Error>(msg.params.unwrap_or(Value::Null));
+                }
+                _ => {}
+            }
+        }
+    })
+    .await??;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    assert_eq!(final_text, "Recovered after timeout.");
     Ok(())
 }
