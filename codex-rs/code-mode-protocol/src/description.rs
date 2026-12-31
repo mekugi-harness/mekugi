@@ -21,25 +21,47 @@ Tool availability can change between calls."#;
 const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Append a base64 `data:` image URL or MCP `ImageContent` block (`detail` overrides `_meta["codex/imageDetail"]`)."#;
 const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block."#;
 const EXEC_PRAGMA: &str = r#"Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer)."#;
-const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
+const EXEC_INTRO: &str = r#"Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
 - Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
-- Filter large results in JS; print each result once. Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
+- Filter large results in JS; print each result once."#;
+const NATIVE_SHELL: &str = r#"Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
 - {{ exec_pragma }}
 - Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
-- Prefer command links to copying output: `[label](mekugi:run/<id>#L12-L18)` (range optional).
-
-- Global helpers:
+- Prefer command links to copying output: `[label](mekugi:run/<id>#L12-L18)` (range optional)."#;
+const EXEC_GLOBALS: &str = r#"- Global helpers:
 - `exit()`: End the script immediately.
 - `text(value)`: Append text (non-strings default to `JSON.stringify`).
-- {{ image_helper }}
-- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
-- `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
-- `ui` tagged template emits a view (returns undefined): `` ui`const rows=${data}; <Table data={rows}/>` ``. `text(ui.help())`.
+- {{ image_helper }}"#;
+const MEDIA_GLOBALS: &str = r#"- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
+- `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs)."#;
+const SESSION_GLOBALS: &str = r#"- `ui` tagged template emits a view (returns undefined): `` ui`const rows=${data}; <Table data={rows}/>` ``. `text(ui.help())`.
 - `cd(path)`: Once per cell. Sets thread cwd for later steps and resume only after the cell succeeds (relative or absolute; finish shells and other cells first). Use `workdir` for one command.
-- `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
-{{ all_tools }}"#;
+- `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session."#;
+
+fn exec_description_template() -> String {
+    format!(
+        "{EXEC_INTRO} {NATIVE_SHELL}\n\n{EXEC_GLOBALS}\n{MEDIA_GLOBALS}\n{SESSION_GLOBALS}\n{{{{ all_tools }}}}"
+    )
+}
+
+/// The ACP transport supplies its own shell semantics, budgets and tool list.
+/// Unlike native deferred tools, every nested call needs its signature here.
+pub fn acp_exec_description(tools: &[ToolDefinition]) -> String {
+    let globals = EXEC_GLOBALS.replace("{{ image_helper }}", UNIFIED_IMAGE_HELPER_DESCRIPTION);
+    let mut sections = vec![
+        format!("{EXEC_INTRO}\n\n{globals}\n{SESSION_GLOBALS}\n{SIGNATURE_ALL_TOOLS}"),
+        FS_DESCRIPTION.replace("turn cwd", "the cell `workdir` or session cwd"),
+    ];
+    for tool in tools {
+        let heading = render_tool_heading(&normalize_code_mode_identifier(&tool.name), &tool.name);
+        let sample = render_code_mode_sample_for_definition(tool);
+        sections.push(format!("{heading}\n{sample}"));
+    }
+    sections.join("\n\n")
+}
+
 const LEGACY_ALL_TOOLS: &str =
     "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.";
 const SIGNATURE_ALL_TOOLS: &str = "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.";
@@ -335,7 +357,7 @@ pub fn build_exec_tool_description_and_definitions(
             sections.push(all_tools.to_string());
         }
     } else {
-        let template = EXEC_DESCRIPTION_TEMPLATE.replace("{{ exec_pragma }}", EXEC_PRAGMA);
+        let template = exec_description_template().replace("{{ exec_pragma }}", EXEC_PRAGMA);
         let description = render(&template).replace("{{ all_tools }}", all_tools);
         if !description.is_empty() {
             sections.push(description);
@@ -481,7 +503,7 @@ fn deferred_tool_short_description(description: &str) -> String {
 /// The private turn bridge uses the stock JS interface but requires a
 /// receipt and cannot pause the provider deadline during nested calls.
 pub fn turn_exec_template() -> String {
-    EXEC_DESCRIPTION_TEMPLATE
+    exec_description_template()
         .replace("{{ exec_pragma }}", "Required first line: copy the current turn's // @exec: receipt pragma. Shell waits and approvals can yield; use wait with the returned cell ID and this turn's ticket.")
         .replace("{{ all_tools }}", LEGACY_ALL_TOOLS)
 }

@@ -43,6 +43,7 @@ pub use description::ImageDetailVisibility;
 pub use description::ParsedExecSource;
 pub use description::ToolDefinition;
 pub use description::ToolNamespaceDescription;
+pub use description::acp_exec_description;
 pub use description::augment_tool_definition;
 pub use description::build_exec_tool_description_and_definitions;
 pub use description::build_wait_tool_description;

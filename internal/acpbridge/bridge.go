@@ -1771,8 +1771,8 @@ func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, c
 			parts = append(parts, cfg.SystemPromptAppend)
 		}
 		if isNew && resolvedCwd != "" {
-			if envFacts := collectEnvironmentFacts(ctx, envFactsBin, resolvedCwd); envFacts != "" {
-				parts = append(parts, envFacts)
+			if environment := collectEnvironmentContext(ctx, envFactsBin, resolvedCwd); environment != "" {
+				parts = append(parts, environment)
 			}
 		}
 		agyAppend = strings.Join(parts, "\n\n")

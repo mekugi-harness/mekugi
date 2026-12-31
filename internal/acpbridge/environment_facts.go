@@ -24,9 +24,9 @@ func resolveEnvironmentFactsBin(configured string) string {
 	return bin
 }
 
-// collectEnvironmentFacts invokes `mekugi-app-server --environment-facts` for
-// cwd so ACP agents reuse the Rust environment_facts implementation directly.
-func collectEnvironmentFacts(ctx context.Context, binPath string, cwd string) string {
+// collectEnvironmentContext invokes `mekugi-app-server --environment-context` for
+// cwd so ACP agents reuse the Rust environment_context implementation directly.
+func collectEnvironmentContext(ctx context.Context, binPath string, cwd string) string {
 	bin := resolveEnvironmentFactsBin(binPath)
 	if bin == "" || strings.TrimSpace(cwd) == "" {
 		return ""
@@ -37,14 +37,14 @@ func collectEnvironmentFacts(ctx context.Context, binPath string, cwd string) st
 	probeCtx, cancel := context.WithTimeout(ctx, envFactsProbeTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, bin, "--environment-facts", "--cwd", cwd)
+	cmd := exec.CommandContext(probeCtx, bin, "--environment-context", "--cwd", cwd)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
 		return ""
 	}
 	out := strings.TrimSpace(stdout.String())
-	if !strings.HasPrefix(out, "<environment_facts>") || !strings.HasSuffix(out, "</environment_facts>") {
+	if !strings.HasPrefix(out, "<environment_context>") || !strings.HasSuffix(out, "</environment_context>") {
 		return ""
 	}
 	return out

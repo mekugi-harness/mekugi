@@ -637,6 +637,20 @@ fn current_date_diff_clears_once_and_recovers(current_date_is_utc: bool) {
 }
 
 #[tokio::test]
+async fn acp_environment_includes_the_local_workspace_and_escaped_shell() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let rendered = render_acp_environment_context(workspace.path(), "sh&test")
+        .await
+        .expect("render ACP environment");
+    assert!(rendered.starts_with(&format!(
+        "<environment_context>\n  <cwd>{}</cwd>\n  <shell>sh&amp;test</shell>\n  <current_date>",
+        workspace.path().display()
+    )));
+    assert!(rendered.contains("</timezone>\n  <environment_facts>"));
+    assert!(rendered.ends_with("  </environment_facts>\n</environment_context>"));
+}
+
+#[tokio::test]
 async fn standalone_environment_facts_renders_without_outer_indent() {
     let temp = tempfile::tempdir().expect("tempdir");
     let rendered =
