@@ -6,8 +6,8 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=4b506f9ed901915e):
-        - namespace/functions; hash=9f9151e4a20162ea
+00:additional_tools/developer (1; hash=03a1644f9a9aa23c):
+        - namespace/functions; hash=a319ad014dfaf074
           - custom/exec
           - function/wait
           - function/new_context
@@ -55,10 +55,10 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
     ## Namespace: functions
     ### `exec_command`
     Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
+    Runs report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (f..., last?)` (1-based inclusive within returned output). [hash=5c0da75ce38f0d53]
 
     ### Session shell helpers
-
-    <OMITTED 43 LINES; ~680 TOKENS; hash=dcd3d79ba02147ef>
+    <OMITTED 42 LINES; ~658 TOKENS; hash=7e126892641a9829>
       session_id?: number;
       status: "completed" | "backgrounded" | "interactive";
       termination_reason?: "timeout" | "cancelled" | "failed";

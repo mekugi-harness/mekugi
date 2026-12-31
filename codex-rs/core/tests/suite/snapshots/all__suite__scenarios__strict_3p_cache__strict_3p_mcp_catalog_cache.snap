@@ -63,15 +63,15 @@ Settings:
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__baseline__ping`: Stable baseline MCP tool.
     - `tools.mcp__environment__lookup`: First environment tool.
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 10:message/developer:
     <tools>
     Added deferred tool namespaces:
@@ -98,8 +98,8 @@ Settings:
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
@@ -107,7 +107,7 @@ Settings:
     - `tools.mcp__baseline__ping`: Stable baseline MCP tool.
     - `tools.mcp__environment__resolve`: Additional tool from the refreshed environment.
     - `tools.mcp__environment__search`: Replacement environment tool.
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 15:message/user:
     List and call the tools provided by the environment MCP server.
 -- request 6 (turn; turn 3: exec discovery and call results) --
@@ -129,14 +129,14 @@ Settings:
     ## Namespace: functions
     ### Deferred tools
     - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
-    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
-    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__inspect_agent`: (target: string) Inspect an agent's model, reasoning effort, ser...oading it or starting work. Unavailable values are... [hash=a736b67416525e34]
+    - `tools.collaboration__interrupt_agent`: (target: string) Interrupt an agent's current turn, if any, an...t remains available for messages and follow-up tasks. [hash=50b0044066489df7]
     - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
     - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
     - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
     - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
     - `tools.mcp__baseline__ping`: Stable baseline MCP tool.
-    - `tools.title`: ({title: string}) Set a short, specific title first, before starting work, when the tas... update if it changes. Threads have no default title. [hash=c3552e6a26ccc595]
+    - `tools.title`: (title: string) Set a short, specific title first, before starting work, when the task ... update if it changes. Threads have no default title. [hash=01c97130f64d2ee5]
 19:message/developer:
     <tools>
     Removed deferred tool namespaces:
