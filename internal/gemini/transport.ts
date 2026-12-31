@@ -60,6 +60,33 @@ async function encode(client: GeminiWebClient, request: StreamRequest, signal: A
   return { prompt: text.join("\n\n"), attachments };
 }
 
+const DEVBOX_CONTEXT_RE =
+  /^\s*<codex_internal_context\s+source="devbox">\s*([\s\S]*?)\s*<\/codex_internal_context>\s*$/;
+
+// Auto-continue stays inside the same native turn, so keep the active Devbox
+// receipt/ticket without replaying turn-start cells or processes that may now
+// be stale.
+function autoContinuePrompt(input: ResponseItem[]): string {
+  let body: string | null = null;
+  for (const item of input) {
+    if (item.type !== "message") continue;
+    for (const part of item.content) {
+      if (!("text" in part)) continue;
+      const match = DEVBOX_CONTEXT_RE.exec(part.text);
+      if (match) body = match[1]!;
+    }
+  }
+  if (!body) return AUTO_CONTINUE_PROMPT;
+  const kept: string[] = [];
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (line.startsWith("Active cells:") || line.startsWith("Active processes:")) break;
+    if (line.length > 0) kept.push(line);
+  }
+  if (kept.length === 0) return AUTO_CONTINUE_PROMPT;
+  return `<codex_internal_context source="devbox">\n${kept.join("\n")}\n</codex_internal_context>\n\n${AUTO_CONTINUE_PROMPT}`;
+}
+
 // Hide only a possible trailing control line, not a marker quoted in prose.
 function visiblePrefix(text: string) {
   const last = text.trimEnd();
@@ -78,6 +105,7 @@ export async function stream(
   timing?: { readIdleMs?: number; noProgressMs?: number },
 ) {
   let { prompt, attachments } = await encode(client, request, signal);
+  const continuePrompt = autoContinuePrompt(request.input);
   let cursor = request.cursor;
   let continues = 0;
   let confirmations = 0;
@@ -147,7 +175,7 @@ export async function stream(
       if (!selected) throw new Error("Gemini action was not confirmed.");
       prompt = selected.replyText;
     } else if (tail.continued && continues++ < 3) {
-      prompt = AUTO_CONTINUE_PROMPT;
+      prompt = continuePrompt;
     } else {
       send({ type: "done" });
       return;

@@ -480,6 +480,48 @@ try {
   assert.equal(visible(), AUTO_CONTINUE_MARKER);
 
   frames.length = 0;
+  ps.replies.push(
+    [psFrameThought, tool, answer("Part 1\n" + AUTO_CONTINUE_MARKER)],
+    [psFrameThought, answer("Part 2")],
+  );
+  await run({
+    ...request,
+    input: [
+      {
+        type: "message",
+        role: "user",
+        content: [{
+          type: "input_text",
+          text: [
+            '<codex_internal_context source="devbox">',
+            "Start every Mekugi Devbox exec this turn with:",
+            '// @exec: {"receipt":"deadbeef"}',
+            'For wait and schedule_wakeup pass ticket "deadbeef".',
+            "Active cells: g1:1",
+            "Active processes:",
+            "- session 1 (/tmp): sleep 5",
+            "</codex_internal_context>",
+          ].join("\n"),
+        }],
+      },
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Keep going" }] },
+    ],
+  });
+  assert.equal(visible(), "Part 1\n\nPart 2");
+  assert.equal(
+    ps.text(-1),
+    [
+      '<codex_internal_context source="devbox">',
+      "Start every Mekugi Devbox exec this turn with:",
+      '// @exec: {"receipt":"deadbeef"}',
+      'For wait and schedule_wakeup pass ticket "deadbeef".',
+      "</codex_internal_context>",
+      "",
+      "Continue.",
+    ].join("\n"),
+  );
+
+  frames.length = 0;
   const card = pbB(13, pbB(35, pbB(154, [
     ...pbS(3, "Allow preview?"), ...pbB(7, pbS(1, "Yes")),
     ...pbB(9, [...pbS(1, "No"), ...pbB(2, pbS(4, "Decline"))]),
