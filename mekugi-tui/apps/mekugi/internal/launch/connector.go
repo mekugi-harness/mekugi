@@ -29,6 +29,8 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	socket := flags.String("socket", "", "private app-server control socket")
 	tokenFile := flags.String("token-file", "", "private persistent bearer token file")
 	gemini := flags.Bool("gemini-web", false, "enable native Gemini Web account sync and dictation")
+	turnBridgeListen := flags.String("turn-bridge-listen", "", "optional private IP:PORT to supervise mekugi-app-server --turn-bridge-listen")
+	turnBridgeTokenFile := flags.String("turn-bridge-token-file", "", "private token file for --turn-bridge-listen (raw token or MEKUGI_TURN_BRIDGE_TOKEN=... env file)")
 	acpConfigPath := flags.String("acp-config", "", "JSON configuration file for ACP bridge agents")
 	acpAgy := flags.Bool("acp-agy", true, "enable default Antigravity (agy acp --process-per-session) agent when agy is on PATH (pass --acp-agy=false to disable)")
 	acpMCPURL := flags.String("acp-mcp-url", "", "optional override HTTP URL for an external mekugi-mcp server (defaults to built-in mekugi-app-server Code Mode MCP)")
@@ -47,6 +49,10 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "mekugi connector: unexpected positional arguments")
+		return 2
+	}
+	if (*turnBridgeListen != "") != (*turnBridgeTokenFile != "") {
+		fmt.Fprintln(stderr, "mekugi connector: --turn-bridge-listen and --turn-bridge-token-file must be set together")
 		return 2
 	}
 	if *socket == "" {
@@ -111,6 +117,19 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "mekugi connector:", err)
 		}
 	}()
+	var turnBridge *turnBridgeProcess
+	var turnBridgeDone <-chan struct{}
+	if *turnBridgeListen != "" {
+		turnBridge, err = startTurnBridge(*turnBridgeListen, *turnBridgeTokenFile, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "mekugi connector:", err)
+			return 1
+		}
+		defer func() { _ = turnBridge.close() }()
+		turnBridgeDone = turnBridge.done
+		fmt.Fprintf(stderr, "Turn bridge listening on %s\n", turnBridge.addr)
+	}
+
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi connector: cannot listen on the requested address")
@@ -134,6 +153,9 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 			} else {
 				fmt.Fprintln(stderr, "Connector token rotated; previous connections closed.")
 			}
+		case <-turnBridgeDone:
+			fmt.Fprintf(stderr, "mekugi connector: turn bridge stopped unexpectedly: %v\n", turnBridge.exitErr())
+			return 1
 		case <-done:
 			fmt.Fprintln(stderr, "mekugi connector: HTTP listener stopped unexpectedly")
 			return 1

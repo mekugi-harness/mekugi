@@ -380,19 +380,26 @@ profile or ACP agent. Review
 [what goes to Google](providers.md#gemini-web-session-context)
 before starting.
 
-1. Run the private turn bridge as the native server's OS user on the
-   same machine. Use the matching `mekugi-app-server` binary. Set
-   `MEKUGI_TURN_BRIDGE_TOKEN` to a dedicated random secret of at least
-   32 printable, non-space ASCII characters. Bind to the host's Tailscale
-   IP, not a wildcard:
+1. Create a private token file (mode `0600`) containing a dedicated random
+   secret of at least 32 printable, non-space ASCII characters (either the
+   raw token or `MEKUGI_TURN_BRIDGE_TOKEN=<secret>`). Remove any Gemini
+   entry from the ACP config and start the connector as the native server's
+   OS user with `--gemini-web` and the private turn bridge flags, binding
+   the bridge to the host's Tailscale IP (not a wildcard):
 
    ```sh
-   mekugi-app-server --turn-bridge-listen "$TAILSCALE_IP:8765"
+   mekugi connector --gemini-web \
+     --turn-bridge-listen "$TAILSCALE_IP:8765" \
+     --turn-bridge-token-file ~/.config/mekugi/turn-bridge.env \
+     --origin https://ui.example.com
    ```
 
-   Allow only the gateway to reach that port. Keep the same private
-   temporary directory as the native server for its Unix sockets.
-   Never expose the bridge to the internet.
+   The connector supervises the sibling `mekugi-app-server
+   --turn-bridge-listen` process with isolated `CODEX_HOME` and passes
+   `MEKUGI_TURN_BRIDGE_TOKEN` only to that child. Allow only the gateway
+   to reach that port and never expose it to the internet. (You can still
+   run `mekugi-app-server --turn-bridge-listen` standalone if you prefer a
+   separate service.)
 2. [Configure the MCP gateway](https://github.com/mekugi-harness/mekugi-mcp#setup)
    with the private bridge URL and token. In each paid Google account,
    authorize the **public** gateway endpoint once as **Mekugi Devbox**
@@ -400,14 +407,7 @@ before starting.
    connections. Do not enter the bridge URL or its token in Google.
    Keep Bun on the server and connector's `PATH`. Run both as the
    same user with the same Google cookie file. Treat it as a password.
-3. Remove any Gemini entry from the ACP config. Start the connector
-   with `--gemini-web` and your Web UI origin:
-
-   ```sh
-   mekugi connector --gemini-web --origin https://ui.example.com
-   ```
-
-4. [Sync the accounts](../../extensions/mekugi-gemini-sync/README.md)
+3. [Sync the accounts](../../extensions/mekugi-gemini-sync/README.md)
    and open **New thread**. Choose the project, **Gemini** and a model
    from the selected account. The default account has the most remaining
    five-hour quota, then weekly quota. Threads stay on their account.

@@ -18,11 +18,17 @@ configured for an active Mekugi turn with workspace context enabled.
 ## Build & Install
 
 ```sh
-bun run extensions/mekugi-gemini-sync/scripts/build.mjs
+just gemini-sync-extension
 ```
+
+`just install` also builds and installs the unpacked extension to
+`~/.local/share/mekugi/extensions/mekugi-gemini-sync` (or
+`$XDG_DATA_HOME/mekugi/extensions/mekugi-gemini-sync`).
 
 1. Open `chrome://extensions` in Chrome (or Chromium/Brave/Arc).
 2. Enable **Developer mode**.
-3. Click **Load unpacked** and select `extensions/mekugi-gemini-sync/dist`.
+3. Click **Load unpacked** and select
+   `~/.local/share/mekugi/extensions/mekugi-gemini-sync` (or
+   `extensions/mekugi-gemini-sync/dist` from a source checkout).
 4. Sign in to one or more Google accounts at `https://gemini.google.com`, open your Mekugi WebUI tab, click the **Mekugi Gemini Sync** icon, and click **Sync selected accounts**.
 5. Once synced, **Auto-sync in background** keeps cookies fresh automatically on Google auth cookie rotations, when a Mekugi WebUI tab opens, and on a periodic fallback alarm (every 15, 30, or 60 minutes).

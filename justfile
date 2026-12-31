@@ -9,6 +9,7 @@ launch := './mekugi-tui/apps/mekugi/internal/launch'
 native_files := 'mekugi-app-server codex-code-mode-host'
 native_data := 'mekugi-models.json gemini-web.ts'
 install_bin := 'dir="${HOME:?HOME must be set}/.local/bin"'
+install_ext_dir := 'ext_dir="${XDG_DATA_HOME:-${HOME:?HOME must be set}/.local/share}/mekugi/extensions/mekugi-gemini-sync"'
 rtk := env('RTK', shell('command -v rtk >/dev/null && printf rtk || :'))
 compact := if env('RTK', '1') == '' { '' } else { '1' }
 tool_output := if rtk == '' { '' } else { rtk + ' err' }
@@ -24,13 +25,17 @@ default:
 build: workspace-check
     go build -trimpath -ldflags='-s -w' ./...
 
-# Stage the client, embedded browser UI and native runtime in bin/.
-build-binaries: webui build
+# Build the Mekugi Gemini Sync Chrome extension into extensions/mekugi-gemini-sync/dist.
+gemini-sync-extension:
+    bun run extensions/mekugi-gemini-sync/scripts/build.mjs
+
+# Stage the client, embedded browser UI, Gemini Sync extension and native runtime in bin/.
+build-binaries: webui gemini-sync-extension build
     go build -trimpath -ldflags='-s -w' -o bin/ {{ go_commands }}
     python3 runtime/build.py build --output bin
 
 [private]
-_build-install: workspace-check webui build-native
+_build-install: workspace-check webui gemini-sync-extension build-native
     go build -trimpath -ldflags='-s -w' -o bin/ {{ go_commands }}
 
 [private]
@@ -70,16 +75,45 @@ _install-files:
     for file in mekugi {{ native_files }} {{ native_data }}; do
         mv -f "$stage/$file" "$dir/$file"
     done
+    if [ -d extensions/mekugi-gemini-sync/dist ]; then
+        {{ install_ext_dir }}
+        ext_parent=$(dirname "$ext_dir")
+        mkdir -p "$ext_parent"
+        ext_stage=$(mktemp -d "$ext_parent/.mekugi-gemini-sync.XXXXXX")
+        trap 'rm -rf "$stage" "$ext_stage"' EXIT
+        cp -R extensions/mekugi-gemini-sync/dist/. "$ext_stage/new"
+        if [ -e "$ext_dir" ]; then mv "$ext_dir" "$ext_stage/old"; fi
+        mv "$ext_stage/new" "$ext_dir"
+    fi
 
 [private]
-_install-built: _install-files
+[script('bash')]
+_restart-services:
+    set -eu
+    if command -v systemctl >/dev/null 2>&1; then
+        for unit in mekugi-web.service mekugi-connector.service mekugi-turn-bridge.service; do
+            if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+                systemctl --user restart "$unit"
+            fi
+        done
+    elif [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1; then
+        uid=$(id -u)
+        for label in com.mekugi.web com.mekugi.connector; do
+            if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+                launchctl kickstart -k "gui/$uid/$label"
+            fi
+        done
+    fi
+
+[private]
+_install-built: _install-files && _restart-services
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
 
-# Install mekugi and native runtime into ~/.local/bin and restart if idle.
+# Install mekugi, native runtime and extensions into ~/.local and restart if idle.
 install: _build-install _install-built
 
-# Install mekugi and native runtime into ~/.local/bin and restart immediately.
-install-restart: _build-install _install-files
+# Install mekugi, native runtime and extensions into ~/.local and restart immediately.
+install-restart: _build-install _install-files && _restart-services
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
 
 # Rebuild the embedded UI and Go binary, then restart only the WebUI user service.
@@ -94,9 +128,10 @@ install-webui: webui
     mv -f "$stage/mekugi" "$dir/mekugi"
     systemctl --user restart mekugi-web.service
 
-# Remove installed mekugi and native runtime files from ~/.local/bin.
+# Remove installed mekugi, native runtime and extension files from ~/.local.
 uninstall:
     {{ install_bin }}; for file in mekugi {{ native_files }} {{ native_data }}; do rm -f "$dir/$file"; done
+    {{ install_ext_dir }}; rm -rf "$ext_dir"
 
 # Freeze the installed runtime for Harbor without rebuilding or starting inference.
 [script('bash')]
