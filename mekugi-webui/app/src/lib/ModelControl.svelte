@@ -56,6 +56,7 @@
     open = $bindable(false),
     models,
     model,
+    pendingLabel,
     effort,
     automatic = false,
     fast,
@@ -76,6 +77,7 @@
     open?: boolean;
     models: Model[];
     model: string;
+    pendingLabel?: string;
     effort: string;
     automatic?: boolean;
     fast?: boolean;
@@ -164,7 +166,7 @@
     (activeGroup?.models ?? models).find((item) => item.id === model || item.model === model) ??
       models.find((item) => item.id === model || item.model === model),
   );
-  const name = $derived(current?.displayName || model || "Model");
+  const name = $derived(pendingLabel || current?.displayName || model || "Model");
   const levels = $derived(
     currentKind === "gemini"
       ? []
@@ -243,6 +245,8 @@
 
   const trigger = $derived({
     title: "Model settings",
+    disabled: !!pendingLabel,
+    "aria-busy": pendingLabel ? true : undefined,
     "aria-label":
       "Model settings: " +
       name +

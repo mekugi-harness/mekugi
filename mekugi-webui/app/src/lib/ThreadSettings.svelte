@@ -97,6 +97,15 @@
       "",
   );
   const currentModel = $derived(session?.model ?? "");
+  // The machine catalog can name a mode, but only the thread catalog
+  // determines which models this account can select.
+  const pendingLabel = $derived.by(() => {
+    if (!isGemini || modelsLoaded || profileError) return undefined;
+    const cached = stream.machine?.gemini?.catalog?.data.find(
+      (item) => item.id === currentModel || item.model === currentModel,
+    );
+    return cached?.displayName || "Gemini";
+  });
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
   const currentProfile = $derived(session?.permissionProfile ?? "");
@@ -224,7 +233,7 @@
       extra={acpCatalog.modes.length ? acpModes : undefined}
     />
   {:else if session}
-    {#if threadModels.some((item) => !item.hidden)}
+    {#if pendingLabel || threadModels.some((item) => !item.hidden)}
       <ModelControl
         providerKind={isGemini ? "gemini" : "mekugi"}
         onopen={() => {
@@ -232,6 +241,7 @@
         }}
         models={threadModels.filter((item) => !item.hidden)}
         model={currentModel}
+        {pendingLabel}
         effort={currentEffort}
         {fast}
         profile={isGemini ? undefined : profileLabel}
@@ -246,7 +256,7 @@
         extra={hasPermissions ? permissions : undefined}
       />
     {:else}
-      {#if currentModel}
+      {#if currentModel && !isGemini}
         <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
       {/if}
       {#if hasPermissions}{@render permissions(available < 360)}{/if}

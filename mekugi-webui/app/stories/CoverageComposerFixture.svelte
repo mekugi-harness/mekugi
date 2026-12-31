@@ -8,7 +8,7 @@
   import { GEMINI_WEB, type Status } from "../src/lib/protocol";
   import { semantic } from "../src/lib/semantic.svelte";
   import { Stream, streams } from "../src/lib/stream.svelte";
-  import { models } from "./models";
+  import { geminiCatalog, models } from "./models";
 
   let {
     draft,
@@ -26,6 +26,7 @@
     connecting = false,
     fullAccess = false,
     gemini = false,
+    pendingCatalog,
   }: {
     draft: string;
     draftError?: string;
@@ -42,6 +43,7 @@
     connecting?: boolean;
     fullAccess?: boolean;
     gemini?: boolean;
+    pendingCatalog?: "cached" | "cold";
   } = $props();
   const machine = new Machine(
     "Studio laptop",
@@ -61,10 +63,13 @@
     }
   }
   const stream = new DraftStream();
+  if (untrack(() => pendingCatalog === "cached")) {
+    machine.gemini = { saved: geminiCatalog.gemini.accounts, catalog: geminiCatalog };
+  }
   stream.session = {
     thread: "preview",
     workspace: "/work/mekugi",
-    model: models[0].id,
+    model: untrack(() => (pendingCatalog ? "2" : models[0].id)),
     effort: "medium",
     ...untrack(() =>
       gemini
@@ -145,6 +150,7 @@
     method: Parameters<typeof machine.request>[0],
     params?: unknown,
   ) => {
+    if (pendingCatalog && method === "model/list") return new Promise<T>(() => {});
     if (mode === "hook-review" && method === "hooks/list") return new Promise<T>(() => {});
     if (method === "turn/steer" && onSteer) {
       onSteer(params);

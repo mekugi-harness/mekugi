@@ -213,6 +213,28 @@ export const QuietTurn: Story = {
   },
 };
 export const Connecting: Story = { args: { connecting: true } };
+export const GeminiCachedModel: Story = {
+  args: { gemini: true, pendingCatalog: "cached" },
+  async play({ canvas }) {
+    await expect(
+      await canvas.findByRole("button", {
+        name: "Model settings: Gemini 3 Pro",
+      }),
+    ).toBeDisabled();
+    await expect(canvas.queryByText("Remote write guard")).toBeNull();
+  },
+};
+
+export const GeminiPendingModel: Story = {
+  args: { gemini: true, pendingCatalog: "cold" },
+  async play({ canvas }) {
+    await expect(
+      await canvas.findByRole("button", { name: "Model settings: Gemini" }),
+    ).toBeDisabled();
+    await expect(canvas.queryByText("Remote write guard")).toBeNull();
+  },
+};
+
 export const GeminiRemoteWriteGuard: Story = {
   args: { gemini: true, onSettingsUpdate: fn() },
   async play({ canvas, canvasElement, args, userEvent }) {
