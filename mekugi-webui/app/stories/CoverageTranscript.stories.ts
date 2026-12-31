@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import type { Entry } from "../src/lib/protocol";
 import { preferences } from "../src/lib/preferences.svelte";
 import { itemToEntry, Stream } from "../src/lib/stream.svelte";
@@ -492,5 +492,152 @@ export const AgentHandoff: Story = {
   },
   async play({ canvas }) {
     await expect(canvas.getAllByText(/Verify reconnect behavior/)[0]).toBeVisible();
+  },
+};
+
+export const ScrubberJumpToStart: Story = {
+  args: {
+    entries: [
+      {
+        position: 1,
+        seq: 1,
+        turn: 1,
+        turnId: "t1",
+        text: [
+          "FIRST_LINE_MARKER: Start of a tall opening prompt.",
+          ...Array.from(
+            { length: 65 },
+            (_, i) => `Line ${i + 2}: detailed context for the opening message.`,
+          ),
+          "LAST_LINE_MARKER: End of the tall opening prompt.",
+        ].join("\n\n"),
+      },
+      {
+        position: 2,
+        seq: 2,
+        turnId: "t1",
+        kind: "final",
+        text: [
+          "SECOND_MARKER: Start of a tall answer.",
+          ...Array.from({ length: 45 }, (_, i) => `Answer line ${i + 2} for verification.`),
+        ].join("\n\n"),
+      },
+      ...Array.from({ length: 14 }, (_, idx): Entry[] => {
+        const turn = idx + 2;
+        const base = turn * 2 - 1;
+        return [
+          {
+            position: base,
+            seq: base,
+            turn,
+            turnId: `t${turn}`,
+            text: `Follow-up prompt ${turn}.`,
+          },
+          {
+            position: base + 1,
+            seq: base + 1,
+            turnId: `t${turn}`,
+            kind: "final",
+            text: `Reply ${turn} with enough text to scroll.`,
+          },
+        ];
+      }).flat(),
+    ],
+  },
+  async play({ canvasElement }) {
+    const host = canvasElement.querySelector<HTMLElement>(".thread-content")!;
+    host.style.height = "600px";
+    const scroller = canvasElement.querySelector<HTMLElement>(".transcript-scroller")!;
+    scroller.scrollTop = scroller.scrollHeight;
+    const track = canvasElement.querySelector<HTMLElement>(".tick-track")!;
+    await expect(track).toBeVisible();
+    // Start pinned at the bottom of a virtualized (>24 segment) transcript.
+    await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(200));
+
+    // Jump to the first landmark via Home key (windowed scrubber hides tick 0 when at bottom).
+    track.focus();
+    track.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+
+    // Wait past any smooth scroll / jump settle guard timer.
+    await new Promise((r) => setTimeout(r, 850));
+
+    // The first message's top must be at the top of the viewport, not scrolled to its middle.
+    const firstRow = scroller.querySelector<HTMLElement>('[data-entry="1"]')!;
+    await expect(firstRow).toBeVisible();
+    const viewTop = scroller.getBoundingClientRect().top;
+    const rowTop = firstRow.getBoundingClientRect().top;
+    await expect(scroller.scrollTop).toBeLessThanOrEqual(32);
+    await expect(rowTop - viewTop).toBeGreaterThanOrEqual(-4);
+    await expect(rowTop - viewTop).toBeLessThanOrEqual(48);
+
+    // Click the second tick (a tall answer) and verify it also lands at its start.
+    const secondTick = canvasElement.querySelector<HTMLElement>('[data-tick-index="1"]')!;
+    await expect(secondTick).toBeVisible();
+    const sRect = secondTick.getBoundingClientRect();
+    const sx = sRect.left + sRect.width / 2;
+    const sy = sRect.top + sRect.height / 2;
+    secondTick.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: "mouse",
+        clientX: sx,
+        clientY: sy,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    secondTick.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: "mouse",
+        clientX: sx,
+        clientY: sy,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 850));
+
+    const secondRow = scroller.querySelector<HTMLElement>('[data-entry="2"]')!;
+    await expect(secondRow).toBeVisible();
+    const secondTop = secondRow.getBoundingClientRect().top - viewTop;
+    await expect(secondTop).toBeGreaterThanOrEqual(0);
+    await expect(secondTop).toBeLessThanOrEqual(48);
+
+    // Click the first tick directly (pointerdown + pointerup) and verify it lands at start.
+    const firstTick = canvasElement.querySelector<HTMLElement>('[data-tick-index="0"]')!;
+    const fRect = firstTick.getBoundingClientRect();
+    const fx = fRect.left + fRect.width / 2;
+    const fy = fRect.top + fRect.height / 2;
+    firstTick.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: "mouse",
+        clientX: fx,
+        clientY: fy,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    firstTick.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: "mouse",
+        clientX: fx,
+        clientY: fy,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 850));
+    await expect(scroller.scrollTop).toBeLessThanOrEqual(32);
+
+    // Manual scrolling afterward must not be snapped back.
+    scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 200 }));
+    scroller.scrollTop = 300;
+    await new Promise((r) => setTimeout(r, 200));
+    await expect(scroller.scrollTop).toBe(300);
   },
 };

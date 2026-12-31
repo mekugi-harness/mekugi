@@ -675,11 +675,14 @@
     return { id };
   }
 
+  const LANDMARK_TOP_OFFSET = 24;
+
   type JumpTarget = {
     id?: string;
     turnId?: string;
     itemId?: string;
     seq: number;
+    align?: "start" | "center";
   };
 
   async function jumpToEntry(request: JumpTarget | { unread: UnreadPosition }) {
@@ -689,12 +692,10 @@
     const token = ++scrubSeq;
     cancelJump();
     const unread = "unread" in request;
-    if (unread) {
-      // Stop tail-follow before paging or mounting the target. Otherwise
-      // the pinned window effect immediately evicts the requested segment.
-      pinned = false;
-      jumping = true;
-    }
+    // Stop tail-follow before paging or mounting the target. Otherwise
+    // the pinned window effect immediately evicts the requested segment.
+    pinned = false;
+    jumping = true;
     let target: JumpTarget;
     let found: ReturnType<typeof findJumpTarget>;
     let segIdx: number | undefined;
@@ -749,7 +750,12 @@
     row.setAttribute("data-anchor-layout", "");
     pinned = false;
     jumping = true;
-    const offset = () => (unread ? 0 : (viewport.clientHeight - row.offsetHeight) / 2);
+    const align = unread ? "unread" : (request.align ?? "center");
+    const offset = () => {
+      if (align === "unread") return 0;
+      if (align === "start") return LANDMARK_TOP_OFFSET;
+      return Math.max(LANDMARK_TOP_OFFSET, (viewport.clientHeight - row.offsetHeight) / 2);
+    };
     const computeTop = () => {
       const viewRect = viewport.getBoundingClientRect();
       const rowRect = row.getBoundingClientRect();
@@ -764,23 +770,35 @@
         anchor: { id: rowId, offset: offset() },
       };
     }
-    viewport.scrollTo({ top: targetTop, behavior: unread ? "instant" : preferredScrollBehavior() });
+    const behavior = unread ? "instant" : preferredScrollBehavior();
+    const needsScroll = Math.abs(viewport.scrollTop - targetTop) >= 1;
+    if (needsScroll) {
+      viewport.scrollTo({ top: targetTop, behavior });
+    }
+    const onUserScroll = () => {
+      cancelJump();
+    };
     const settle = () => {
+      viewport.removeEventListener("wheel", onUserScroll);
+      viewport.removeEventListener("touchstart", onUserScroll);
+      viewport.removeEventListener("pointerdown", onUserScroll);
       if (scroller === viewport && row.isConnected) {
         // Deferred rows can shift the target as they expand above it.
-        const viewRect = viewport.getBoundingClientRect();
-        const rowRect = row.getBoundingClientRect();
-        if (unread || rowRect.top < viewRect.top + 24 || rowRect.bottom > viewRect.bottom - 24) {
-          viewport.scrollTop = computeTop();
+        const nextTop = computeTop();
+        if (Math.abs(viewport.scrollTop - nextTop) >= 1) {
+          viewport.scrollTop = nextTop;
         }
         if (source) source.scroll = readingPosition(viewport);
       }
       jumpSettleFrame = requestAnimationFrame(() => {
         jumpSettleFrame = undefined;
         jumpCleanup = undefined;
-        if (unread && row.isConnected && scroller === viewport) {
+        if ((unread || align === "start") && row.isConnected && scroller === viewport) {
           // Measure again after deferred rows above the target have expanded.
-          viewport.scrollTop = computeTop();
+          const nextTop = computeTop();
+          if (Math.abs(viewport.scrollTop - nextTop) >= 1) {
+            viewport.scrollTop = nextTop;
+          }
           if (source) source.scroll = readingPosition(viewport);
         }
         jumping = false;
@@ -798,11 +816,17 @@
     };
     jumpCleanup = () => {
       viewport.removeEventListener("scrollend", onScrollEnd);
+      viewport.removeEventListener("wheel", onUserScroll);
+      viewport.removeEventListener("touchstart", onUserScroll);
+      viewport.removeEventListener("pointerdown", onUserScroll);
       row.removeAttribute("data-anchor-layout");
     };
-    if (unread) {
+    if (unread || behavior === "instant" || !needsScroll) {
       jumpSettleFrame = requestAnimationFrame(settle);
     } else {
+      viewport.addEventListener("wheel", onUserScroll, { passive: true, once: true });
+      viewport.addEventListener("touchstart", onUserScroll, { passive: true, once: true });
+      viewport.addEventListener("pointerdown", onUserScroll, { passive: true, once: true });
       viewport.addEventListener("scrollend", onScrollEnd, { once: true });
       jumpGuardTimer = setTimeout(() => {
         viewport.removeEventListener("scrollend", onScrollEnd);
@@ -1135,8 +1159,12 @@
         pinned = false;
         const viewRect = viewport.getBoundingClientRect();
         const rowRect = node.getBoundingClientRect();
-        const targetTop = Math.max(0, viewport.scrollTop + rowRect.top - viewRect.top - 24);
+        const targetTop = Math.max(
+          0,
+          viewport.scrollTop + rowRect.top - viewRect.top - LANDMARK_TOP_OFFSET,
+        );
         viewport.scrollTop = targetTop;
+        if (transcript) transcript.scroll = readingPosition(viewport);
         return;
       }
       if (windowActive) {
@@ -1145,7 +1173,7 @@
           pinned = false;
           jumping = true;
           syncWindow(viewport, segIdx);
-          viewport.scrollTop = Math.max(0, windowLayout.offsets[segIdx] - 24);
+          viewport.scrollTop = Math.max(0, windowLayout.offsets[segIdx] - LANDMARK_TOP_OFFSET);
           void tick().then(() => {
             if (scrubSeq !== token || scroller !== viewport) return;
             const mounted = rowNodes.get(landmark.id) ?? rowSeqNodes.get(landmark.seq);
@@ -1154,7 +1182,7 @@
               const rowRect = mounted.getBoundingClientRect();
               viewport.scrollTop = Math.max(
                 0,
-                viewport.scrollTop + rowRect.top - viewRect.top - 24,
+                viewport.scrollTop + rowRect.top - viewRect.top - LANDMARK_TOP_OFFSET,
               );
             }
             if (transcript) transcript.scroll = readingPosition(viewport);
@@ -1172,6 +1200,7 @@
       turnId: landmark.turnId,
       itemId: landmark.itemId,
       seq: landmark.seq,
+      align: "start",
     });
   }
 
