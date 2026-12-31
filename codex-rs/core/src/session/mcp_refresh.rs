@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use tokio::sync::AcquireError;
 use tokio::sync::Semaphore;
 use tokio::sync::SemaphorePermit;
-use tokio_util::task::TaskTracker;
 
 /// Owns MCP invalidation and the single gate used to publish runtime updates.
 pub(super) struct McpRefresh {
@@ -15,19 +14,14 @@ pub(super) struct McpRefresh {
     // Kept separate from pending so prewarm cannot claim work reserved for a real turn.
     on_next_turn: AtomicBool,
     gate: Semaphore,
-    pub(super) apps_refreshes: TaskTracker,
 }
 
 impl McpRefresh {
     pub(super) fn new() -> Self {
-        let apps_refreshes = TaskTracker::new();
-        // Closed trackers still accept tokens and wake waiters when empty.
-        apps_refreshes.close();
         Self {
             pending: Mutex::default(),
             on_next_turn: AtomicBool::new(false),
             gate: Semaphore::new(/*permits*/ 1),
-            apps_refreshes,
         }
     }
 
@@ -44,14 +38,6 @@ impl McpRefresh {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(reason);
-    }
-
-    pub(super) fn is_pending(&self) -> bool {
-        !self
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
     }
 
     /// Take only the causes known at the start of this refresh. Later invalidations

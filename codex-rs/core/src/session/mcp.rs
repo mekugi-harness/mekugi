@@ -4,7 +4,6 @@ use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::environment_selection::combine_selected_capability_roots;
 use crate::mcp_tool_call::McpToolApprovalContext;
 use crate::mcp_tool_call::capture_environment_permissions;
-use anyhow::Context;
 use codex_exec_server::ExecutorCapabilityDiscoveryCache;
 use codex_exec_server::ExecutorCapabilityDiscoverySnapshot;
 use codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot;
@@ -36,7 +35,6 @@ use codex_protocol::openai_models::GuardianScope;
 use codex_rmcp_client::Elicitation;
 use rmcp::model::ElicitationAction;
 use serde_json::Map;
-use tokio::sync::SemaphorePermit;
 
 struct GuardianMcpElicitationReviewer {
     session: std::sync::Weak<Session>,
@@ -334,52 +332,6 @@ impl Session {
     }
 
     /// Refreshes Apps tools on the published thread runtime and returns that client's snapshot.
-    pub(crate) async fn refresh_codex_apps_tools(
-        self: &Arc<Self>,
-    ) -> anyhow::Result<codex_mcp::CodexAppsToolSnapshot> {
-        let permit = self
-            .mcp_refresh
-            .acquire()
-            .await
-            .context("MCP runtime refresh semaphore closed")?;
-        let _in_flight = self.mcp_refresh.apps_refreshes.token();
-        // Reconcile once per batch so a failed or closed client can be replaced.
-        if self.mcp_refresh.apps_refreshes.len() == 1 {
-            self.mark_mcp_runtime_dirty(McpRefreshReason::CodexAppsToolRefresh);
-        }
-        if let Some(snapshot) = self.fetch_apps_catalog(permit).await? {
-            return Ok(snapshot);
-        }
-        let permit = self
-            .mcp_refresh
-            .acquire()
-            .await
-            .context("MCP runtime refresh semaphore closed")?;
-        self.fetch_apps_catalog(permit)
-            .await?
-            .context("MCP runtime changed during both Apps tool refresh attempts")
-    }
-
-    async fn fetch_apps_catalog(
-        self: &Arc<Self>,
-        permit: SemaphorePermit<'_>,
-    ) -> anyhow::Result<Option<codex_mcp::CodexAppsToolSnapshot>> {
-        self.reconcile_mcp_runtime(/*captured_executor_discovery_v2*/ None)
-            .await;
-        let refresh = self.services.mcp_runtime.capture_apps_tool_refresh();
-        // An invalidation may arrive after reconciliation but before capture.
-        if self.mcp_refresh.is_pending() {
-            return Ok(None);
-        }
-        drop(permit);
-        refresh.await
-    }
-
-    /// Wait outside the session permit so a superseded refresh can retry.
-    #[tracing::instrument(name = "mcp.runtime.apps_catalog_wait", skip_all)]
-    pub(crate) async fn wait_for_apps_tool_refresh(&self) {
-        self.mcp_refresh.apps_refreshes.wait().await;
-    }
 
     /// Reconnects the runtime so refreshed Apps tools belong to their new exact client.
     pub(crate) async fn hard_refresh_latest_codex_apps_tools(
@@ -471,7 +423,6 @@ impl Session {
 
     pub(super) fn mark_mcp_runtime_dirty(&self, reason: McpRefreshReason) {
         self.mcp_refresh.invalidate(reason);
-        self.services.mcp_runtime.invalidate_apps_tool_refresh();
     }
 
     #[tracing::instrument(
@@ -552,7 +503,6 @@ impl Session {
             self.refresh_mcp_if_dirty_with_discovery_v2(captured_executor_discovery_v2)
                 .await;
         }
-        self.wait_for_apps_tool_refresh().await;
         // Keep the binding and its final executor inventory projection together.
         let _refresh = self
             .mcp_refresh

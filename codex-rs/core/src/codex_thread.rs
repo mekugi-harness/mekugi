@@ -510,13 +510,6 @@ impl CodexThread {
     /// Returns tools from this thread’s ready, unshared Apps MCP client.
     /// Returns an empty list if the client is absent, still starting, or uses
     /// a shared catalog. Does not start or wait for discovery.
-    pub async fn apps_tools_from_mcp_client(&self) -> Vec<codex_mcp::ToolInfo> {
-        self.session
-            .services
-            .mcp_runtime
-            .apps_tools_from_mcp_client()
-            .await
-    }
 
     /// Returns data captured by the named running turn, not newer thread settings.
     pub async fn current_turn_extension_data<T>(&self, expected_turn_id: &str) -> Option<Arc<T>>
@@ -1735,11 +1728,6 @@ impl CodexThread {
     }
 
     /// Refreshes this thread's Apps tools before returning their runtime state.
-    pub async fn refresh_codex_apps_tools(
-        &self,
-    ) -> anyhow::Result<codex_mcp::CodexAppsToolSnapshot> {
-        self.session.refresh_codex_apps_tools().await
-    }
 
     /// Refreshes cloud plugin and skill catalogs before input admission, without starting a turn.
     /// Serializes publication with step preparation and marks MCP dirty for later reconciliation.
