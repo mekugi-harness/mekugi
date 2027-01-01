@@ -356,9 +356,12 @@ impl CatalogRequestProcessor {
                     config.gemini_web.account_id = gemini_account_id;
                 }
                 gemini = Some(
-                    codex_core::gemini::discover(&mut config)
-                        .await
-                        .map_err(|err| invalid_request(err.to_string()))?,
+                    if thread_id.is_none() {
+                        codex_core::gemini::discover_for_picker(&mut config).await
+                    } else {
+                        codex_core::gemini::discover(&mut config).await
+                    }
+                    .map_err(|err| invalid_request(err.to_string()))?,
                 );
                 (Arc::new(config), None)
             } else {

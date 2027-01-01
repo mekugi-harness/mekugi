@@ -306,6 +306,8 @@ export class Machine {
     geminiContext?: boolean;
     geminiAccount?: string;
     geminiModel?: string;
+    geminiMode?: "work" | "chat";
+    geminiEffort?: string;
     workspace?: string;
     profile?: string;
     model?: string;
@@ -1812,7 +1814,11 @@ class Hub {
             gemini_web: {
               account_id: start.gemini.accountId,
               workspace_context: start.gemini.workspaceContext,
+              ...(start.gemini.mode ? { mode: start.gemini.mode } : {}),
             },
+            ...(start.gemini.mode === "chat" && start.effort
+              ? { model_reasoning_effort: start.effort }
+              : {}),
           }
         : start.effort
           ? { model_reasoning_effort: start.effort }

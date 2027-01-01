@@ -4,6 +4,8 @@ import {
   GeminiWebClient,
   isAutoContinueTailPrefix,
   stripAutoContinueMarker,
+  type GeminiConversationMode,
+  type GeminiThinkingLevel,
   type GeminiUploadedAttachment,
   type MediaTarget,
   type ProviderConfirmation,
@@ -14,6 +16,8 @@ export type StreamRequest = {
   op: "stream";
   accountId: string;
   model: string;
+  mode?: GeminiConversationMode;
+  effort?: GeminiThinkingLevel | null;
   cursor: string | null;
   input: ResponseItem[];
   files: [string, string][];
@@ -158,6 +162,8 @@ export async function stream(
     };
     for await (const event of client.stream(prompt, cursor, {
       modelMode: Number(request.model),
+      conversationMode: request.mode,
+      thinkingLevel: request.effort ?? undefined,
       attachments,
       signal,
       toolStarted: acceptedTool,

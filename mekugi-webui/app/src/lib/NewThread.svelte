@@ -97,6 +97,8 @@
   let acpConfigs = $state<Record<string, string>>({});
   const isGeminiWeb = $derived(selectedBackend === GEMINI_WEB);
   let geminiContext = $state(savedDraft.geminiContext ?? true);
+  let geminiMode = $state<"work" | "chat">(savedDraft.geminiMode ?? "work");
+  let geminiEffort = $state(savedDraft.geminiEffort ?? "");
   let selectedGeminiAccount = $state(savedDraft.geminiAccount);
   let selectedGeminiModel = $state(savedDraft.geminiModel);
   let accountCatalog = $state.raw<ModelListResponse>();
@@ -107,6 +109,15 @@
     selectedGeminiAccount ?? catalog?.gemini?.selectedId ?? undefined,
   );
   const geminiModels = $derived((selectedGeminiAccount ? accountCatalog : catalog)?.data ?? []);
+  const visibleGeminiModels = $derived(
+    geminiMode === "chat"
+      ? geminiModels
+      : geminiModels.map((m) => ({
+          ...m,
+          supportedReasoningEfforts: [],
+          defaultReasoningEffort: "",
+        })),
+  );
   const geminiModel = $derived.by(() => {
     if (selectedGeminiModel)
       return geminiModels.find((m) => m.id === selectedGeminiModel)?.id ?? "";
@@ -118,6 +129,12 @@
       ""
     );
   });
+  const activeGeminiModel = $derived(
+    visibleGeminiModels.find((m) => m.id === geminiModel || m.model === geminiModel),
+  );
+  const effectiveGeminiEffort = $derived(
+    geminiMode === "chat" ? geminiEffort || activeGeminiModel?.defaultReasoningEffort || "" : "",
+  );
   const geminiError = $derived(
     accountError ??
       machine.gemini?.error ??
@@ -172,7 +189,7 @@
         id: GEMINI_WEB,
         kind: "gemini",
         label: "Gemini",
-        models: geminiModels,
+        models: visibleGeminiModels,
         ready: machine.gemini?.saved.length !== 0,
         error: geminiError,
       });
@@ -212,7 +229,7 @@
         ? (acpConfigs[activeAcpCatalog.effortConfigId] ?? activeAcpCatalog.currentEffort)
         : activeAcpCatalog.currentEffort
       : isGeminiWeb
-        ? ""
+        ? effectiveGeminiEffort
         : effort,
   );
   const activeModeValue = $derived(
@@ -415,6 +432,8 @@
             model,
             effort,
             geminiContext,
+            geminiMode,
+            geminiEffort,
             geminiAccount: selectedGeminiAccount,
             geminiModel: selectedGeminiModel,
           };
@@ -618,7 +637,12 @@
         ...(isGeminiWeb && activeGeminiAccountId
           ? {
               model: geminiModel,
-              gemini: { accountId: activeGeminiAccountId, workspaceContext: geminiContext },
+              ...(effectiveGeminiEffort ? { effort: effectiveGeminiEffort } : {}),
+              gemini: {
+                accountId: activeGeminiAccountId,
+                workspaceContext: geminiContext,
+                mode: geminiMode,
+              },
             }
           : { profile: profile || undefined, model, effort: effort || undefined }),
       };
@@ -871,7 +895,7 @@
                 : Promise.resolve([])
           : undefined}
         {workspace}
-        models={activeAcpAgent ? undefined : isGeminiWeb ? geminiModels : models}
+        models={activeAcpAgent ? undefined : isGeminiWeb ? visibleGeminiModels : models}
         effort={activeAcpAgent ? undefined : activeEffortValue}
         geminiDraft={isGeminiWeb}
         disabled={busy || !connected || !!speech.phase}
@@ -1017,7 +1041,7 @@
                   models={activeAcpAgent
                     ? activeAcpCatalog.models
                     : isGeminiWeb
-                      ? geminiModels
+                      ? visibleGeminiModels
                       : (models ?? [])}
                   model={activeModelValue}
                   effort={activeEffortValue}
@@ -1045,12 +1069,38 @@
                       if (activeAcpCatalog.effortConfigId) {
                         acpConfigs = { ...acpConfigs, [activeAcpCatalog.effortConfigId]: value };
                       }
+                    } else if (isGeminiWeb) {
+                      geminiEffort = value;
                     } else {
                       effort = value;
                     }
                   }}
                 >
                   {#snippet extra()}
+                    {#if isGeminiWeb}
+                      <Picker
+                        label="Mode"
+                        title="Gemini mode"
+                        value={geminiMode}
+                        groups={[
+                          {
+                            choices: [
+                              { value: "work", label: "Work", detail: "Task mode (default)" },
+                              {
+                                value: "chat",
+                                label: "Chat",
+                                detail: "Conversational mode with thinking levels",
+                              },
+                            ],
+                          },
+                        ]}
+                        disabled={busy}
+                        confirmed
+                        onchange={(val) => {
+                          geminiMode = val === "chat" ? "chat" : "work";
+                        }}
+                      />
+                    {/if}
                     {#if isGeminiWeb && geminiAccounts.length > 0}
                       <Picker
                         label="Account"

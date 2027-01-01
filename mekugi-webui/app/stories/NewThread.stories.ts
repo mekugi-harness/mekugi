@@ -377,7 +377,9 @@ export const GeminiThread: Story = {
       modelProvider: "gemini-web",
       cwd: args.workspace,
       model: "2",
-      config: { gemini_web: { account_id: "ada@example.org", workspace_context: false } },
+      config: {
+        gemini_web: { account_id: "ada@example.org", mode: "work", workspace_context: false },
+      },
     });
     await expect(args.onrequest).toHaveBeenCalledWith("model/list", {
       threadId: "main",

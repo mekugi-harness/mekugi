@@ -7,25 +7,27 @@ use codex_protocol::ThreadId;
 pub struct ExternalBackend {
     pub account_id: String,
     pub workspace_context: bool,
+    pub mode: String,
     pub cursor: Option<String>,
 }
 
 impl StateRuntime {
     #[tracing::instrument(skip(self))]
     pub async fn external_backend(&self, id: ThreadId) -> anyhow::Result<Option<ExternalBackend>> {
-        let row = sqlx::query_as::<_, (String, bool, Option<String>)>(
-            "SELECT account_id, workspace_context, cursor FROM thread_external_backends WHERE thread_id=?",
+        let row = sqlx::query_as::<_, (String, bool, String, Option<String>)>(
+            "SELECT account_id, workspace_context, mode, cursor FROM thread_external_backends WHERE thread_id=?",
         )
         .bind(id.to_string())
         .fetch_optional(self.pool.as_ref())
         .await?;
-        Ok(
-            row.map(|(account_id, workspace_context, cursor)| ExternalBackend {
+        Ok(row.map(
+            |(account_id, workspace_context, mode, cursor)| ExternalBackend {
                 account_id,
                 workspace_context,
+                mode,
                 cursor,
-            }),
-        )
+            },
+        ))
     }
 
     #[tracing::instrument(skip(self, binding))]
@@ -35,12 +37,13 @@ impl StateRuntime {
         binding: &ExternalBackend,
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "INSERT INTO thread_external_backends(thread_id,account_id,workspace_context)
-             VALUES (?,?,?) ON CONFLICT(thread_id) DO NOTHING",
+            "INSERT INTO thread_external_backends(thread_id,account_id,workspace_context,mode)
+             VALUES (?,?,?,?) ON CONFLICT(thread_id) DO NOTHING",
         )
         .bind(id.to_string())
         .bind(&binding.account_id)
         .bind(binding.workspace_context)
+        .bind(&binding.mode)
         .execute_with_busy_retry(&self.pool)
         .await?;
         Ok(())

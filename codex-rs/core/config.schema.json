@@ -1924,12 +1924,39 @@
           "description": "Leave unset to select by remaining quota.",
           "type": "string"
         },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GeminiWebMode"
+            }
+          ],
+          "description": "Conversation mode (\"work\" or \"chat\", default \"work\")."
+        },
         "workspace_context": {
           "description": "Include the normal workspace preload and session hooks (default true).",
           "type": "boolean"
         }
       },
       "type": "object"
+    },
+    "GeminiWebMode": {
+      "description": "Gemini Web conversation mode for a new conversation.",
+      "oneOf": [
+        {
+          "description": "Task (Work) mode (default).",
+          "enum": [
+            "work"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Conversational Chat mode with thinking-level selection.",
+          "enum": [
+            "chat"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "GhostSnapshotToml": {
       "additionalProperties": false,

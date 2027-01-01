@@ -99,6 +99,7 @@ impl Transport {
         let binding = ExternalBackend {
             account_id,
             workspace_context: settings.workspace_context.unwrap_or(true),
+            mode: settings.mode.unwrap_or_default().as_str().to_string(),
             cursor: None,
         };
         db.bind_external_backend(session.thread_id, &binding)
@@ -225,11 +226,21 @@ impl Transport {
             // tool definitions, copied prompts or a transcript reconstructed from disk.
             input.retain(|item| is_request_input_item(item));
             let merged_input = merge_undelivered_notices(&carried, &input);
+            let effort = (self.binding.mode == "chat")
+                .then(|| {
+                    self.turn
+                        .reasoning_effort()
+                        .cloned()
+                        .map(super::clamp_chat_effort)
+                })
+                .flatten();
             match Worker::start(json!({
                 "op": "stream",
                 "accountId": self.binding.account_id,
                 "cursor": self.binding.cursor,
                 "model": model,
+                "mode": self.binding.mode,
+                "effort": effort,
                 "input": merged_input,
                 "files": files,
                 "media": {

@@ -168,9 +168,7 @@
   );
   const name = $derived(pendingLabel || current?.displayName || model || "Model");
   const levels = $derived(
-    currentKind === "gemini"
-      ? []
-      : (current?.supportedReasoningEfforts?.map((item) => item.reasoningEffort) ?? []),
+    current?.supportedReasoningEfforts?.map((item) => item.reasoningEffort) ?? [],
   );
   const defaultEffort = $derived(current?.defaultReasoningEffort);
   const implicitDefault = $derived(
