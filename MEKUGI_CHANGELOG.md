@@ -19,8 +19,10 @@ git diff rust-v0.173.0 HEAD
   native turn. It uses a bundled Bun adapter, not a Responses endpoint.
   `model/list` accepts provider and account selection and returns optional
   account limits. Native threads expose optional provider capabilities.
-  A local state migration binds the account and remote cursor to a
-  thread. Reset rotates the remote conversation without a summary.
+  Local state migrations bind the account, conversation mode (`work` or
+  `chat`), and remote cursor to a thread. Chat mode exposes Low, Medium,
+  and High thinking levels via `model_reasoning_effort` for non-Auto
+  models while Work mode leaves reasoning effort unset. Reset rotates the remote conversation without a summary.
   Fork, side threads, rollback and revert are unavailable on this route.
   Gemini Web uses the native context window and reset settings, with a
   maximum of 1,000,000 tokens. It omits permission instructions without
