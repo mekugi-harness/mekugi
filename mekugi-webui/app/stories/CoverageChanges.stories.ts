@@ -51,10 +51,13 @@ const meta = {
     onretry: fn(),
   },
   beforeEach() {
-    const previous = preferences.liveDiff;
+    const previousLive = preferences.liveDiff;
+    const previousWrap = preferences.diffWrap;
     preferences.liveDiff = true;
+    preferences.diffWrap = true;
     return () => {
-      preferences.liveDiff = previous;
+      preferences.liveDiff = previousLive;
+      preferences.diffWrap = previousWrap;
     };
   },
 } satisfies Meta<typeof DiffPanel>;
@@ -107,9 +110,9 @@ export const FocusedFile: Story = {
       "Keep the last known threads visible.",
     );
     const frame = file.getBoundingClientRect();
-    const viewport = file.querySelector(".overflow-x-auto")!.getBoundingClientRect();
-    await expect(viewport.left - frame.left).toBeGreaterThan(1);
-    await expect(frame.right - viewport.right).toBeCloseTo(viewport.left - frame.left, 0);
+    const row = file.querySelector('[data-diff-row="add"]')!.getBoundingClientRect();
+    await expect(row.left).toBeCloseTo(frame.left, 0);
+    await expect(row.right).toBeCloseTo(frame.right, 0);
   },
 };
 export const FilteredCaller: Story = {
@@ -291,5 +294,49 @@ export const AllChanges: Story = {
     await expect(canvasElement.querySelector("[data-diff-row=remove]")).toHaveTextContent(
       "timeout = 10",
     );
+  },
+};
+
+export const LineWrappingToggle: Story = {
+  args: {
+    review: {
+      ...review,
+      fileCount: 1,
+      files: [
+        {
+          key: "long",
+          path: workspace + "/docs/long-line.md",
+          status: "A",
+          diff: {
+            AfterPath: workspace + "/docs/long-line.md",
+            Diff: "diff --git a/docs/long-line.md b/docs/long-line.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/long-line.md\n@@ -0,0 +1,2 @@\n+Task: Keep long diff lines wrapped by default in the narrow changes panel so the reader does not need to scroll horizontally.\n+Second line with extra context to verify toggling wrapping off restores horizontal scrolling.\n",
+          },
+          origins: [],
+          counts: { Added: 2, Removed: 0 },
+        },
+      ],
+    },
+  },
+  async play({ canvas, canvasElement, userEvent }) {
+    const toggle = canvas.getByRole("button", { name: "Disable line wrapping" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const row = canvasElement.querySelector<HTMLElement>("[data-diff-row=add]");
+    await expect(row).not.toBeNull();
+    // Newly created file omits the empty old line-number column: 1 number + 1 sign + 1 code cell = 3 children.
+    await expect(row!.children.length).toBe(3);
+    const codeCell = row!.lastElementChild as HTMLElement;
+    await expect(codeCell).toHaveClass("whitespace-pre-wrap");
+
+    await userEvent.click(toggle);
+    const enable = canvas.getByRole("button", { name: "Enable line wrapping" });
+    await expect(enable).toHaveAttribute("aria-pressed", "false");
+    await expect(codeCell).toHaveClass("whitespace-pre");
+
+    await userEvent.click(enable);
+    await expect(canvas.getByRole("button", { name: "Disable line wrapping" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(codeCell).toHaveClass("whitespace-pre-wrap");
   },
 };

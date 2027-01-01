@@ -8,7 +8,9 @@
   import Code from "./Code.svelte";
   import { detailRange, type DetailLink, type LineRange } from "./detail-link";
   import { workspacePath } from "./diff";
+  import WrapText from "@lucide/svelte/icons/wrap-text";
   import DiffView from "./DiffView.svelte";
+  import { preferences } from "./preferences.svelte";
   import { pathLanguage } from "./highlight";
   import { contextResetLabel, duration } from "./format";
   import type { Machine } from "./hub.svelte";
@@ -221,6 +223,19 @@
           onclick={() => onchanges([link.path])}
         >
           Saved Diff
+        </Button>
+      {/if}
+      {#if edit}
+        <Button
+          variant="quiet"
+          shape="icon"
+          size="sm"
+          tooltip
+          aria-pressed={preferences.diffWrap}
+          label={preferences.diffWrap ? "Disable line wrapping" : "Enable line wrapping"}
+          onclick={() => preferences.toggleDiffWrap()}
+        >
+          <WrapText aria-hidden="true" />
         </Button>
       {/if}
       <Button variant="quiet" size="sm" icon="close" label="Close details" onclick={onclose} />

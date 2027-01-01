@@ -14,7 +14,14 @@
     workspace,
     readReview,
     show = false,
-  }: { file: ReviewedFile; workspace: string; readReview?: ReadReview; show?: boolean } = $props();
+    flush = false,
+  }: {
+    file: ReviewedFile;
+    workspace: string;
+    readReview?: ReadReview;
+    show?: boolean;
+    flush?: boolean;
+  } = $props();
   let captures = $state.raw<ReviewedFile[]>();
   let failure = $state<string>();
   let retry = $state(0);
@@ -52,19 +59,26 @@
 
 {#if !show || !file.origins.length || !readReview}
   {#if file.status === "="}
-    <p class="mt-1.5 text-small text-muted">No net change.</p>
+    <p class={[flush ? "px-2.5 py-2" : "mt-1.5", "text-small text-muted"]}>No net change.</p>
   {:else}
-    <DiffView file={file.diff} {workspace} />
+    <DiffView file={file.diff} {workspace} {flush} />
   {/if}
 {:else if failure}
-  <Alert>{failure}<Button variant="quiet" size="sm" onclick={() => retry++}>Retry</Button></Alert>
+  <div class={[flush && "p-2"]}>
+    <Alert>{failure}<Button variant="quiet" size="sm" onclick={() => retry++}>Retry</Button></Alert>
+  </div>
 {:else if captures}
-  <ol class="grid grid-cols-1 gap-3">
+  <ol class={["grid grid-cols-1", flush ? "gap-2" : "gap-3"]}>
     {#each captures as capture}
       {@const origin = capture.origins[0]}
       <li>
         {#if origin}
-          <div class="flex flex-wrap items-center gap-x-2 text-small text-muted">
+          <div
+            class={[
+              "flex flex-wrap items-center gap-x-2 text-small text-muted",
+              flush && "px-2.5 py-1",
+            ]}
+          >
             <code class="text-ink">{origin.Change}</code>
             <ResponseCopy
               variant="inline"
@@ -76,10 +90,12 @@
             <span>{origin.Source}</span>
           </div>
         {/if}
-        <DiffView file={capture.diff} {workspace} />
+        <DiffView file={capture.diff} {workspace} {flush} />
       </li>
     {/each}
   </ol>
 {:else}
-  <Skeleton class="h-10 bg-active" />
+  <div class={[flush && "p-2"]}>
+    <Skeleton class="h-10 bg-active" />
+  </div>
 {/if}

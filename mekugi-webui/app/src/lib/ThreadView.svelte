@@ -24,7 +24,15 @@
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
   import * as DialogPrimitive from "./ui/dialog";
+  import {
+    INSPECTOR_MIN,
+    clampInspectorWidth,
+    defaultInspectorWidth,
+    maxInspectorWidth,
+    paneLayout,
+  } from "./pane-layout.svelte";
   import { preferences } from "./preferences.svelte";
+  import PaneResizer from "./ui/PaneResizer.svelte";
   import Prompt from "./Prompt.svelte";
   import {
     GEMINI_WEB,
@@ -90,6 +98,12 @@
   // Measure before the dock consumes space so toggling it cannot change its own breakpoint.
   let paneWidth = $state(0);
   const narrow = $derived(paneWidth < 928);
+  const inspectorMax = $derived(maxInspectorWidth(paneWidth));
+  const inspectorWidth = $derived(
+    paneLayout.inspectorWidth != null
+      ? clampInspectorWidth(paneLayout.inspectorWidth, paneWidth)
+      : defaultInspectorWidth(paneWidth),
+  );
   const phone = new MediaQuery("(width < 40rem)");
   let composer = $state<ReturnType<typeof Composer>>();
 
@@ -1454,10 +1468,21 @@
             </DialogPrimitive.Content>
           </DialogPrimitive.Root>
         {:else}
+          <PaneResizer
+            class="portrait:hidden"
+            label="Resize inspector"
+            side="right"
+            value={inspectorWidth}
+            min={INSPECTOR_MIN}
+            max={inspectorMax}
+            onresize={(width) => paneLayout.setInspectorWidth(width)}
+            onreset={() => paneLayout.resetInspectorWidth()}
+          />
           <aside
             bind:this={dock}
             aria-label="Inspector"
-            class="flex flex-none flex-col overflow-hidden border-rule bg-ground portrait:h-2/5 portrait:border-t landscape:w-[clamp(25rem,24.7vw,34rem)] landscape:max-w-[calc(100%-528px)] landscape:border-l"
+            style:--inspector-width="{inspectorWidth}px"
+            class="flex flex-none flex-col overflow-hidden border-rule bg-ground portrait:h-2/5 portrait:border-t landscape:w-[var(--inspector-width)] landscape:max-w-[calc(100%-360px)]"
           >
             {@render inspector()}
           </aside>

@@ -189,13 +189,13 @@
         <div class="overflow-hidden rounded-card bg-raised">
           <div
             data-file-header
-            class="flex min-h-11 items-center text-small transition-colors hover:bg-active/80"
+            class="flex min-h-10 items-center text-small transition-colors hover:bg-active/80"
           >
             <button
               type="button"
               aria-expanded={isOpen}
-              class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 pl-3 text-left {caretButton}"
-              class:pr-3={!hasOrigins}
+              class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 pl-2.5 text-left {caretButton}"
+              class:pr-2.5={!hasOrigins}
               class:pr-1.5={hasOrigins}
               onclick={() => {
                 const next = !isOpen;
@@ -245,14 +245,11 @@
             {/if}
           </div>
           {#if isOpen}
-            <div class="px-2.5 pb-2.5">
+            <div class="border-t border-rule/60">
               {#if ready}
-                <FileHistory {file} {workspace} {readReview} show={showing} />
+                <FileHistory {file} {workspace} {readReview} show={showing} flush />
               {:else}
-                <div
-                  class="mt-1.5 grid gap-1.5 rounded-card bg-raised p-3"
-                  aria-label="Loading diff"
-                >
+                <div class="grid gap-1.5 bg-composer p-2.5" aria-label="Loading diff">
                   <Skeleton class="h-3.5 w-3/4 bg-active" />
                   <Skeleton class="h-3.5 w-1/2 bg-active" />
                   <Skeleton class="h-3.5 w-5/6 bg-active" />

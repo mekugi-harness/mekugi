@@ -23,6 +23,14 @@
   import ThreadView from "./lib/ThreadView.svelte";
   import Button from "./lib/ui/Button.svelte";
   import Notice from "./lib/ui/Notice.svelte";
+  import PaneResizer from "./lib/ui/PaneResizer.svelte";
+  import {
+    SIDEBAR_DEFAULT,
+    SIDEBAR_MIN,
+    clampSidebarWidth,
+    maxSidebarWidth,
+    paneLayout,
+  } from "./lib/pane-layout.svelte";
   import * as Tooltip from "./lib/ui/tooltip";
   import { compose, composeAcp, select, selectDefaultMachine, view } from "./lib/view.svelte";
   import type QuickSwitcherComponent from "./lib/QuickSwitcher.svelte";
@@ -36,6 +44,13 @@
   const media = matchMedia("(min-width: 900px)");
   let wide = $state(media.matches);
   let sidebar = $state(media.matches);
+  let viewportWidth = $state(typeof window !== "undefined" ? window.innerWidth : 0);
+  const sidebarMax = $derived(maxSidebarWidth(viewportWidth));
+  const sidebarWidth = $derived(
+    paneLayout.sidebarWidth != null
+      ? clampSidebarWidth(paneLayout.sidebarWidth, viewportWidth)
+      : SIDEBAR_DEFAULT,
+  );
   $effect(() => {
     const change = () => (wide = sidebar = media.matches);
     media.addEventListener("change", change);
@@ -218,7 +233,11 @@
   }
 </script>
 
-<svelte:window {onkeydown} onstorage={(event) => browser.onStorage(event)} />
+<svelte:window
+  bind:innerWidth={viewportWidth}
+  {onkeydown}
+  onstorage={(event) => browser.onStorage(event)}
+/>
 <svelte:head><title>{pageTitle}</title></svelte:head>
 
 {#snippet navigation()}
@@ -240,13 +259,24 @@
     {#if sidebar && !mobileHome}
       <div
         bind:this={drawer}
+        style:width={wide ? `${sidebarWidth}px` : undefined}
         class={wide
-          ? "min-h-0 w-sidebar flex-none border-r border-rule bg-ground"
+          ? "min-h-0 flex-none bg-ground"
           : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground"}
       >
         {@render navigation()}
       </div>
-      {#if !wide}
+      {#if wide}
+        <PaneResizer
+          label="Resize sidebar"
+          side="left"
+          value={sidebarWidth}
+          min={SIDEBAR_MIN}
+          max={sidebarMax}
+          onresize={(width) => paneLayout.setSidebarWidth(width)}
+          onreset={() => paneLayout.resetSidebarWidth()}
+        />
+      {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the sidebar's own button also hides it) -->
         <div class="fixed inset-0 z-29 bg-scrim backdrop-blur-[2px]" onclick={closeSidebar}></div>
       {/if}

@@ -203,21 +203,56 @@ async (page) => {
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Changes");
   await page.keyboard.press("Enter");
   const savedFiles = page.locator("aside [data-file]");
-  const checkSavedScroll = async (files) => {
+  const checkSavedWrappingAndScroll = async (container, files) => {
     await files.getByText("Already saved", { exact: true }).waitFor();
+    await files.evaluate((file) => {
+      const summary = file.querySelector("[data-file-header]").getBoundingClientRect();
+      const list = file.parentElement;
+      const codeCell = file.querySelector('[data-diff-row=add]').lastElementChild;
+      if (summary.left < 0 || summary.right > innerWidth + 1 ||
+          list.scrollWidth > list.clientWidth + 1 ||
+          getComputedStyle(codeCell).whiteSpace !== "pre-wrap") {
+        throw new Error("Long code must wrap by default without stretching the file list");
+      }
+    });
+    await container.getByRole("button", { name: "Disable line wrapping" }).click();
     await files.evaluate((file) => {
       const summary = file.querySelector("[data-file-header]").getBoundingClientRect();
       const list = file.parentElement;
       const code = file.querySelector('[data-diff-row=add]').closest(".overflow-x-auto");
       if (summary.left < 0 || summary.right > innerWidth + 1 ||
           list.scrollWidth > list.clientWidth + 1 || !code || code.scrollWidth <= code.clientWidth) {
-        throw new Error("Long code must scroll within its patch, not stretch the file list");
+        throw new Error("Unwrapped long code must scroll within its patch, not stretch the file list");
       }
     });
+    await container.getByRole("button", { name: "Enable line wrapping" }).click();
   };
-  await checkSavedScroll(savedFiles);
+  await checkSavedWrappingAndScroll(page.locator("aside"), savedFiles);
+  const inspectorAside = page.locator("aside");
+  const initialAsideWidth = (await inspectorAside.boundingBox()).width;
+  if (initialAsideWidth < 480) {
+    throw new Error(`Expected generous default inspector width, got ${initialAsideWidth}`);
+  }
+  const inspectorHandle = page.getByRole("separator", { name: "Resize inspector" });
+  await inspectorHandle.focus();
+  await page.keyboard.press("ArrowLeft");
+  const widenedAsideWidth = (await inspectorAside.boundingBox()).width;
+  if (widenedAsideWidth <= initialAsideWidth) {
+    throw new Error(`Expected inspector resize to widen pane: ${initialAsideWidth} -> ${widenedAsideWidth}`);
+  }
+  await page.keyboard.press("0");
+  const sidebarHandle = page.getByRole("separator", { name: "Resize sidebar" });
+  const initialSidebarVal = Number(await sidebarHandle.getAttribute("aria-valuenow"));
+  await sidebarHandle.focus();
+  await page.keyboard.press("ArrowRight");
+  const widenedSidebarVal = Number(await sidebarHandle.getAttribute("aria-valuenow"));
+  if (widenedSidebarVal <= initialSidebarVal) {
+    throw new Error(`Expected sidebar resize to widen pane: ${initialSidebarVal} -> ${widenedSidebarVal}`);
+  }
+  await page.keyboard.press("0");
   await page.setViewportSize({ width: 390, height: 844 });
-  await checkSavedScroll(page.getByRole("dialog", { name: "Changes" }).locator("[data-file]"));
+  const changesDialog = page.getByRole("dialog", { name: "Changes" });
+  await checkSavedWrappingAndScroll(changesDialog, changesDialog.locator("[data-file]"));
   await page.setViewportSize({ width: 1280, height: 900 });
   await savedFiles.getByText("Already saved", { exact: true }).waitFor();
   const savedBefore = await savedFiles.allTextContents();

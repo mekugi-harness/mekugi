@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
+  import WrapText from "@lucide/svelte/icons/wrap-text";
   import { preferences } from "./preferences.svelte";
   import { matchReviewedFile } from "./diff";
   import DiffFiles from "./DiffFiles.svelte";
@@ -105,7 +106,7 @@
 {/snippet}
 
 <div class="flex h-full min-h-0 flex-col" aria-busy={loading}>
-  <div class="px-4 pt-3 pb-1 text-small">
+  <div class="px-2.5 pt-2.5 pb-1 text-small">
     <div class="flex items-center gap-2">
       <h2 class="mr-auto text-base font-[560]">Changes</h2>
       {#if preferences.liveDiff}
@@ -145,6 +146,17 @@
           </Select.Content>
         </Select.Root>
       {/if}
+      <Button
+        variant="quiet"
+        shape="icon"
+        size="sm"
+        tooltip
+        aria-pressed={preferences.diffWrap}
+        label={preferences.diffWrap ? "Disable line wrapping" : "Enable line wrapping"}
+        onclick={() => preferences.toggleDiffWrap()}
+      >
+        <WrapText aria-hidden="true" />
+      </Button>
       {#if (grouped ? turns.length : files.length) > 1}
         <Button
           variant="quiet"
@@ -188,7 +200,7 @@
       {#if review?.coverage}<span>{review.coverage}</span>{/if}
     </div>
   </div>
-  <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+  <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2">
     {#if grouped && readReview}
       {#if error}<Alert
           >{error}<Button size="sm" variant="quiet" onclick={onretry}>Retry</Button></Alert

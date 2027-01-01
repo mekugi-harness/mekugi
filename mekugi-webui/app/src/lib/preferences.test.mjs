@@ -28,6 +28,7 @@ test("defaults start in Focus preset with hooks on errors-only and sumi palette"
   assert.equal(owner.thoughts, "collapsed");
   assert.equal(owner.timestamps, "auto");
   assert.equal(owner.telemetry, "compact");
+  assert.equal(owner.diffWrap, true);
   assert.equal(owner.palette, "sumi");
   assert.equal(owner.preset, "focus");
   assert.equal(document.documentElement.dataset.palette, "sumi");
@@ -101,4 +102,22 @@ test("storage failure still applies changes in memory and clears once writable",
   preferences.setPalette("sumi");
   assert.equal(document.documentElement.dataset.palette, "sumi");
   assert.equal(preferences.storageError, undefined);
+});
+
+test("diff line wrapping defaults on and persists across reloads", () => {
+  saved = null;
+  const owner = new Preferences();
+  assert.equal(owner.diffWrap, true);
+
+  owner.toggleDiffWrap();
+  assert.equal(owner.diffWrap, false);
+  assert.equal(JSON.parse(saved).diffWrap, false);
+
+  const reloaded = new Preferences();
+  assert.equal(reloaded.diffWrap, false);
+  assert.equal(reloaded.preset, "focus");
+
+  reloaded.setDiffWrap(true);
+  assert.equal(reloaded.diffWrap, true);
+  assert.equal(JSON.parse(saved).diffWrap, true);
 });

@@ -1,20 +1,24 @@
 <script lang="ts">
   import { diffRows, diffWords, diffTokens, workspacePath } from "./diff";
   import { diffSyntax, type SyntaxToken } from "./highlight";
+  import { preferences } from "./preferences.svelte";
   import type { ReviewFile } from "./protocol";
 
   // One captured or previewed file change: what kind of change it is, then
-  // its unified diff with line numbers on both sides, without hunk headers.
+  // its unified diff with line numbers on the sides that exist, without hunk headers.
   let {
     file,
     workspace,
-    wrap = false,
+    wrap,
+    flush = false,
   }: {
     file: ReviewFile;
     workspace: string;
     wrap?: boolean;
+    flush?: boolean;
   } = $props();
 
+  const wrapped = $derived(wrap ?? preferences.diffWrap);
   const source = $derived(file.Diff ?? "");
   const beforePath = $derived(file.BeforePath ?? file.Path ?? "");
   const afterPath = $derived(file.AfterPath ?? file.Path ?? "");
@@ -32,8 +36,13 @@
       active = false;
     };
   });
-  const digits = $derived(
-    String(rows.reduce((n, row) => Math.max(n, row.old ?? 0, row.new ?? 0), 0)).length,
+  const hasOld = $derived(rows.some((row) => row.old != null));
+  const hasNew = $derived(rows.some((row) => row.new != null));
+  const oldDigits = $derived(
+    hasOld ? String(rows.reduce((n, row) => Math.max(n, row.old ?? 0), 0)).length : 0,
+  );
+  const newDigits = $derived(
+    hasNew ? String(rows.reduce((n, row) => Math.max(n, row.new ?? 0), 0)).length : 0,
   );
   const path = (p: string) => workspacePath(p, workspace);
   const notes = $derived.by(() => {
@@ -55,33 +64,46 @@
     remove: "text-[color:color-mix(in_srgb,var(--negative)_80%,var(--text))]",
   };
   const number =
-    "flex-none pr-2 text-right text-[color:color-mix(in_srgb,var(--muted)_90%,var(--text))] tabular-nums select-none";
+    "flex-none pr-1.5 text-right text-[color:color-mix(in_srgb,var(--muted)_90%,var(--text))] tabular-nums select-none";
 </script>
 
-<div class="mt-1.5">
-  {#each notes as note, i (i)}<p class="mb-1 text-small text-muted">{note}</p>{/each}
+<div class={[!flush && "mt-1.5"]}>
+  {#if notes.length}
+    <div class={[flush ? "px-2.5 py-1" : "mb-1"]}>
+      {#each notes as note, i (i)}<p class="text-small text-muted">{note}</p>{/each}
+    </div>
+  {/if}
   {#if rows.length}
-    <div class={["rounded-card bg-composer font-mono text-code", !wrap && "px-1.5"]}>
-      <div class={[!wrap && "overflow-x-auto overscroll-x-contain"]}>
-        <div class={["py-1", !wrap && "min-w-max"]}>
+    <div class={["bg-composer font-mono text-code", !flush && "overflow-hidden rounded-card"]}>
+      <div class={[!wrapped && "overflow-x-auto overscroll-x-contain"]}>
+        <div class={["py-1", !wrapped && "min-w-max"]}>
           {#each rows as row, i (i)}
             {#if row.kind === "hunk"}
               <!-- Line numbers place each hunk; a rule marks the lines between. -->
-              <div class="my-1 border-t border-dashed border-rule first:hidden"></div>
+              <div class="mx-2 my-1 border-t border-dashed border-rule first:hidden"></div>
             {:else if row.kind === "note"}
-              <div class={["px-2.5 text-muted italic", wrap && "wrap-anywhere"]}>{row.text}</div>
+              <div class={["px-2 text-muted italic", wrapped && "wrap-anywhere"]}>{row.text}</div>
             {:else}
               <div class="flex {tints[row.kind] ?? ''}" data-diff-row={row.kind}>
-                <span class={number} style:width="{digits + 2}ch">{row.old ?? ""}</span>
-                <span class="{number} border-r border-rule/80" style:width="{digits + 2}ch"
-                  >{row.new ?? ""}</span
-                >
-                <span class="w-[2ch] flex-none text-center select-none {signs[row.kind] ?? ''}"
+                {#if hasOld}
+                  <span
+                    class={[number, !hasNew && "border-r border-rule/80"]}
+                    style:width="{oldDigits + 1.25}ch">{row.old ?? ""}</span
+                  >
+                {/if}
+                {#if hasNew}
+                  <span class="{number} border-r border-rule/80" style:width="{newDigits + 1.25}ch"
+                    >{row.new ?? ""}</span
+                  >
+                {/if}
+                <span class="w-[1.5ch] flex-none text-center select-none {signs[row.kind] ?? ''}"
                   >{row.kind === "add" ? "+" : row.kind === "remove" ? "−" : ""}</span
                 >
                 <span
                   class={[
-                    wrap ? "min-w-0 pr-3 whitespace-pre-wrap wrap-anywhere" : "whitespace-pre",
+                    wrapped
+                      ? "min-w-0 flex-1 pr-2 whitespace-pre-wrap wrap-anywhere"
+                      : "pr-2 whitespace-pre",
                   ]}
                   >{#each diffTokens(row.text, syntax.get(i), words.get(i)) as token, j (j)}<span
                       style={token.style}

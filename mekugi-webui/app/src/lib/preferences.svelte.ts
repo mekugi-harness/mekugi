@@ -31,12 +31,13 @@ export type StoredPreferences = {
   telemetry: TelemetryMode;
   eventLabels: boolean;
   liveDiff: boolean;
+  diffWrap: boolean;
   palette: Palette;
 };
 
 export const presetValues: Record<
   ViewPreset,
-  Omit<StoredPreferences, "eventLabels" | "liveDiff" | "palette">
+  Omit<StoredPreferences, "eventLabels" | "liveDiff" | "diffWrap" | "palette">
 > = {
   focus: {
     tools: "auto",
@@ -77,6 +78,7 @@ class Preferences {
   telemetry = $state<TelemetryMode>("compact");
   eventLabels = $state(false);
   liveDiff = $state(true);
+  diffWrap = $state(true);
   palette = $state<Palette>("sumi");
   storageError = $state<string>();
 
@@ -92,6 +94,7 @@ class Preferences {
         this.telemetry = pick(parsed.telemetry, telemetryModes, "compact");
         this.eventLabels = parsed.eventLabels === true;
         this.liveDiff = parsed.liveDiff !== false;
+        this.diffWrap = parsed.diffWrap !== false;
         this.palette = pick(parsed.palette, palettes, "sumi");
       }
     } catch {
@@ -125,6 +128,7 @@ class Preferences {
         telemetry: this.telemetry,
         eventLabels: this.eventLabels,
         liveDiff: this.liveDiff,
+        diffWrap: this.diffWrap,
         palette: this.palette,
       };
       localStorage.setItem(storageKey, JSON.stringify(payload));
@@ -172,6 +176,15 @@ class Preferences {
   setLiveDiff(enabled: boolean): void {
     this.liveDiff = enabled;
     this.persist();
+  }
+
+  setDiffWrap(enabled: boolean): void {
+    this.diffWrap = enabled;
+    this.persist();
+  }
+
+  toggleDiffWrap(): void {
+    this.setDiffWrap(!this.diffWrap);
   }
 
   setPalette(palette: Palette): void {
