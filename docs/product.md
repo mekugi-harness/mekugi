@@ -68,10 +68,11 @@ re-introducing the stock Codex patterns Mekugi deliberately changed or removed:
 
 - **Enforce efficiency in the runtime, not via prose.** When a failure mode is
   structural (short polling loops that break KV-cache TTLs, unnecessary tool
-  or skill probing, or wasted wakeups), fix it in runtime mechanics (dropping
-  `sleep`/`clock` and short shell yield timers, defaulting `wait_command` to
-  uncollected cell sessions, durable one-shot `schedule_wakeup`, injected
-  catalogs and typed constraints) instead of stacking nagging prompt rules.
+  or skill probing, or wasted wakeups), fix it via structural enforcement in
+  runtime mechanics (dropping `sleep`/`clock` and short shell yield timers,
+  defaulting `wait_command` to uncollected cell sessions, durable one-shot
+  `schedule_wakeup`, injected catalogs and typed constraints) instead of
+  rule-by-exception prompt bloat.
 - **Minimal, model-scoped harness instructions.** Default frontier models to a
   stripped Mekugi-only prompt and keep fallback prompts free of personality,
   coding-style, validation, presentation and OS-sandbox essays. Leave

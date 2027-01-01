@@ -50,8 +50,8 @@ An internal command handler or shared operation does not establish how a user re
 ## Performance
 
 Size recurring work and growing-data paths for retained history size, request size, and concurrent
-threads, not a fresh short session. Use existing owner revisions and admitted snapshots to skip
-unchanged work; keep small updates proportional where the contract allows, and check downstream
+threads, not a fresh short session. Use incremental (dirty-tracked) updates via owner revisions and admitted
+snapshots to skip unchanged work; keep small updates proportional where the contract allows, and check downstream
 consumers so upstream reuse does not hide repeated copying, serialization, or tokenization.
 Cover changed cost invariants with work-count, allocation, retained-growth, or scaling checks rather
 than machine-specific wall-time limits.
