@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 schemaVersion: "3"
 kind: workload
-version: "1.6.0"
+version: "1.6.1"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
@@ -87,7 +87,7 @@ provides:
   - "just@${{ kit.args.justVersion }}"
   - "golangci-lint@${{ kit.args.golangciLintVersion }}"
   - "deadcode@${{ kit.args.deadcodeVersion }}"
-  - "cargo-cas-restore@0.5.3"
+  - "cargo-cas-restore@0.5.4"
   - "cargo-nextest@${{ kit.args.nextestVersion }}"
   - "uv@${{ kit.args.uvVersion }}"
   - "kantei@${{ kit.args.kanteiVersion }}"

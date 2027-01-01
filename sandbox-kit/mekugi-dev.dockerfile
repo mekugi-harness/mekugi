@@ -227,11 +227,13 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
  && rustc --version | grep -q "${RUST_TOOLCHAIN}" \
  && cargo --version
 
-# 8. Pin the build-script freshness and large-test admission fixes by commit.
+# 8. Pin cargo-cas-restore with the nextest managed-target launcher fix.
 RUN cargo install --locked --git https://github.com/yusing/cargo-cas-restore \
-      --rev fa4b0ca7cb830cd46873cf4303a62dc242c31121 cargo-cas-restore \
- && test "$(cargo-cas-restore --version)" = 0.5.3 \
+      --rev 3913c290f501b5fe1cfcb18cf55320571539418c cargo-cas-restore \
+ && test "$(cargo-cas-restore --version)" = 0.5.4 \
  && ln -s cargo-cas-restore "$CARGO_HOME/bin/cargo-cas-launch" \
+ && printf '#!/bin/sh\nexec "%s/bin/cargo-cas-launch" "$@"\n' "$CARGO_HOME" > /home/agent/.local/bin/cargo \
+ && chmod 0755 /home/agent/.local/bin/cargo \
  && mkdir -p /home/agent/.cache/rust/cas
 
 ENV RUSTC_WRAPPER=/home/agent/.cargo/bin/cargo-cas-restore \
@@ -254,7 +256,12 @@ export CARGO_CAS_DIR=/tmp/cas CARGO_CAS_LOG=/tmp/cas.jsonl
 cargo new --lib --vcs none cache_probe
 cd cache_probe
 cargo build --offline
-test -z "$(ls -A target/debug/incremental)"
+target_dir=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
+test -d "$target_dir"
+test ! -e target
+test -z "$(ls -A "$target_dir/debug/incremental")"
+cargo nextest list --offline >/dev/null
+test ! -e target
 export CARGO_INCREMENTAL=1
 cargo build --offline --target-dir first
 test -n "$(ls -A first/debug/incremental)"
@@ -264,6 +271,7 @@ grep -q '"event":"hit"' "$CARGO_CAS_LOG"
 : > "$CARGO_CAS_LOG"
 cargo build --offline --target-dir second
 test ! -s "$CARGO_CAS_LOG"
+rm -rf "$HOME/.cache/rust/targets"
 SCRIPT
 
 # Visual hooks use the full Chromium channel from the WebUI's Playwright pin.

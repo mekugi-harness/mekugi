@@ -50,8 +50,9 @@ Run `mekugi-sync-harness-tools` during sandbox prep to refresh `kantei`,
 `SHA256SUMS.txt` manifests (1-hour cache, SHA256-verified, non-fatal fallback
 to the baked baseline on network failure).
 
-The kit includes WebP tools, Z3, protoc, `cargo-cas-launch`, Xvfb, and
-DejaVu, Liberation, CJK and emoji fonts. Story and gallery hooks use
+The kit includes WebP tools, Z3, protoc, `cargo-cas-launch` (wired through
+`/home/agent/.local/bin/cargo`), Xvfb, and DejaVu, Liberation, CJK and emoji
+fonts. Story and gallery hooks use
 Chromium installed for the WebUI’s pinned Playwright version. Leave
 `/home/agent/.cache/ms-playwright` unmounted so the image copy is visible.
 For a checkout with a different pin, run `bunx playwright install chromium`
@@ -120,7 +121,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.6.0 \
+  --tag docker.io/yusing/mekugi-dev:1.6.1 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -139,7 +140,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.101.0 \
-  --tag docker.io/yusing/mekugi-dev:1.6.0 \
+  --tag docker.io/yusing/mekugi-dev:1.6.1 \
   --push
 ```
 
