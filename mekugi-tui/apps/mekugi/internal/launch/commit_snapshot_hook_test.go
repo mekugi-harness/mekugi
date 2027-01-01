@@ -235,6 +235,7 @@ func TestSnapshotCommitHookScopesStorybookChecks(t *testing.T) {
 }
 
 func TestSnapshotCommitHookAutoUpdatesStagedVisualBaselines(t *testing.T) {
+	t.Setenv("MEKUGI_PRECOMMIT_AUTO_UPDATE", "1")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	workspace := gitTestWorkspace(t)
