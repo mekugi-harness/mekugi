@@ -19,9 +19,11 @@ use codex_features::Feature;
 use codex_http_client::RetryAfter;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::LiveActivityEvent;
+use codex_protocol::protocol::StreamErrorEvent;
 use codex_protocol::protocol::WarningEvent;
 use http::StatusCode;
 use tokio::time::Instant;
@@ -122,9 +124,104 @@ impl Default for ResponsesStreamRetryState {
     }
 }
 
+/// Live retry wait state attached to the thread while a sampling attempt is
+/// sleeping for provider backoff or a usage-limit reset.
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveRetryWait {
+    pub(crate) turn_id: String,
+    message: RetryWaitMessage,
+    codex_error_info: Option<CodexErrorInfo>,
+    additional_details: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+enum RetryWaitMessage {
+    Static(String),
+    Countdown {
+        retry_at: Instant,
+        prefix: &'static str,
+        suffix: String,
+    },
+}
+
+impl ActiveRetryWait {
+    fn static_message(turn_id: &str, message: impl Into<String>, err: &CodexErr) -> Self {
+        let metadata = Session::stream_error_event("", err);
+        Self {
+            turn_id: turn_id.to_owned(),
+            message: RetryWaitMessage::Static(message.into()),
+            codex_error_info: metadata.codex_error_info,
+            additional_details: metadata.additional_details,
+        }
+    }
+
+    fn countdown(
+        turn_id: &str,
+        retry_at: Instant,
+        prefix: &'static str,
+        suffix: impl Into<String>,
+        err: &CodexErr,
+    ) -> Self {
+        let metadata = Session::stream_error_event("", err);
+        Self {
+            turn_id: turn_id.to_owned(),
+            message: RetryWaitMessage::Countdown {
+                retry_at,
+                prefix,
+                suffix: suffix.into(),
+            },
+            codex_error_info: metadata.codex_error_info,
+            additional_details: metadata.additional_details,
+        }
+    }
+
+    pub(crate) fn format_message(&self) -> String {
+        match &self.message {
+            RetryWaitMessage::Static(message) => message.clone(),
+            RetryWaitMessage::Countdown {
+                retry_at,
+                prefix,
+                suffix,
+            } => {
+                format!("{prefix}{}{suffix}", retry_wait_message(*retry_at))
+            }
+        }
+    }
+
+    pub(crate) fn to_stream_error_event(&self) -> StreamErrorEvent {
+        StreamErrorEvent {
+            message: self.format_message(),
+            codex_error_info: self.codex_error_info.clone(),
+            additional_details: self.additional_details.clone(),
+        }
+    }
+}
+
+struct ActiveRetryWaitGuard<'a> {
+    extension_data: &'a codex_extension_api::ExtensionData,
+}
+
+impl Drop for ActiveRetryWaitGuard<'_> {
+    fn drop(&mut self) {
+        self.extension_data.remove::<ActiveRetryWait>();
+    }
+}
+
 impl ResponsesStreamRetryState {
-    async fn wait_until(&mut self, sess: &Session, turn: &TurnContext, deadline: Option<Instant>) {
+    async fn wait_until(
+        &mut self,
+        sess: &Session,
+        turn: &TurnContext,
+        deadline: Option<Instant>,
+        active_wait: Option<ActiveRetryWait>,
+    ) {
         self.waiting = true;
+        let _active_guard = active_wait.map(|wait| {
+            sess.services.thread_extension_data.insert(wait);
+            ActiveRetryWaitGuard {
+                extension_data: &sess.services.thread_extension_data,
+            }
+        });
         sess.send_event(
             turn,
             EventMsg::LiveActivity(LiveActivityEvent::RetryWait { waiting: true }),
@@ -187,12 +284,28 @@ pub(crate) async fn handle_response_stream_error(
             })
             .or_else(|| err.retry_after())
             .map(RetryAfter::deadline);
-        let message = match retry_at {
-            Some(retry_at) => format!("Usage limit reached. {}", retry_wait_message(retry_at)),
-            None => "Usage limit reached. Paused until new input or interruption.".to_owned(),
+        let active_wait = match retry_at {
+            Some(retry_at) => ActiveRetryWait::countdown(
+                &turn_context.sub_id,
+                retry_at,
+                "Usage limit reached. ",
+                "",
+                &err,
+            ),
+            None => ActiveRetryWait::static_message(
+                &turn_context.sub_id,
+                "Usage limit reached. Paused until new input or interruption.",
+                &err,
+            ),
         };
-        sess.notify_stream_error(turn_context, message, err).await;
-        retry_state.wait_until(sess, turn_context, retry_at).await;
+        sess.send_event(
+            turn_context,
+            EventMsg::StreamError(active_wait.to_stream_error_event()),
+        )
+        .await;
+        retry_state
+            .wait_until(sess, turn_context, retry_at, Some(active_wait))
+            .await;
         return Ok(());
     }
     if matches!(request, ResponsesStreamRequest::Sampling)
@@ -241,12 +354,25 @@ pub(crate) async fn handle_response_stream_error(
             ?retry_delay,
             "stream connection failed; waiting to retry"
         );
-        sess.notify_stream_error(turn_context, "Reconnecting... waiting for network", err)
-            .await;
+        let active_wait = ActiveRetryWait::static_message(
+            &turn_context.sub_id,
+            "Reconnecting... waiting for network",
+            &err,
+        );
+        sess.send_event(
+            turn_context,
+            EventMsg::StreamError(active_wait.to_stream_error_event()),
+        )
+        .await;
         retry_state.connection_retries = retry_state.connection_retries.saturating_add(1);
         codex_client::record_retry!(retry_state.connection_retries, retry_delay, operation);
         retry_state
-            .wait_until(sess, turn_context, Some(Instant::now() + retry_delay))
+            .wait_until(
+                sess,
+                turn_context,
+                Some(Instant::now() + retry_delay),
+                Some(active_wait),
+            )
             .await;
         retry_state.connection_retry_delay = retry_delay
             .saturating_mul(2)
@@ -261,14 +387,20 @@ pub(crate) async fn handle_response_stream_error(
     if switched || requires_http_fallback {
         if switched {
             let message = format!("Falling back from WebSockets to HTTPS transport. {err:#}");
-            if let Some(retry_at) = wait_to_report {
-                sess.notify_stream_error(turn_context, retry_wait_message(retry_at), err)
-                    .await;
+            let active_wait = wait_to_report.map(|retry_at| {
+                ActiveRetryWait::countdown(&turn_context.sub_id, retry_at, "", "", &err)
+            });
+            if let Some(active_wait) = &active_wait {
+                sess.send_event(
+                    turn_context,
+                    EventMsg::StreamError(active_wait.to_stream_error_event()),
+                )
+                .await;
             }
             // Changing transport must not bypass a capacity wait or provider advice.
             if let Some(retry_at) = capacity_retry_at.or(advised_retry_at) {
                 retry_state
-                    .wait_until(sess, turn_context, Some(retry_at))
+                    .wait_until(sess, turn_context, Some(retry_at), active_wait)
                     .await;
             }
             sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
@@ -288,15 +420,26 @@ pub(crate) async fn handle_response_stream_error(
             || retry_count > 1
             || cfg!(debug_assertions)
             || !sess.services.model_client.responses_websocket_enabled();
-        if report_error {
-            let message = match wait_to_report {
-                Some(retry_at) => format!(
-                    "{} ({retry_count}/{max_retries})",
-                    retry_wait_message(retry_at)
-                ),
-                None => format!("Reconnecting... {retry_count}/{max_retries}"),
-            };
-            sess.notify_stream_error(turn_context, message, err).await;
+        let active_wait = report_error.then(|| match wait_to_report {
+            Some(retry_at) => ActiveRetryWait::countdown(
+                &turn_context.sub_id,
+                retry_at,
+                "",
+                format!(" ({retry_count}/{max_retries})"),
+                &err,
+            ),
+            None => ActiveRetryWait::static_message(
+                &turn_context.sub_id,
+                format!("Reconnecting... {retry_count}/{max_retries}"),
+                &err,
+            ),
+        });
+        if let Some(active_wait) = &active_wait {
+            sess.send_event(
+                turn_context,
+                EventMsg::StreamError(active_wait.to_stream_error_event()),
+            )
+            .await;
         }
         // Use one clock sample so local backoff telemetry retains the selected delay.
         let now = Instant::now();
@@ -306,7 +449,7 @@ pub(crate) async fn handle_response_stream_error(
         let delay = retry_at.saturating_duration_since(now);
         codex_client::record_retry!(retry_count, delay, operation);
         retry_state
-            .wait_until(sess, turn_context, Some(retry_at))
+            .wait_until(sess, turn_context, Some(retry_at), active_wait)
             .await;
         return Ok(());
     }

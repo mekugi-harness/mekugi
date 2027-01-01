@@ -476,3 +476,101 @@ fn streamed_calls_advance_past_earlier_arguments() {
     // arrives before the closing quote. Earlier calls should stay retired.
     assert!(scanned <= 2 * draft.source.len());
 }
+
+#[tokio::test]
+async fn retry_wait_status_clears_on_wait_end_and_turn_completed() -> anyhow::Result<()> {
+    use crate::outgoing_message::OutgoingMessageSender;
+    use crate::outgoing_message::ThreadScopedOutgoingMessageSender;
+    use crate::thread_state::ThreadStateManager;
+    use codex_app_server_protocol::Turn;
+    use codex_app_server_protocol::TurnCompletedNotification;
+    use codex_app_server_protocol::TurnItemsView;
+    use codex_app_server_protocol::TurnStatus;
+
+    let home = tempfile::TempDir::new()?;
+    let config = core_test_support::load_default_config_for_test(&home).await;
+    let manager = Arc::new(
+        codex_core::test_support::thread_manager_with_models_provider_and_home(
+            codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+            config.model_provider.clone(),
+            config.codex_home.to_path_buf(),
+            Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+        ),
+    );
+    let codex_core::NewThread {
+        thread_id, thread, ..
+    } = manager
+        .start_thread(codex_core::StartThreadOptions::new(config))
+        .await?;
+    let id = thread_id.to_string();
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let outgoing = Arc::new(OutgoingMessageSender::new(tx));
+    let subscriptions = ThreadStateManager::new();
+    outgoing.bind_families(Arc::downgrade(&manager), subscriptions.clone());
+    let watch = ThreadWatchManager::new();
+    watch.note_turn_started(&id).await;
+    let mut sender = ThreadScopedOutgoingMessageSender::new(outgoing, vec![], thread_id);
+    sender.family_activity = Some(FamilyActivity::new(
+        Arc::downgrade(&thread),
+        thread_id,
+        watch.clone(),
+    ));
+
+    sender
+        .publish_live_activity(&LiveActivityEvent::RetryWait { waiting: true })
+        .await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![codex_app_server_protocol::ThreadActiveFlag::WaitingOnRetry],
+        }
+    );
+
+    sender
+        .publish_live_activity(&LiveActivityEvent::RetryWait { waiting: false })
+        .await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![],
+        }
+    );
+
+    // Re-enter retry wait and verify TurnCompleted clears the work wait flag.
+    sender
+        .publish_live_activity(&LiveActivityEvent::RetryWait { waiting: true })
+        .await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![codex_app_server_protocol::ThreadActiveFlag::WaitingOnRetry],
+        }
+    );
+    sender
+        .send_server_notification(ServerNotification::TurnCompleted(
+            TurnCompletedNotification {
+                thread_id: id.clone(),
+                turn: Turn {
+                    id: "turn-1".into(),
+                    items: vec![],
+                    status: TurnStatus::Completed,
+                    error: None,
+                    started_at: None,
+                    completed_at: None,
+                    duration_ms: None,
+                    items_view: TurnItemsView::Full,
+                    root_turn_id: None,
+                },
+            },
+        ))
+        .await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![],
+        }
+    );
+
+    thread.shutdown_and_wait().await?;
+    Ok(())
+}

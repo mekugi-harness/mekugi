@@ -1499,6 +1499,21 @@ async fn handle_pending_thread_resume_request(
                 ) => {}
             }
         }
+        if let Some((turn_id, stream_error)) = conversation.active_retry_wait() {
+            let retry_error = crate::bespoke_event_handling::stream_error_notification(
+                conversation_id,
+                turn_id,
+                stream_error,
+            );
+            tokio::select! {
+                biased;
+                _ = stop.changed() => return,
+                () = outgoing.send_server_notification_to_connections(
+                    &recipients,
+                    ServerNotification::Error(retry_error),
+                ) => {}
+            }
+        }
     }
     // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
     // replay usage using attribution captured before the listener was attached.

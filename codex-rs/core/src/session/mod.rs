@@ -6268,22 +6268,19 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) async fn notify_stream_error(
-        &self,
-        turn_context: &TurnContext,
+    pub(crate) fn stream_error_event(
         message: impl Into<String>,
-        codex_error: CodexErr,
-    ) {
+        codex_error: &CodexErr,
+    ) -> StreamErrorEvent {
         let additional_details = codex_error.to_string();
         let codex_error_info = CodexErrorInfo::ResponseStreamDisconnected {
             http_status_code: codex_error.http_status_code_value(),
         };
-        let event = EventMsg::StreamError(StreamErrorEvent {
+        StreamErrorEvent {
             message: message.into(),
             codex_error_info: Some(codex_error_info),
             additional_details: Some(additional_details),
-        });
-        self.send_event(turn_context, event).await;
+        }
     }
 
     pub(crate) fn hooks(&self) -> Arc<Hooks> {

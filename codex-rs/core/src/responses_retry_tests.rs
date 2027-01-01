@@ -265,3 +265,85 @@ async fn websocket_recovery_waits_for_server_deadline_and_next_request() {
     client.retry_websocket_at_request_start();
     assert!(client.responses_websocket_enabled());
 }
+
+#[tokio::test]
+async fn usage_limit_wait_tracks_countdown_in_extension_data_and_clears_on_drop() {
+    let (session, turn_context, events) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |_| {},
+    )
+    .await;
+    let turn_id = turn_context.sub_id.clone();
+    let step_context = StepContext::for_test(turn_context);
+    let mut client_session = session.services.model_client.new_session();
+    let mut retry_state = ResponsesStreamRetryState::default();
+
+    tokio::time::pause();
+    let error = CodexErr::new(CodexErrorDetails::UsageLimitReached(
+        codex_protocol::error::UsageLimitReachedError {
+            plan_type: None,
+            resets_at: None,
+            limit_window_minutes: None,
+            rate_limits: None,
+            promo_message: None,
+            rate_limit_reached_type: None,
+        },
+    ))
+    .with_retry_after(RetryAfter::from_delay(Duration::from_secs(7200)).expect("retry deadline"));
+
+    {
+        let retry = handle_response_stream_error(
+            &mut retry_state,
+            /*max_retries*/ 1,
+            error,
+            &mut client_session,
+            &session,
+            &step_context,
+            ResponsesStreamRequest::Sampling,
+        );
+        tokio::pin!(retry);
+        loop {
+            tokio::select! {
+                result = &mut retry => {
+                    panic!("retry wait completed before RetryWait event: {result:?}");
+                }
+                event = events.recv() => {
+                    let event = event.expect("event channel closed before RetryWait");
+                    if matches!(
+                        event.msg,
+                        EventMsg::LiveActivity(LiveActivityEvent::RetryWait { waiting: true })
+                    ) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let active = session
+            .services
+            .thread_extension_data
+            .get::<super::ActiveRetryWait>()
+            .expect("active retry wait should be recorded");
+        assert_eq!(active.turn_id, turn_id);
+        assert_eq!(
+            active.format_message(),
+            "Usage limit reached. Retrying in 2h 00m"
+        );
+
+        tokio::time::advance(Duration::from_secs(1800)).await;
+        let refreshed = active.to_stream_error_event();
+        assert_eq!(refreshed.message, "Usage limit reached. Retrying in 1h 30m");
+        assert!(refreshed.codex_error_info.is_some());
+        assert!(refreshed.additional_details.is_some());
+    }
+
+    assert!(
+        session
+            .services
+            .thread_extension_data
+            .get::<super::ActiveRetryWait>()
+            .is_none(),
+        "dropping the wait future must clear ActiveRetryWait"
+    );
+}

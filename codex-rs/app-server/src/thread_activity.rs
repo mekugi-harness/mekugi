@@ -83,7 +83,7 @@ impl FamilyActivity {
         live_items: Option<&LiveItems>,
         outgoing: &OutgoingMessageSender,
     ) {
-        let next = {
+        let (next, clear_wait) = {
             let mut state = self
                 .state
                 .lock()
@@ -93,8 +93,11 @@ impl FamilyActivity {
                     let Some(started_action) = action(&n.item.payload, &self.thread) else {
                         return;
                     };
-                    self.resolve_activity(&state, live_items)
-                        .or(Some(started_action))
+                    (
+                        self.resolve_activity(&state, live_items)
+                            .or(Some(started_action)),
+                        false,
+                    )
                 }
                 ServerNotification::ItemCompleted(n) => {
                     if state
@@ -104,11 +107,12 @@ impl FamilyActivity {
                     {
                         state.draft = None;
                     }
-                    self.resolve_activity(&state, live_items)
+                    (self.resolve_activity(&state, live_items), false)
                 }
                 ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => {
+                    let had_wait = state.work_wait().is_some();
                     *state = ActivityState::default();
-                    None
+                    (None, had_wait)
                 }
                 ServerNotification::FileChangePatchUpdated(n) => {
                     // Preview frames interleave with input deltas for the same call.
@@ -124,7 +128,7 @@ impl FamilyActivity {
                     } else {
                         return;
                     }
-                    self.resolve_activity(&state, live_items)
+                    (self.resolve_activity(&state, live_items), false)
                 }
                 ServerNotification::CodeModeInputDelta(n) => {
                     if n.offset == 0 {
@@ -142,11 +146,16 @@ impl FamilyActivity {
                     if !draft.append(delta) && n.offset != 0 {
                         return;
                     }
-                    self.resolve_activity(&state, live_items)
+                    (self.resolve_activity(&state, live_items), false)
                 }
                 _ => return,
             }
         };
+        if clear_wait {
+            self.watch
+                .note_work_wait(&self.thread_id.to_string(), None)
+                .await;
+        }
         self.emit(next, outgoing).await;
     }
 
@@ -218,6 +227,16 @@ impl FamilyActivity {
         }
         live_items
             .and_then(|items| items.latest_action(&self.thread))
+            .or_else(|| {
+                state
+                    .waiting_for_retry
+                    .then(|| {
+                        self.thread
+                            .upgrade()
+                            .and_then(|thread| thread.active_retry_wait_message())
+                    })
+                    .flatten()
+            })
             .or_else(|| {
                 state
                     .waiting_for_response
