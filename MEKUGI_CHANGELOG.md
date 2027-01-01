@@ -25,9 +25,11 @@ git diff rust-v0.173.0 HEAD
   Gemini Web uses the native context window and reset settings, with a
   maximum of 1,000,000 tokens. It omits permission instructions without
   changing enforcement and skips unchanged hook guidance on resume.
-  Gemini hook context names the command or MCP tool and event. Gemini
-  requests use the same interactive follow-up and child reply rules as
-  Responses without including the Codex base prompt.
+  Gemini hook context names the command or MCP tool and event.
+  Workspace-enabled Gemini Web conversations inject the stripped Mekugi
+  base prompt, Devbox Code Mode catalog, PATH-discovered session shell
+  helpers and Gemini guidance in the first request (before follow-up
+  actions), omitting them on follow-up turns once a remote cursor exists.
   Idle resets mark the initial context in local history so the first turn
   can refresh stale catalogs without replacing retained inputs.
   Gemini Web disables guardian auto-review and routes MCP and tool
@@ -41,9 +43,8 @@ git diff rust-v0.173.0 HEAD
   Cell handles are valid only with the issuing ticket. Gemini can yield
   during a pending approval without authorizing the operation.
   The native turn retains its ordinary MCP policy and receipt IDs.
-  The Gemini `exec` description adds progress, instruction lookup and
-  verification guidance after the shared catalog. Other providers and
-  tool schemas are unchanged.
+  The `/tool-specs` MCP descriptions stay thin so deferred MCP loading
+  does not hide Code Mode instructions or shell helpers.
   Fresh Devbox context blocks also list live active cells and background
   processes when non-empty. Devbox `exec` and `wait` default
   `yield_time_ms` to the 20s ceiling.
