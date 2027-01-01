@@ -106,8 +106,20 @@ _restart-services:
     fi
 
 [private]
-_install-built: _install-files && _restart-services
-    {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
+[script('bash')]
+_install-built: _install-files
+    set -eu
+    {{ install_bin }}
+    PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
+    status=$(PATH="$dir:$PATH" "$dir/mekugi" server status 2>/dev/null || true)
+    running_turns=$(printf '%s\n' "$status" | sed -n 's/^runningTurns: //p')
+    active_admissions=$(printf '%s\n' "$status" | sed -n 's/^activeAdmissions: //p')
+    if [ "${running_turns:-0}" -gt 0 ] 2>/dev/null || [ "${active_admissions:-0}" -gt 0 ] 2>/dev/null; then
+        printf 'mekugi: %s running turn(s), %s active admission(s); skipping service restart (run `just install-restart` when ready)\n' \
+            "${running_turns:-0}" "${active_admissions:-0}" >&2
+        exit 0
+    fi
+    {{ just }} --justfile {{ quote(justfile()) }} _restart-services
 
 # Install mekugi, native runtime and extensions into ~/.local and restart if idle.
 install: _build-install _install-built
