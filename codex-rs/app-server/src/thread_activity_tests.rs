@@ -363,6 +363,85 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     }
     sender.publish_live_activity(&finish("cm-2")).await;
     check(None).await?;
+
+    // A reasoning title replaces generic labels and stays between events, but
+    // never hides an agent wait or a silent model.
+    let summary_delta = |delta: &str| {
+        ServerNotification::ReasoningSummaryTextDelta(
+            codex_app_server_protocol::ReasoningSummaryTextDeltaNotification {
+                thread_id: thread_id.to_string(),
+                turn_id: "turn".into(),
+                item_id: "r-2".into(),
+                delta: delta.to_owned(),
+                summary_index: 0,
+            },
+        )
+    };
+    let tracing = Some("Tracing the roster");
+    for (event, expected) in [
+        (start(reasoning("r-2")), Some("Thinking")),
+        (summary_delta("**Tracing the"), Some("Thinking")),
+        (summary_delta(" roster**"), tracing),
+        (summary_delta("\n\nBody text."), tracing),
+        (complete(reasoning("r-2")), tracing),
+        (start(command("cmd-3", Running)), tracing),
+        (wait("named-4", InProgress), named),
+        (wait("named-4", Completed), tracing),
+        (complete(command("cmd-3", Exited)), tracing),
+        (code_delta("cm-3", 0, "tools.exec_command("), tracing),
+    ] {
+        sender.send_server_notification(event).await;
+        check(expected).await?;
+    }
+    for (event, expected) in [
+        (finish("cm-3"), tracing),
+        (live("wait-2", CommandWait), tracing),
+        (done("wait-2"), tracing),
+        (
+            LiveActivityEvent::ResponseWaitStarted,
+            Some("Waiting for model response"),
+        ),
+        (LiveActivityEvent::ResponseWaitEnded, tracing),
+    ] {
+        sender.publish_live_activity(&event).await;
+        check(expected).await?;
+    }
+    sender
+        .send_server_notification(complete(ThreadItemPayload::Reasoning {
+            id: "r-3".into(),
+            summary: vec!["**Checking tests**\n\n<!-- -->".into()],
+            content: vec![],
+        }))
+        .await;
+    check(Some("Checking tests")).await?;
+    // A steering user message retires the held reasoning title so the next
+    // step starts clean instead of replaying the pre-steer thought.
+    let user_message = |id: &str| ThreadItemPayload::UserMessage {
+        id: id.to_owned(),
+        client_id: None,
+        content: vec![],
+        spilled_path: None,
+    };
+    for (event, expected) in [
+        (start(user_message("steer-1")), None),
+        (complete(user_message("steer-1")), None),
+        (start(reasoning("r-4")), Some("Thinking")),
+        (complete(reasoning("r-4")), None),
+        (start(command("cmd-5", Running)), Some("Running a command")),
+        (complete(command("cmd-5", Exited)), None),
+        (
+            complete(ThreadItemPayload::Reasoning {
+                id: "r-5".into(),
+                summary: vec!["**Before second steer**".into()],
+                content: vec![],
+            }),
+            Some("Before second steer"),
+        ),
+        (complete(user_message("steer-2")), None),
+    ] {
+        sender.send_server_notification(event).await;
+        check(expected).await?;
+    }
     for waiting in [true, false, true] {
         sender
             .publish_live_activity(&LiveActivityEvent::RetryWait { waiting })

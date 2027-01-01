@@ -2,6 +2,7 @@
 //! clients to child requests, replay history, or keep a child loaded.
 use crate::live_items::LiveItems;
 use crate::outgoing_message::OutgoingMessageSender;
+use crate::reasoning_title::ReasoningTitle;
 use crate::thread_status::ThreadWatchManager;
 use codex_app_server_protocol::CommandDisplay;
 use codex_app_server_protocol::CommandStepDetail;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 
-const MAX_LABEL_BYTES: usize = 160;
+pub(crate) const MAX_LABEL_BYTES: usize = 160;
 const MAX_CODE_MODE_SCAN_BYTES: usize = 16 * 1024;
 
 struct ActiveLiveActivity {
@@ -41,6 +42,9 @@ struct ActivityState {
     waiting_for_retry: bool,
     live_activities: Vec<ActiveLiveActivity>,
     draft: Option<DraftActivity>,
+    /// Held between events until the next summary, a steering user message, or
+    /// the end of the turn.
+    reasoning: ReasoningTitle,
 }
 
 impl ActivityState {
@@ -90,14 +94,19 @@ impl FamilyActivity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match notification {
                 ServerNotification::ItemStarted(n) => {
-                    let Some(started_action) = action(&n.item.payload, &self.thread) else {
-                        return;
-                    };
-                    (
-                        self.resolve_activity(&state, live_items)
-                            .or(Some(started_action)),
-                        false,
-                    )
+                    if matches!(n.item.payload, ThreadItemPayload::UserMessage { .. }) {
+                        state.reasoning = ReasoningTitle::default();
+                        (self.resolve_activity(&state, live_items), false)
+                    } else {
+                        let Some(started_action) = action(&n.item.payload, &self.thread) else {
+                            return;
+                        };
+                        (
+                            self.resolve_activity(&state, live_items)
+                                .or(Some(started_action.label)),
+                            false,
+                        )
+                    }
                 }
                 ServerNotification::ItemCompleted(n) => {
                     if state
@@ -106,6 +115,30 @@ impl FamilyActivity {
                         .is_some_and(|draft| draft.item_id == n.item.id())
                     {
                         state.draft = None;
+                    }
+                    match &n.item.payload {
+                        ThreadItemPayload::Reasoning { id, summary, .. } => {
+                            state.reasoning.complete(id, summary);
+                        }
+                        ThreadItemPayload::UserMessage { .. } => {
+                            state.reasoning = ReasoningTitle::default();
+                        }
+                        _ => {}
+                    }
+                    (self.resolve_activity(&state, live_items), false)
+                }
+                ServerNotification::ReasoningSummaryPartAdded(n) => {
+                    if !state.reasoning.append(&n.item_id, n.summary_index, "") {
+                        return;
+                    }
+                    (self.resolve_activity(&state, live_items), false)
+                }
+                ServerNotification::ReasoningSummaryTextDelta(n) => {
+                    if !state
+                        .reasoning
+                        .append(&n.item_id, n.summary_index, &n.delta)
+                    {
+                        return;
                     }
                     (self.resolve_activity(&state, live_items), false)
                 }
@@ -209,39 +242,46 @@ impl FamilyActivity {
         self.emit(next, outgoing).await;
     }
 
+    /// Waits on agents, retries and a silent model describe the thread better
+    /// than its last thought. Otherwise the reasoning title says what the agent
+    /// is doing, and generic operation labels only fill in without one.
     fn resolve_activity(
         &self,
         state: &ActivityState,
         live_items: Option<&LiveItems>,
     ) -> Option<String> {
-        if let Some(active) = state.live_activities.last() {
-            return Some(live_activity_action(active.kind).to_owned());
-        }
-        if let Some(draft) = &state.draft {
-            let label = if draft.preview {
+        let operation = if let Some(active) = state.live_activities.last() {
+            Some(Action::generic(live_activity_action(active.kind)))
+        } else if let Some(draft) = &state.draft {
+            Some(Action::generic(if draft.preview {
                 "Preparing edits"
             } else {
                 draft.call_label.unwrap_or("Preparing a tool call")
-            };
-            return Some(label.to_owned());
+            }))
+        } else {
+            live_items.and_then(|items| items.latest_action(&self.thread))
+        };
+        if let Some(action) = &operation
+            && action.outranks_reasoning
+        {
+            return Some(action.label.clone());
         }
-        live_items
-            .and_then(|items| items.latest_action(&self.thread))
-            .or_else(|| {
-                state
-                    .waiting_for_retry
-                    .then(|| {
-                        self.thread
-                            .upgrade()
-                            .and_then(|thread| thread.active_retry_wait_message())
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                state
-                    .waiting_for_response
-                    .then(|| "Waiting for model response".to_owned())
-            })
+        if state.waiting_for_retry
+            && let Some(message) = self
+                .thread
+                .upgrade()
+                .and_then(|thread| thread.active_retry_wait_message())
+        {
+            return Some(message);
+        }
+        if operation.is_none() && state.waiting_for_response {
+            return Some("Waiting for model response".to_owned());
+        }
+        state
+            .reasoning
+            .get()
+            .map(str::to_owned)
+            .or(operation.map(|action| action.label))
     }
 
     async fn emit(&self, action: Option<String>, outgoing: &OutgoingMessageSender) {
@@ -445,9 +485,40 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
     }
 }
 
-// Only agent-to-agent activity takes a subject. All other details stay in the
-// transcript, including streamed text and tool inputs and outputs.
-pub(crate) fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<String> {
+pub(crate) struct Action {
+    label: String,
+    /// The label explains the thread's state better than its latest thought.
+    outranks_reasoning: bool,
+}
+
+impl Action {
+    fn generic(label: &str) -> Self {
+        Self {
+            label: label.to_owned(),
+            outranks_reasoning: false,
+        }
+    }
+}
+
+pub(crate) fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<Action> {
+    use ThreadItemPayload as Item;
+    Some(Action {
+        label: action_label(item, thread)?,
+        outranks_reasoning: matches!(
+            item,
+            Item::CollabAgentToolCall { .. }
+                | Item::SubAgentActivity { .. }
+                | Item::AgentMail { .. }
+                | Item::AgentSideQuestion(_)
+                | Item::ContextCompaction { .. }
+                | Item::ContextResetOutcome { .. }
+        ),
+    })
+}
+
+// Only agent-to-agent activity takes a subject. Tool inputs and outputs and
+// reply text stay in the transcript.
+fn action_label(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<String> {
     use ThreadItemPayload as Item;
     let label = match item {
         Item::UserMessage { .. } | Item::HookPrompt { .. } | Item::HookRun { .. } => return None,

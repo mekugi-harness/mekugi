@@ -274,19 +274,19 @@ async fn disconnected_v2_child_lifecycle(
                 body: responses::sse(vec![
                     responses::ev_response_created("child"),
                     responses::ev_reasoning_item_added("reason", &[""]),
-                    responses::ev_reasoning_summary_text_delta("Reviewing parser"),
+                    responses::ev_reasoning_summary_text_delta("**Reviewing parser**"),
                     json!({
                         "type": "response.reasoning_summary_text.done",
                         "item_id": "reason",
                         "summary_index": 0,
-                        "text": "Reviewing parser",
+                        "text": "**Reviewing parser**",
                     }),
                 ]),
             },
             StreamingSseChunk {
                 gate: Some(first_completion_gate),
                 body: responses::sse(vec![
-                    responses::ev_reasoning_item("reason", &["Reviewing parser"], &[]),
+                    responses::ev_reasoning_item("reason", &["**Reviewing parser**"], &[]),
                     responses::ev_assistant_message("done", "Done"),
                     responses::ev_completed("child"),
                 ]),
@@ -481,7 +481,7 @@ async fn disconnected_v2_child_lifecycle(
                     .await
                     .and_then(|extra| extra.activity)
                     .as_deref()
-                    != Some("Thinking")
+                    != Some("Reviewing parser")
                 {
                     tokio::task::yield_now().await;
                 }
@@ -675,7 +675,7 @@ async fn verify_unopened_child_activity(
             } = outgoing.recv().await.context("outgoing channel closed")?
                 && connection_id == observer_id
                 && let ServerNotification::ThreadActivityUpdated(update) = message.notification
-                && update.activity.as_deref() == Some("Thinking")
+                && update.activity.as_deref() == Some("Reviewing parser")
             {
                 break anyhow::Ok(update);
             }

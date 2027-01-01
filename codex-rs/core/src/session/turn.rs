@@ -2446,6 +2446,7 @@ async fn try_run_sampling_request(
     let receiving_span = trace_span!("receiving_stream");
     // Sending the request starts the first item, even before the first stream event arrives.
     let mut between_items = false;
+    let mut received_item = false;
     let mut waiting_for_response = false;
     let mut stopping_tools = false;
     let mut completed_tools = Vec::new();
@@ -2511,6 +2512,14 @@ async fn try_run_sampling_request(
             .instrument(trace_span!(parent: &handle_responses, "receiving"))
             .or_cancel(&preempt)
             .or_cancel(&cancellation_token);
+        // Ordinary time to the next item is longer than to close a response, so
+        // allow more before calling the model silent. An open item may reason
+        // without deltas and never counts as silent.
+        let quiet_limit = if between_items && !in_flight.is_empty() {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_secs(30)
+        };
         let event = tokio::select! {
             biased;
             () = tool_cancellation.cancelled(), if interrupt_at_boundary && between_items => break Err(CodexErr::TurnAborted),
@@ -2546,8 +2555,8 @@ async fn try_run_sampling_request(
             event = receive => event,
             // A tool can finish before the provider closes its response. Report
             // a quiet stream without changing its deadline or replaying the call.
-            () = async { tokio::time::sleep(Duration::from_secs(3)).await },
-                if between_items && !in_flight.is_empty() && !waiting_for_response && !stopping_tools => {
+            () = async { tokio::time::sleep(quiet_limit).await },
+                if (between_items || !received_item) && !waiting_for_response && !stopping_tools => {
                 waiting_for_response = true;
                 sess.send_event(&turn_context, EventMsg::LiveActivity(LiveActivityEvent::ResponseWaitStarted)).await;
                 continue;
@@ -2837,6 +2846,7 @@ async fn try_run_sampling_request(
             ResponseEvent::OutputItemAdded(mut item) => {
                 fs_preview.retire(&sess).await;
                 between_items = false;
+                received_item = true;
                 sess.assign_missing_response_item_id(&mut item);
                 sess.reserve_assistant_message_order(&turn_context, &item)
                     .await;
