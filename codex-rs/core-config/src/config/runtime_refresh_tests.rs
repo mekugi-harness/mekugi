@@ -386,22 +386,6 @@ async fn refresh_revokes_changed_enterprise_admission(change: &str) {
     }
 }
 
-#[tokio::test]
-async fn mcp_refresh_preserves_apps_until_new_session() {
-    let (_home, base) = base_config().await;
-    let current = layered_config(&base, "[features]\napps = true", "", "", "").await;
-    let next = layered_config(&base, "[features]\napps = true", "", "apps = false", "").await;
-    let refreshed = current
-        .resolve_runtime_refresh(&next, RuntimeConfigRefresh::Mcp)
-        .unwrap();
-    assert!(refreshed.features.enabled(Feature::Apps));
-    let reloaded = refreshed
-        .resolve_runtime_refresh(&next, RuntimeConfigRefresh::User)
-        .unwrap();
-    assert!(reloaded.features.enabled(Feature::Apps));
-    assert!(!next.features.enabled(Feature::Apps));
-}
-
 const BROWSER_AND_CALENDAR_DISABLED: &str =
     "plugins.browser.enabled = false\napps.calendar.enabled = false";
 const BROWSER_AND_CALENDAR_ENABLED: &str =

@@ -1890,7 +1890,6 @@ impl Config {
             self.http_client_factory(),
             /*apps_mcp_product_sku*/ None,
         )
-        .with_plugin_recommendations_enabled(self.features.plugin_recommendations_enabled())
         .with_runtime_auth_mode(
             (self.features.enabled(Feature::RuntimeAgentInstances)
                 && codex_runtime_agent_instance::is_openai_api_url(&self.chatgpt_base_url))

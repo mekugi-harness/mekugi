@@ -9,7 +9,6 @@ use codex_protocol::openai_models::CatalogModel;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use codex_features::Feature;
 use codex_guardian_reviewer::reviewer_instructions;
 use codex_http_client::HttpClientFactory;
 use codex_login::AuthManager;
@@ -28,8 +27,6 @@ use futures::future::Shared;
 use tokio_util::task::AbortOnDropHandle;
 
 use crate::config::Config;
-use crate::context::ContextualUserFragment;
-use crate::context::GuardianConversationHistory;
 
 struct GuardianModelCatalogRefresh(Shared<BoxFuture<'static, ()>>);
 
@@ -70,21 +67,6 @@ pub fn build_guardian_review_session_config(
         template => template,
     };
     let retrieval_guidance = match &retrieval {
-        ReviewRetrieval::ConversationHistory
-            if guardian_config
-                .features
-                .enabled(Feature::GuardianConversationHistoryTools)
-                && guardian_config.features.enabled(Feature::Apps) =>
-        {
-            GuardianConversationHistory {
-                prompt: guardian_config
-                    .guardian_conversation_history_prompt
-                    .as_deref(),
-            }
-            .render()
-            .into_text()
-            .map(Cow::Owned)
-        }
         ReviewRetrieval::ConversationHistory => None,
         ReviewRetrieval::Extension(prompt) => Some(Cow::Borrowed(prompt.as_ref())),
     };

@@ -356,10 +356,6 @@ async fn daybreak_discards_in_flight_account_changes_without_apps() -> Result<()
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
             config.chatgpt_base_url = base_url;
-            config
-                .features
-                .disable(Feature::Apps)
-                .expect("disable Apps");
         })
         .build_with_remote_and_local_env(&server)
         .await?;

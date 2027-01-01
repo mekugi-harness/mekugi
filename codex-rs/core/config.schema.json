@@ -702,31 +702,6 @@
             "app_server_websocket_compression": {
               "type": "boolean"
             },
-            "apps": {
-              "type": "boolean"
-            },
-            "apps_early_resource_discovery": {
-              "type": "boolean"
-            },
-            "apps_mcp_path_override": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "path": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              ]
-            },
             "auth_elicitation": {
               "type": "boolean"
             },
@@ -743,9 +718,6 @@
               "type": "boolean"
             },
             "browser_use_full_cdp_access": {
-              "type": "boolean"
-            },
-            "catalog_apps_instructions": {
               "type": "boolean"
             },
             "child_reply_summary": {
@@ -821,9 +793,6 @@
               "type": "boolean"
             },
             "connector_tool_result_passthrough": {
-              "type": "boolean"
-            },
-            "connectors": {
               "type": "boolean"
             },
             "content_item_kinds": {
@@ -7297,31 +7266,6 @@
         "app_server_websocket_compression": {
           "type": "boolean"
         },
-        "apps": {
-          "type": "boolean"
-        },
-        "apps_early_resource_discovery": {
-          "type": "boolean"
-        },
-        "apps_mcp_path_override": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "additionalProperties": false,
-              "properties": {
-                "enabled": {
-                  "type": "boolean"
-                },
-                "path": {
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            }
-          ]
-        },
         "auth_elicitation": {
           "type": "boolean"
         },
@@ -7338,9 +7282,6 @@
           "type": "boolean"
         },
         "browser_use_full_cdp_access": {
-          "type": "boolean"
-        },
-        "catalog_apps_instructions": {
           "type": "boolean"
         },
         "child_reply_summary": {
@@ -7416,9 +7357,6 @@
           "type": "boolean"
         },
         "connector_tool_result_passthrough": {
-          "type": "boolean"
-        },
-        "connectors": {
           "type": "boolean"
         },
         "content_item_kinds": {

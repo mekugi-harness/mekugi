@@ -8720,7 +8720,6 @@ async fn build_initial_context_does_not_wait_for_recommendation_prewarm() {
                 .disable(Feature::ToolSuggest)
                 .expect("test config should allow feature update");
             for enabled_feature in [
-                Feature::Apps,
                 Feature::Plugins,
                 Feature::RemotePlugin,
                 Feature::RecommendedPlugins,
