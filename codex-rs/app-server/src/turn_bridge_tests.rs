@@ -80,7 +80,16 @@ async fn private_routes_authenticate_and_require_live_tickets() -> Result<()> {
                 );
                 assert_eq!(tools[0]["inputSchema"]["required"], json!(["code"]));
                 let exec = tools[0]["description"].as_str().unwrap();
+                let exec = exec
+                    .strip_suffix(tools::GEMINI_EXEC_GUIDANCE)
+                    .expect("Gemini guidance follows the shared Code Mode catalog");
                 assert!(exec.contains("ALL_TOOLS") && exec.contains("receipt"));
+                for tool in [
+                    codex_code_mode::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME,
+                    codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME,
+                ] {
+                    assert!(exec.contains(&format!("### `{tool}`")));
+                }
                 assert!(!exec.contains("shell waits pause"));
                 assert_eq!(
                     tools[1]["inputSchema"]["required"],
