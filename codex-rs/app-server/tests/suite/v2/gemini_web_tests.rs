@@ -627,8 +627,12 @@ command = '''echo '{"hookSpecificOutput":{"hookEventName":"SessionStart","additi
             app.read_stream_until_error_message(RequestId::Integer(id)),
         )
         .await??;
+        assert_eq!(error.error.code, -32600, "{method}: {error:?}");
         assert!(
-            error.error.message.contains("Gemini Web"),
+            error
+                .error
+                .message
+                .starts_with("Provider does not support "),
             "{method}: {error:?}"
         );
     }
@@ -1095,7 +1099,7 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
         json!({
             "threadId": thread,
             "expectedTurnId": turn["turn"]["id"],
-            "input": [{"type": "text", "text": "preempting steer"}],
+            "input": [{"type": "text", "text": "What are you checking?"}],
         }),
     )
     .await?;
@@ -1104,7 +1108,7 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
     let deadline = tokio::time::Instant::now() + LIMIT;
     let next = loop {
         let req = captured(home)?;
-        if req["input"].to_string().contains("preempting steer") {
+        if req["input"].to_string().contains("What are you checking?") {
             break req;
         }
         assert!(
@@ -1130,18 +1134,41 @@ async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
     .await?;
     assert!(stale.is_err(), "stale ticket should be retired: {stale:?}");
 
-    for _ in 0..2 {
-        let result = timeout(
-            LIMIT,
-            Call::Exec {
-                request: fresh_request(),
-                input: r#"text("steered-ok")"#.into(),
+    // The provider stays suspended until the second call. The user must
+    // receive the reply while the original turn is still running.
+    let reply = timeout(
+        LIMIT,
+        Call::Exec {
+            request: fresh_request(),
+            input: r#"text((await tools.send_message_to_user_async("I'm checking the build.")).accepted)"#.into(),
+        }
+        .invoke(ticket2),
+    )
+    .await??;
+    assert!(reply.text.contains("true"), "{reply:?}");
+    let message = timeout(LIMIT, async {
+        loop {
+            let event = app.read_notification::<Value>("item/completed").await?;
+            if event["item"]["type"] == "agentMessage" {
+                break Ok::<_, anyhow::Error>(event);
             }
-            .invoke(ticket2),
-        )
-        .await??;
-        assert!(result.text.contains("steered-ok"), "{result:?}");
-    }
+        }
+    })
+    .await??;
+    assert_eq!(message["turnId"], turn["turn"]["id"]);
+    assert_eq!(message["item"]["delivery"], "async");
+    assert_eq!(message["item"]["text"], "I'm checking the build.");
+
+    let result = timeout(
+        LIMIT,
+        Call::Exec {
+            request: fresh_request(),
+            input: r#"text("steered-ok")"#.into(),
+        }
+        .invoke(ticket2),
+    )
+    .await??;
+    assert!(result.text.contains("steered-ok"), "{result:?}");
 
     let completed = notification(&mut app, "turn/completed").await?;
     assert_eq!(completed["turn"]["status"], "completed", "{completed}");
