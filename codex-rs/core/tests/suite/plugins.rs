@@ -269,10 +269,6 @@ async fn build_apps_enabled_plugin_test_codex(
         .with_home(codex_home)
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
-            config
-                .features
-                .enable(Feature::Apps)
-                .expect("test config should allow feature update");
             config.chatgpt_base_url = chatgpt_base_url;
         });
     builder.build_with_remote_and_local_env(server).await
@@ -441,7 +437,6 @@ async fn thread_disabled_plugins_filter_skills_and_tools_without_changing_shared
         .with_extensions(skills_extensions())
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
-            config.features.enable(Feature::Apps).unwrap();
             config.chatgpt_base_url = apps.chatgpt_base_url;
         });
     let test = builder.build_with_remote_and_local_env(&server).await?;
@@ -1484,12 +1479,7 @@ async fn explicitly_requested_mcp_waits_for_startup(request: ExplicitMcpRequest)
     let mut builder = test_codex()
         .with_home(codex_home)
         .with_auth(CodexAuth::from_api_key("Test API Key"))
-        .with_config(move |config| {
-            config
-                .features
-                .enable(Feature::Apps)
-                .expect("test config should allow feature update");
-        });
+        .with_config(move |config| {});
     let test_codex = builder.build_with_remote_and_local_env(&server).await?;
     let codex = Arc::clone(&test_codex.codex);
 

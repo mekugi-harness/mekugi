@@ -430,8 +430,8 @@ git diff rust-v0.173.0 HEAD
   step model switching, and reasoning-effort overrides. Stock direct tool mode,
   the v1 collaboration tools, the stock sleep tool, Guardian V3,
   `network_proxy` / credential brokering, Goals, agent message boards, runtime
-  metrics, and client tool output retention are absent. Apps and
-  `Feature::SendMessageToUserAsync` stay disabled.
+  metrics, client tool output retention, and Apps are absent.
+  `Feature::SendMessageToUserAsync` stays disabled.
   Bundled GPT models use commentary for updates, while non-GPT and fallback
   models advertise `send_message_to_user_async` through catalog capabilities
   for unrestricted root threads without commentary prompt instructions;

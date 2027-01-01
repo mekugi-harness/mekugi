@@ -145,27 +145,6 @@ fn default_enabled_features_have_shipped() {
 }
 
 #[test]
-fn removed_apps_mcp_path_override_shapes_are_ignored() {
-    let features = [
-        toml::from_str::<FeaturesToml>("apps_mcp_path_override = true")
-            .expect("boolean compatibility form should deserialize"),
-        toml::from_str::<FeaturesToml>(
-            r#"
-[apps_mcp_path_override]
-enabled = true
-path = "/custom/mcp"
-"#,
-        )
-        .expect("structured compatibility form should deserialize"),
-    ];
-
-    assert_eq!(
-        features.map(|features| features.entries()),
-        [BTreeMap::new(), BTreeMap::new()]
-    );
-}
-
-#[test]
 fn normalize_dependencies_enables_native_capabilities() {
     let mut features = Features::with_defaults();
     features.disable(Feature::StepModelSwitching);
@@ -522,16 +501,6 @@ fn collab_is_legacy_alias_for_multi_agent() {
 fn codex_hooks_is_legacy_alias_for_hooks() {
     assert_eq!(feature_for_key("hooks"), Some(Feature::CodexHooks));
     assert_eq!(feature_for_key("codex_hooks"), Some(Feature::CodexHooks));
-}
-
-#[test]
-fn apps_require_feature_flag_and_chatgpt_auth() {
-    let mut features = Features::with_defaults();
-    assert!(!features.apps_enabled_for_auth(/*has_chatgpt_auth*/ false));
-
-    features.enable(Feature::Apps);
-    assert!(!features.apps_enabled_for_auth(/*has_chatgpt_auth*/ false));
-    assert!(features.apps_enabled_for_auth(/*has_chatgpt_auth*/ true));
 }
 
 #[test]
@@ -984,7 +953,7 @@ fn model_change_suppression_config_preserves_omission_and_explicit_values() {
 
 #[test]
 fn mekugi_excludes_codex_services_even_when_configured() {
-    let excluded = [Feature::Apps];
+    let excluded = [Feature::SendMessageToUserAsync];
     let features_toml = FeaturesToml::from(
         excluded
             .into_iter()

@@ -1023,7 +1023,6 @@ async fn daybreak_requests_use_runtime_auth() -> Result<()> {
                     .features
                     .enable(Feature::RuntimeAgentInstances)
                     .unwrap();
-                config.features.disable(Feature::Apps).unwrap();
             })
             .build_with_remote_and_local_env(&server)
             .await?;

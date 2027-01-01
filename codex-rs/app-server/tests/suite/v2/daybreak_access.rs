@@ -79,7 +79,6 @@ async fn daybreak_access_respects_plugin_provenance(case: AccessCall) -> Result<
     };
     MockResponsesConfig::new(&server.uri())
         .enable_feature(Feature::Plugins)
-        .disable_feature(Feature::Apps)
         .with_root_config(&format!(
             "chatgpt_base_url = \"{}\"\ncli_auth_credentials_store = \"file\"",
             server.uri()

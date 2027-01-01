@@ -3457,12 +3457,7 @@ async fn guardian_review_session_config_isolates_parent_customizations() {
         .mcp_servers
         .set(HashMap::from([("docs".to_string(), server)]))
         .expect("parent MCP servers are configurable");
-    let disabled_features = [
-        Feature::Apps,
-        Feature::Plugins,
-        Feature::GuardianV2,
-        Feature::CodexHooks,
-    ];
+    let disabled_features = [Feature::Plugins, Feature::GuardianV2, Feature::CodexHooks];
     for feature in disabled_features {
         parent_config
             .features

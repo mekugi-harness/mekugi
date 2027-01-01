@@ -86,7 +86,6 @@ async fn catalog_metadata_updates_preserve_live_mcp_and_plugin_skills() -> Resul
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&responses_server.uri())
         .with_root_config(&format!("chatgpt_base_url = \"{base_url}\""))
-        .enable_feature(Feature::Apps)
         .enable_feature(Feature::Plugins)
         .enable_feature(Feature::RemotePlugin)
         .disable_feature(Feature::PluginSharing)

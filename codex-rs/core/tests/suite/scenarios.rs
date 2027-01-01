@@ -3443,10 +3443,6 @@ async fn catalog_selected_plugin_wording_preserves_capability_policy(
             config.chatgpt_base_url = apps.chatgpt_base_url;
             config
                 .features
-                .enable(Feature::Apps)
-                .expect("enable Apps for selected-plugin scenario");
-            config
-                .features
                 .set_enabled(Feature::SimplifiedSelectionHints, simplified_selection)
                 .expect("configure selected-plugin hint mode");
             let catalog = config

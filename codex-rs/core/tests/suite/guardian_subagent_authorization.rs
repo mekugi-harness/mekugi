@@ -362,7 +362,6 @@ async fn code_mode_messaging_fixture(
         .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
         .with_config(move |config| {
             for feature in [
-                Feature::Apps,
                 Feature::CodeMode,
                 Feature::CodeModeInterrupt,
                 Feature::Collab,
@@ -626,7 +625,6 @@ async fn run_guardian_subagent_review(
                         config.features.enable(feature).expect("enable Code Mode");
                     }
                     if !matches!(messaging_outcome, MessagingOutcome::UntrustedMcp) {
-                        config.features.enable(Feature::Apps).expect("enable Apps");
                     }
                 } else {
                     config.code_mode.direct_only_tool_namespaces =

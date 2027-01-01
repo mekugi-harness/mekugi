@@ -25,7 +25,6 @@ use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_config::types::AuthCredentialsStoreMode;
-use codex_features::Feature;
 use core_test_support::responses;
 use futures::StreamExt as _;
 use futures::stream;
@@ -124,7 +123,6 @@ async fn mcp_event_stream_waits_for_activation_forwards_events_and_cancels() -> 
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&responses_server.uri())
         .with_root_config(&format!("chatgpt_base_url = \"{apps_url}\""))
-        .enable_feature(Feature::Apps)
         .write(codex_home.path())?;
     write_chatgpt_auth(
         codex_home.path(),

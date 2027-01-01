@@ -1222,7 +1222,6 @@ async fn sample_configured_conversation_history_with_delivery(
             config.guardian_policy_config = Some("Policy from the live thread.".to_owned());
             if code_mode {
                 for feature in [
-                    Feature::Apps,
                     Feature::CodeMode,
                     Feature::CodeModeInterrupt,
                     Feature::Collab,
