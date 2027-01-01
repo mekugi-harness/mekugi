@@ -798,17 +798,9 @@ impl ConfigLayerStack {
     ) -> HashMap<String, ConfigLayerMetadata> {
         let mut origins = HashMap::new();
         let mut path = Vec::new();
-        let mut provider_paths = vec!["features.network_proxy.credentials.".to_string()];
 
         for layer in self.layers_low_to_high() {
             let config = normalize_key_aliases(&layer.name.effective_values(&layer.config));
-            if let Some(profiles) = config.get("profiles").and_then(TomlValue::as_table) {
-                provider_paths.extend(
-                    profiles
-                        .keys()
-                        .map(|name| format!("profiles.{name}.features.network_proxy.credentials.")),
-                );
-            }
             record_origins(
                 &config,
                 &layer.metadata(),
@@ -819,9 +811,7 @@ impl ConfigLayerStack {
         }
 
         let needs_effective_origin = |path: &str| {
-            path == "tui.status_line_provider"
-                || path.starts_with("tui.status_line_provider.")
-                || provider_paths.iter().any(|prefix| path.starts_with(prefix))
+            path == "tui.status_line_provider" || path.starts_with("tui.status_line_provider.")
         };
         if origins.keys().any(|path| needs_effective_origin(path))
             && let Some(layer) = self.layers_low_to_high().next_back()

@@ -69,11 +69,7 @@ pub fn is_structured_feature_path<S: AsRef<str>>(path: &[S]) -> bool {
     features.as_ref() == "features"
         && matches!(
             feature.as_ref(),
-            "code_mode"
-                | "guardianv3"
-                | "multi_agent_v2"
-                | "network_proxy"
-                | "runtime_agent_instances"
+            "code_mode" | "multi_agent_v2" | "runtime_agent_instances"
         )
 }
 

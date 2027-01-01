@@ -1,5 +1,3 @@
-use super::apply_credential_broker_requirements;
-use super::credential_broker_trusted_config;
 use super::discover_project_layers;
 use super::layer_io;
 use super::load_config_toml_for_required_layer_raw;
@@ -13,11 +11,9 @@ use super::system_config_toml_file_with_overrides;
 use super::system_requirements_toml_file_with_overrides;
 use crate::CONFIG_TOML_FILE;
 use crate::ConfigLayerSource;
-use crate::ConfigRequirements;
 use crate::LoaderOverrides;
 use crate::RequirementSource;
 use crate::RequirementsLayerEntry;
-use crate::compose_requirements;
 use crate::default_project_root_markers;
 use crate::merge_toml_values;
 use codex_file_system::ExecutorFileSystem;
@@ -126,8 +122,6 @@ pub(super) async fn load_local_config_layers_with_overrides(
     let mut discovery_config = TomlValue::Table(toml::map::Map::new());
     merge_toml_values(&mut discovery_config, &system.toml);
     merge_toml_values(&mut discovery_config, &user.toml);
-    let trusted_broker_config =
-        credential_broker_trusted_config(&discovery_config, &[], &loaded_managed);
     // Managed file and MDM values also govern the project boundary and trust.
     // Only this snapshot is resolved; the returned local layers stay raw.
     project_discovery::merge_managed_config_for_discovery(
@@ -140,43 +134,15 @@ pub(super) async fn load_local_config_layers_with_overrides(
     let requirements =
         local_requirements_layers(fs, codex_home.as_path(), overrides, loaded_managed.clone())
             .await?;
-    let mut trust_context = project_trust_context(
+    let trust_context = project_trust_context(
         fs,
         &discovery_config,
-        &trusted_broker_config,
         cwd,
         &project_root_markers,
         codex_home.as_path(),
         &user_file,
     )
     .await?;
-    let broker_requirements = requirements.clone().project(&[
-        vec!["features".to_string(), "network_proxy".to_string()],
-        vec!["features".to_string(), "credential_masking".to_string()],
-        vec![
-            "feature_requirements".to_string(),
-            "network_proxy".to_string(),
-        ],
-        vec![
-            "feature_requirements".to_string(),
-            "credential_masking".to_string(),
-        ],
-        // Keep the tables intact so discovery validates the same declarations as startup.
-        vec!["experimental_network".to_string()],
-        vec!["network_proxy".to_string()],
-        vec!["permissions".to_string(), "network".to_string()],
-    ]);
-    let effective_requirements =
-        compose_requirements(broker_requirements.layers.into_iter().map(|layer| {
-            RequirementsLayerEntry::from_toml_value(layer.source, layer.toml)
-                .with_base_dir(layer.base_dir)
-        }))?
-        .unwrap_or_default();
-    apply_credential_broker_requirements(
-        &mut trust_context,
-        &ConfigRequirements::try_from(effective_requirements)?,
-        &trusted_broker_config,
-    );
     let project_layers = discover_project_layers(
         fs,
         cwd,

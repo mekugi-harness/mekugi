@@ -241,29 +241,7 @@ impl ConfigDocument {
                 );
                 Ok(true)
             }
-            ConfigEdit::ClearPath { segments } => {
-                let preserves_broker_settings = is_structured_feature_path(segments)
-                    && segments
-                        .last()
-                        .is_some_and(|feature| feature == "network_proxy")
-                    && segments
-                        .iter()
-                        .try_fold(self.doc.as_item(), |item, segment| {
-                            item.as_table_like()?.get(segment)
-                        })
-                        .and_then(TomlItem::as_table_like)
-                        .is_some_and(|feature| {
-                            feature.contains_key("credential_broker")
-                                || feature.contains_key("credentials")
-                        });
-                if preserves_broker_settings {
-                    let mut enabled_segments = segments.clone();
-                    enabled_segments.push("enabled".to_string());
-                    Ok(self.insert(&enabled_segments, value(false)))
-                } else {
-                    Ok(self.clear_owned(segments))
-                }
-            }
+            ConfigEdit::ClearPath { segments } => Ok(self.clear_owned(segments)),
             ConfigEdit::SetProjectTrustLevel { path, level } => {
                 // Delegate to the existing, tested logic in config.rs to
                 // ensure tables are explicit and migration is preserved.

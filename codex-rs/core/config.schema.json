@@ -690,12 +690,6 @@
           "default": null,
           "description": "Optional feature toggles scoped to this profile.",
           "properties": {
-            "agent_message_board": {
-              "type": "boolean"
-            },
-            "agent_message_board_mcp": {
-              "type": "boolean"
-            },
             "analytics_plan_history": {
               "type": "boolean"
             },
@@ -916,9 +910,6 @@
             "gcp_setup_wizard": {
               "type": "boolean"
             },
-            "goals": {
-              "type": "boolean"
-            },
             "guardian_approval": {
               "type": "boolean"
             },
@@ -960,9 +951,6 @@
             },
             "guardianv2_decisions_comparison": {
               "type": "boolean"
-            },
-            "guardianv3": {
-              "$ref": "#/definitions/FeatureToml_for_GuardianV3ConfigToml"
             },
             "hooks": {
               "type": "boolean"
@@ -1183,9 +1171,6 @@
             "retain_client_developer_messages": {
               "type": "boolean"
             },
-            "retain_client_tool_outputs": {
-              "type": "boolean"
-            },
             "rollout_budget": {
               "$ref": "#/definitions/FeatureToml_for_RolloutBudgetConfigToml"
             },
@@ -1194,9 +1179,6 @@
             },
             "runtime_agent_instances": {
               "$ref": "#/definitions/FeatureToml_for_RuntimeAgentInstancesConfigToml"
-            },
-            "runtime_metrics": {
-              "type": "boolean"
             },
             "safe_image_decoder": {
               "type": "boolean"
@@ -1696,16 +1678,6 @@
         },
         {
           "$ref": "#/definitions/GuardianV2ConfigToml"
-        }
-      ]
-    },
-    "FeatureToml_for_GuardianV3ConfigToml": {
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/definitions/GuardianV3ConfigToml"
         }
       ]
     },
@@ -2266,58 +2238,6 @@
         "reasoning"
       ],
       "type": "string"
-    },
-    "GuardianV3ConfigToml": {
-      "additionalProperties": false,
-      "description": "User-configurable settings for Guardian V3.",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "housekeeper": {
-          "$ref": "#/definitions/GuardianV3HousekeeperConfigToml"
-        },
-        "max_instruction_tokens": {
-          "description": "Maximum estimated tokens per custom routing or retrieval prompt. Unset means uncapped. Ignored in project config.",
-          "format": "uint",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "message_board_in_memory": {
-          "description": "Keep each fresh root's Guardian board in memory until the runtime closes. Defaults to false.",
-          "type": "boolean"
-        },
-        "reviewer": {
-          "$ref": "#/definitions/GuardianV3ReviewerConfigToml"
-        }
-      },
-      "type": "object"
-    },
-    "GuardianV3HousekeeperConfigToml": {
-      "additionalProperties": false,
-      "properties": {
-        "batch_timeout_ms": {
-          "description": "Time budget for routing one batch, in milliseconds. Defaults to 90,000.",
-          "format": "uint32",
-          "minimum": 1.0,
-          "type": "integer"
-        },
-        "routing_instructions": {
-          "description": "Guidance for grouping originals into channels and describing their topics. Ignored in project config.",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "GuardianV3ReviewerConfigToml": {
-      "additionalProperties": false,
-      "properties": {
-        "retrieval_instructions": {
-          "description": "Guidance for searching the Guardian board and managing channel subscriptions. Ignored in project config.",
-          "type": "string"
-        }
-      },
-      "type": "object"
     },
     "History": {
       "additionalProperties": false,
@@ -3310,18 +3230,6 @@
           "minimum": 0.0,
           "type": "integer"
         },
-        "message_board_in_memory": {
-          "description": "Keep the message board in memory for a training session, including ephemeral sessions.",
-          "type": "boolean"
-        },
-        "message_board_remote": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/RemoteMessageBoardConfigToml"
-            }
-          ],
-          "description": "Use a session-scoped remote board instead of local storage."
-        },
         "min_wait_timeout_ms": {
           "format": "int64",
           "maximum": 3600000.0,
@@ -4039,27 +3947,6 @@
           "type": "string"
         }
       ]
-    },
-    "RemoteMessageBoardConfigToml": {
-      "additionalProperties": false,
-      "description": "Connection settings for a remote message board.",
-      "properties": {
-        "bearer_token": {
-          "description": "Board credential supplied directly by a runtime config override.",
-          "type": "string"
-        },
-        "bearer_token_env_var": {
-          "description": "Read the credential from this environment variable instead of bearer_token.",
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "url"
-      ],
-      "type": "object"
     },
     "ResponseProcessMode": {
       "oneOf": [
@@ -7398,12 +7285,6 @@
       "default": null,
       "description": "Centralized feature flags (new). Prefer this over individual toggles.",
       "properties": {
-        "agent_message_board": {
-          "type": "boolean"
-        },
-        "agent_message_board_mcp": {
-          "type": "boolean"
-        },
         "analytics_plan_history": {
           "type": "boolean"
         },
@@ -7624,9 +7505,6 @@
         "gcp_setup_wizard": {
           "type": "boolean"
         },
-        "goals": {
-          "type": "boolean"
-        },
         "guardian_approval": {
           "type": "boolean"
         },
@@ -7668,9 +7546,6 @@
         },
         "guardianv2_decisions_comparison": {
           "type": "boolean"
-        },
-        "guardianv3": {
-          "$ref": "#/definitions/FeatureToml_for_GuardianV3ConfigToml"
         },
         "hooks": {
           "type": "boolean"
@@ -7891,9 +7766,6 @@
         "retain_client_developer_messages": {
           "type": "boolean"
         },
-        "retain_client_tool_outputs": {
-          "type": "boolean"
-        },
         "rollout_budget": {
           "$ref": "#/definitions/FeatureToml_for_RolloutBudgetConfigToml"
         },
@@ -7902,9 +7774,6 @@
         },
         "runtime_agent_instances": {
           "$ref": "#/definitions/FeatureToml_for_RuntimeAgentInstancesConfigToml"
-        },
-        "runtime_metrics": {
-          "type": "boolean"
         },
         "safe_image_decoder": {
           "type": "boolean"

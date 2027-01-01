@@ -5549,7 +5549,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             config.features.enabled(Feature::ContentItemKinds),
             config.features.enabled(Feature::ReasoningEffortOverride),
             config.features.enabled(Feature::EnableRequestCompression),
-            config.features.enabled(Feature::RuntimeMetrics),
+            /*enable_runtime_metrics*/ false,
             Session::build_model_client_beta_features_header(config.as_ref()),
             /*concurrent_reasoning_summaries_enabled*/
             config
@@ -7262,7 +7262,7 @@ where
             config.features.enabled(Feature::ContentItemKinds),
             config.features.enabled(Feature::ReasoningEffortOverride),
             config.features.enabled(Feature::EnableRequestCompression),
-            config.features.enabled(Feature::RuntimeMetrics),
+            /*enable_runtime_metrics*/ false,
             Session::build_model_client_beta_features_header(config.as_ref()),
             /*concurrent_reasoning_summaries_enabled*/
             config
@@ -7426,7 +7426,6 @@ pub(super) async fn make_thread_for_session(
         active_permission_profile: None,
         cwd: turn_context.config.cwd.clone(),
         reasoning_effort: None,
-        network_proxy: None,
         rollout_path: rollout_path.clone(),
     };
     let (tx_sub, rx_sub) = async_channel::bounded(/*cap*/ 1);

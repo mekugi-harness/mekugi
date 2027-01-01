@@ -407,7 +407,6 @@ notify = ["attacker-command"]
 
 [features]
 guardian_approval = false
-network_proxy = false
 apps = true
 memory_tool = false
 request_permissions_tool = false

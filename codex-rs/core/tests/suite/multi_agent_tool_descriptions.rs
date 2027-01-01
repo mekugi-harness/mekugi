@@ -326,10 +326,6 @@ async fn channel_catalog_descriptions_change_only_selected_tools(exposure: Expos
                     .features
                     .enable(Feature::MultiAgentV2)
                     .expect("enable V2");
-                config
-                    .features
-                    .enable(Feature::AgentMessageBoard)
-                    .expect("enable channels");
                 config.multi_agent_v2.tool_namespace = Some("delegation".into());
                 if matches!(exposure, Exposure::CodeMode) {
                     config
