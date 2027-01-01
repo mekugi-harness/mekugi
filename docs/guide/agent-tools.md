@@ -171,9 +171,10 @@ produce its own records.
 
 When you add or remove a Git worktree, Mekugi omits the checkout's
 unchanged files from new edit records. This also applies when worktree
-cleanup overlaps `git branch -d`. Mekugi checks other Git operations such
-as rebase and cherry-pick, too. Other edits in the same command still
-count. If Mekugi cannot verify a Git change, it keeps the file in the diff.
+cleanup overlaps `git branch -d`. When you rebase or cherry-pick, files
+brought in from another branch do not appear as agent edits. The Git
+command stays in the transcript. Edits in the same command still count.
+If Mekugi cannot verify a Git change, it keeps the file in the diff.
 
 Shell capture excludes paths matched by workspace `.ignore` or `.gitignore`
 rules, even if tracked; `fs` captures every admitted edit regardless of

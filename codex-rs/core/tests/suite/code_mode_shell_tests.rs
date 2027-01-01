@@ -1118,14 +1118,54 @@ async fn branch_cleanup_keeps_only_residual_edits(flag: &str) -> Result<()> {
         "export HOME=\"$PWD\" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; \
          sh cleanup && git -C ~ branch {flag} fix/task"
     );
+    assert_shell_edit(&server, &test, &cmd, "tracked").await?;
+    assert!(!root.join(".worktrees/task").exists());
+    Ok(())
+}
+
+#[test_case("git rebase upstream"; "plain")]
+#[test_case(r#"GIT_EDITOR=true git rebase "$base""#; "editor_and_variable")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rebase_integration_keeps_only_agent_edits(command: &str) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[]).build(&server).await?;
+    let root = test.cwd_path().canonicalize()?;
+    fixture_git(&root, &["init", "-b", "upstream"])?;
+    fixture_git(&root, &["config", "user.name", "Fixture"])?;
+    fixture_git(&root, &["config", "user.email", "test@example.invalid"])?;
+    fixture_git(&root, &["commit", "--allow-empty", "-m", "base"])?;
+    fixture_git(&root, &["branch", "topic"])?;
+    fs::write(root.join("incoming"), "upstream\n")?;
+    fixture_git(&root, &["add", "incoming"])?;
+    fixture_git(&root, &["commit", "-m", "upstream"])?;
+    fixture_git(&root, &["switch", "topic"])?;
+    fs::write(root.join("local"), "topic\n")?;
+    fixture_git(&root, &["add", "local"])?;
+    fixture_git(&root, &["commit", "-m", "topic"])?;
+
+    let cmd = format!(
+        "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; \
+         base=upstream; {command} && echo authored > local"
+    );
+    assert_shell_edit(&server, &test, &cmd, "local").await?;
+    assert_eq!(fs::read(root.join("incoming"))?, b"upstream\n");
+    assert_eq!(fs::read(root.join("local"))?, b"authored\n");
+    Ok(())
+}
+
+async fn assert_shell_edit(
+    server: &MockServer,
+    test: &TestCodex,
+    cmd: &str,
+    path: &str,
+) -> Result<()> {
     let mock = mount_code_mode_turn(
-        &server,
+        server,
         &format!("text(await tools.exec_command({}));", json!(cmd)),
     )
     .await;
-    test.submit_turn("Clean up the task branch.").await?;
+    test.submit_turn("Run the Git operation.").await?;
     let output = custom_tool_output_items(&mock.single_request(), "call-1");
-    assert!(!root.join(".worktrees/task").exists(), "{output:?}");
     let dir = codex_protocol::shell_environment::change_history_path(
         test.codex_home_path(),
         test.session_configured.session_id,
@@ -1134,7 +1174,7 @@ async fn branch_cleanup_keeps_only_residual_edits(flag: &str) -> Result<()> {
     assert_eq!(entries.len(), 1, "{output:?}");
     assert_eq!(entries[0].exit_code, Some(0), "{output:?}");
     assert!(!entries[0].has_incomplete_coverage);
-    assert_eq!(entries[0].file_paths, ["tracked"]);
+    assert_eq!(entries[0].file_paths, [path]);
     Ok(())
 }
 

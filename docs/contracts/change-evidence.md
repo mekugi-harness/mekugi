@@ -291,6 +291,12 @@ as well. Branch deletion alone explains no file changes. Keep residual
 writes, including changes in the very same checkout and shell invocation.
 Never exclude a directory by name or suppress an entire shell script.
 
+A literal rebase subcommand still selects HEAD checks when an editor is
+set inline or the revision comes from a variable. For example, after
+`GIT_EDITOR=true git rebase "$base" && echo note > local`, keep the edit
+to `local` but omit files that exactly match the rebase. Do not guess a
+subcommand from a variable or skip unknown arguments to reach one.
+
 For standalone restores, clean and stash operations without HEAD movement,
 check the relevant index or stash instead. If metadata is unavailable or
 does not explain a change, retain the shell evidence. Apply this before
