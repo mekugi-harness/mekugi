@@ -1,9 +1,7 @@
 //! Public tool contracts and their conversion to native turn calls.
 //! The gateway publishes these schemas, not a separate Python catalog.
 
-use codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS;
 use codex_code_mode::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
-use codex_code_mode::DEFAULT_WAIT_YIELD_TIME_MS;
 use codex_code_mode::PUBLIC_TOOL_NAME;
 use codex_code_mode::ToolCatalogFormat;
 use codex_code_mode::WAIT_TOOL_NAME;
@@ -31,7 +29,7 @@ const INVALID_TICKET: &str = "Requires a live Mekugi turn with workspace context
 struct Exec {
     /// Raw JavaScript with the current turn's receipt pragma on line one.
     code: String,
-    /// Milliseconds before yielding (default 10000, capped at 20000).
+    /// Milliseconds before yielding (default 20000, capped at 20000).
     yield_time_ms: Option<u64>,
     /// Output token budget (default 10000).
     #[schemars(range(min = 100, max = 100000))]
@@ -45,7 +43,7 @@ struct Wait {
     ticket: String,
     /// Full cell ID from the most recent yield, not a shell session ID.
     cell_id: String,
-    /// Milliseconds before yielding (default 10000, capped at 20000).
+    /// Milliseconds before yielding (default 20000, capped at 20000).
     yield_time_ms: Option<u64>,
     /// Output token budget (default 10000).
     #[schemars(range(min = 100, max = 100000))]
@@ -93,7 +91,7 @@ pub(super) fn parse(
                 source
                     .yield_time_ms
                     .or(args.yield_time_ms)
-                    .unwrap_or(DEFAULT_EXEC_YIELD_TIME_MS)
+                    .unwrap_or(MAX_YIELD_MS)
                     .min(MAX_YIELD_MS),
             );
             source.max_output_tokens =
@@ -117,10 +115,7 @@ pub(super) fn parse(
                 Call::Wait {
                     request,
                     cell_id,
-                    yield_time_ms: args
-                        .yield_time_ms
-                        .unwrap_or(DEFAULT_WAIT_YIELD_TIME_MS)
-                        .min(MAX_YIELD_MS),
+                    yield_time_ms: args.yield_time_ms.unwrap_or(MAX_YIELD_MS).min(MAX_YIELD_MS),
                     max_tokens: Some(budget(args.max_output_tokens)?),
                     terminate: args.terminate,
                 },
@@ -166,7 +161,7 @@ pub(super) fn specs() -> Value {
     ];
     let definitions =
         collect_code_mode_tool_definitions(&nested, None, ToolCatalogFormat::Structured);
-    let exec = contract::build_mcp_exec_tool_description(&definitions, DEFAULT_EXEC_YIELD_TIME_MS);
+    let exec = contract::build_mcp_exec_tool_description(&definitions, MAX_YIELD_MS);
     let ToolSpec::Function(wait) = contract::wait_tool_spec() else {
         unreachable!()
     };
