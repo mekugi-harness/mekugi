@@ -5,8 +5,9 @@
 - Present host operations, tool invocations, agent traffic, and captured edits clearly without
   altering stock tool inputs, results, batch/parallel execution, or model context.
 - Show each working agent's latest reasoning summary title in the roster. Agent interactions,
-  context resets, retries and a silent model temporarily replace it. Without a title, show the
-  current action, identifying supported tools while their input is still streaming.
+  command waits that name the command, context resets, retries and a silent model temporarily
+  replace it. Without a title, show the current action, identifying supported tools while their
+  input is still streaming.
 - Show accurate sender/recipient direction for agent traffic; hide internal Mekugi bookkeeping
   without losing inseparable ordinary command output; never duplicate an earlier reply on
   interruption.

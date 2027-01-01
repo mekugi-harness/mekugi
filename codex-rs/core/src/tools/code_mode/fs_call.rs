@@ -80,6 +80,7 @@ pub(super) async fn execute(
             EventMsg::LiveActivity(LiveActivityEvent::Started {
                 activity_id: call_id.clone(),
                 kind: activity_kind,
+                commands: Vec::new(),
             }),
         )
         .await;

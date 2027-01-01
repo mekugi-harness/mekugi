@@ -3,6 +3,7 @@
 use crate::live_items::LiveItems;
 use crate::outgoing_message::OutgoingMessageSender;
 use crate::reasoning_title::ReasoningTitle;
+use crate::reasoning_title::bound_label;
 use crate::thread_status::ThreadWatchManager;
 use codex_app_server_protocol::CommandDisplay;
 use codex_app_server_protocol::CommandStepDetail;
@@ -25,6 +26,8 @@ const MAX_CODE_MODE_SCAN_BYTES: usize = 16 * 1024;
 struct ActiveLiveActivity {
     id: String,
     kind: LiveActivityKind,
+    /// Names the command a wait is blocked on.
+    wait_label: Option<String>,
 }
 
 #[derive(Default)]
@@ -50,10 +53,20 @@ struct ActivityState {
 impl ActivityState {
     fn work_wait(&self) -> Option<ThreadActiveFlag> {
         match self.live_activities.last().map(|activity| activity.kind) {
-            Some(LiveActivityKind::CommandWait) => Some(ThreadActiveFlag::WaitingOnCommand),
+            Some(LiveActivityKind::CommandWait | LiveActivityKind::ForegroundCommand) => {
+                Some(ThreadActiveFlag::WaitingOnCommand)
+            }
             Some(LiveActivityKind::FsRead | LiveActivityKind::FsEdit) => None,
             None if self.waiting_for_retry => Some(ThreadActiveFlag::WaitingOnRetry),
             None => None,
+        }
+    }
+
+    /// A new thought means the model moved on, as when steering detaches a cell
+    /// from its command. Open waits then no longer describe the agent.
+    fn note_thought(&mut self) {
+        for activity in &mut self.live_activities {
+            activity.wait_label = None;
         }
     }
 }
@@ -117,8 +130,10 @@ impl FamilyActivity {
                         state.draft = None;
                     }
                     match &n.item.payload {
-                        ThreadItemPayload::Reasoning { id, summary, .. } => {
-                            state.reasoning.complete(id, summary);
+                        ThreadItemPayload::Reasoning { id, summary, .. }
+                            if state.reasoning.complete(id, summary) =>
+                        {
+                            state.note_thought();
                         }
                         ThreadItemPayload::UserMessage { .. } => {
                             state.reasoning = ReasoningTitle::default();
@@ -131,6 +146,7 @@ impl FamilyActivity {
                     if !state.reasoning.append(&n.item_id, n.summary_index, "") {
                         return;
                     }
+                    state.note_thought();
                     (self.resolve_activity(&state, live_items), false)
                 }
                 ServerNotification::ReasoningSummaryTextDelta(n) => {
@@ -140,6 +156,7 @@ impl FamilyActivity {
                     {
                         return;
                     }
+                    state.note_thought();
                     (self.resolve_activity(&state, live_items), false)
                 }
                 ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => {
@@ -208,10 +225,15 @@ impl FamilyActivity {
                 LiveActivityEvent::RetryWait { waiting } => state.waiting_for_retry = *waiting,
                 LiveActivityEvent::ResponseWaitStarted => state.waiting_for_response = true,
                 LiveActivityEvent::ResponseWaitEnded => state.waiting_for_response = false,
-                LiveActivityEvent::Started { activity_id, kind } => {
+                LiveActivityEvent::Started {
+                    activity_id,
+                    kind,
+                    commands,
+                } => {
                     state.live_activities.push(ActiveLiveActivity {
                         id: activity_id.clone(),
                         kind: *kind,
+                        wait_label: command_wait_label(commands),
                     });
                 }
                 LiveActivityEvent::Completed { activity_id } => {
@@ -242,16 +264,23 @@ impl FamilyActivity {
         self.emit(next, outgoing).await;
     }
 
-    /// Waits on agents, retries and a silent model describe the thread better
-    /// than its last thought. Otherwise the reasoning title says what the agent
-    /// is doing, and generic operation labels only fill in without one.
+    /// Waits on agents, named commands, retries and a silent model describe the
+    /// thread better than its last thought. Otherwise the reasoning title says
+    /// what the agent is doing, and generic operation labels only fill in
+    /// without one.
     fn resolve_activity(
         &self,
         state: &ActivityState,
         live_items: Option<&LiveItems>,
     ) -> Option<String> {
         let operation = if let Some(active) = state.live_activities.last() {
-            Some(Action::generic(live_activity_action(active.kind)))
+            Some(match &active.wait_label {
+                Some(label) => Action {
+                    label: label.clone(),
+                    outranks_reasoning: true,
+                },
+                None => Action::generic(live_activity_action(active.kind)),
+            })
         } else if let Some(draft) = &state.draft {
             Some(Action::generic(if draft.preview {
                 "Preparing edits"
@@ -310,10 +339,44 @@ impl FamilyActivity {
 
 fn live_activity_action(kind: LiveActivityKind) -> &'static str {
     match kind {
-        LiveActivityKind::CommandWait => "Waiting for a command",
+        LiveActivityKind::CommandWait | LiveActivityKind::ForegroundCommand => {
+            "Waiting for a command"
+        }
         LiveActivityKind::FsRead => "Reading files",
         LiveActivityKind::FsEdit => "Editing files",
     }
+}
+
+/// Family members see this label, so secrets are redacted and only the start of
+/// the script is shown. Leading setup such as `cd` does not identify a command.
+fn command_wait_label(commands: &[String]) -> Option<String> {
+    let (first, rest) = commands.split_first()?;
+    let script = codex_secrets::redact_secrets(first.clone());
+    let steps = codex_shell_command::bash::display_steps(&script);
+    let start = steps
+        .and_then(|(steps, _)| {
+            let step = steps.into_iter().find(|step| {
+                !matches!(
+                    step.split_whitespace().next(),
+                    Some("cd" | "set" | "export" | "source" | ".")
+                )
+            })?;
+            // Steps are slices of the script.
+            Some(step.as_ptr() as usize - script.as_ptr() as usize)
+        })
+        .unwrap_or(0);
+    let mut lines = script[start..].trim().lines();
+    let mut command = lines.next()?.trim_end().to_owned();
+    if lines.next().is_some() {
+        command.push_str(" …");
+    }
+    let prefix = "Waiting for ";
+    let suffix = match rest.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let command = bound_label(&command, MAX_LABEL_BYTES - prefix.len() - suffix.len());
+    Some(format!("{prefix}{command}{suffix}"))
 }
 
 impl DraftActivity {

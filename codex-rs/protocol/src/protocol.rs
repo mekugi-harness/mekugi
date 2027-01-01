@@ -4520,7 +4520,10 @@ pub struct CodeModeInputDeltaEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveActivityKind {
+    /// An explicit wait on background commands.
     CommandWait,
+    /// A foreground command that has kept its caller waiting.
+    ForegroundCommand,
     FsRead,
     FsEdit,
 }
@@ -4536,6 +4539,9 @@ pub enum LiveActivityEvent {
     Started {
         activity_id: String,
         kind: LiveActivityKind,
+        /// Unredacted source of the commands still running when a wait starts.
+        #[serde(default)]
+        commands: Vec<String>,
     },
     Completed {
         activity_id: String,

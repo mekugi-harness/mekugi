@@ -820,6 +820,51 @@ fn assert_group_stopped(partial: &str) -> Result<()> {
 }
 
 #[tokio::test]
+async fn slow_foreground_command_reports_a_wait_until_it_ends() -> Result<()> {
+    use codex_protocol::protocol::LiveActivityEvent;
+    use codex_protocol::protocol::LiveActivityKind;
+
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[]).build(&server).await?;
+    let command = "while [ ! -f release ]; do sleep .01; done";
+    mount_code_mode_turn(
+        &server,
+        &format!(r#"await tools.exec_command({{cmd:"true"}}); await tools.exec_command({{cmd:"{command}"}});"#),
+    )
+    .await;
+    test.start_text_turn("run it").await?;
+    let started = wait_for_event(&test.codex, |ev| {
+        matches!(
+            ev,
+            EventMsg::LiveActivity(LiveActivityEvent::Started { .. })
+        )
+    })
+    .await;
+    let EventMsg::LiveActivity(LiveActivityEvent::Started {
+        activity_id,
+        kind,
+        commands,
+    }) = started
+    else {
+        unreachable!("filtered above")
+    };
+    assert_eq!(
+        (kind, commands),
+        (
+            LiveActivityKind::ForegroundCommand,
+            vec![command.to_owned()]
+        )
+    );
+    std::fs::write(test.cwd_path().join("release"), "")?;
+    wait_for_event(&test.codex, |ev| {
+        matches!(ev, EventMsg::LiveActivity(LiveActivityEvent::Completed { activity_id: id }) if *id == activity_id)
+    })
+    .await;
+    wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn user_steering_but_not_a_background_notice_wakes_a_quiet_job() -> Result<()> {
     use codex_protocol::protocol::LiveActivityEvent;
     use codex_protocol::protocol::LiveActivityKind;
@@ -841,8 +886,9 @@ text([r.wake_reason, r.waited_ms >= 30000, r.results.length, r.pending.length,
             ev,
             EventMsg::LiveActivity(LiveActivityEvent::Started {
                 kind: LiveActivityKind::CommandWait,
+                commands,
                 ..
-            })
+            }) if commands == &["printf waiting; sleep 60"]
         )
     })
     .await;

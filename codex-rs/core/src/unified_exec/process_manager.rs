@@ -46,6 +46,7 @@ use crate::unified_exec::MAX_UNIFIED_EXEC_PROCESSES;
 use crate::unified_exec::ProcessEntry;
 use crate::unified_exec::ProcessIdReservation;
 use crate::unified_exec::ProcessStore;
+use crate::unified_exec::SLOW_FOREGROUND;
 use crate::unified_exec::TerminalSession;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
@@ -67,6 +68,8 @@ use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus;
+use codex_protocol::protocol::LiveActivityEvent;
+use codex_protocol::protocol::LiveActivityKind;
 use codex_protocol::shell_environment::is_non_inheritable_env_var;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
 use codex_utils_path_uri::PathUri;
@@ -259,6 +262,43 @@ impl Drop for InitialExecCommandGuard {
         }
         self.collection_finished.cancel();
     }
+}
+
+/// Reports a foreground command as a live wait once it outlasts a quick call.
+/// `collect` must finish on cancellation so that a reported wait also ends.
+async fn report_slow_foreground<T>(
+    context: Option<&UnifiedExecContext>,
+    command: &str,
+    collect: impl Future<Output = T>,
+) -> T {
+    let Some(context) = context else {
+        return collect.await;
+    };
+    tokio::pin!(collect);
+    if let Ok(output) = tokio::time::timeout(SLOW_FOREGROUND, &mut collect).await {
+        return output;
+    }
+    let report = async |event| {
+        context
+            .session
+            .send_event(
+                context.step_context.turn.as_ref(),
+                EventMsg::LiveActivity(event),
+            )
+            .await;
+    };
+    report(LiveActivityEvent::Started {
+        activity_id: context.call_id.clone(),
+        kind: LiveActivityKind::ForegroundCommand,
+        commands: vec![command.to_owned()],
+    })
+    .await;
+    let output = collect.await;
+    report(LiveActivityEvent::Completed {
+        activity_id: context.call_id.clone(),
+    })
+    .await;
+    output
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -686,18 +726,23 @@ impl UnifiedExecProcessManager {
                 .await
             }
         };
-        let mut collected_output = tokio::select! {
-            biased;
-            _ = request.cancellation.cancelled() => {
-                if process_stored && resumable {
-                    // The watcher now owns terminal publication. Dropping the initial
-                    // guard stops only this still-foreground command, not an earlier handoff.
-                    return Err(UnifiedExecError::process_failed("command cancelled".into()));
-                }
-                // Do not wait on another tool's approval to persist an interrupted command.
-                HeadTailBuffer::default()
+        let collected = report_slow_foreground(context, request.hook_command, async {
+            tokio::select! {
+                biased;
+                _ = request.cancellation.cancelled() => None,
+                output = collect => Some(output),
             }
-            output = collect => output,
+        })
+        .await;
+        let mut collected_output = match collected {
+            Some(output) => output,
+            // The watcher now owns terminal publication. Dropping the initial
+            // guard stops only this still-foreground command, not an earlier handoff.
+            None if process_stored && resumable => {
+                return Err(UnifiedExecError::process_failed("command cancelled".into()));
+            }
+            // Do not wait on another tool's approval to persist an interrupted command.
+            None => HeadTailBuffer::default(),
         };
         let wall_time = Instant::now().saturating_duration_since(start);
         if !process_stored && context.is_some() {
@@ -1515,36 +1560,57 @@ impl UnifiedExecProcessManager {
         steer: &CancellationToken,
     ) -> Result<super::ClaimedOutput<codex_tools::JsonToolOutput>, UnifiedExecError> {
         let started = Instant::now();
-        let selected = {
-            let store = self.process_store.lock().await;
-            match selection {
-                super::CommandSelection::Cell(cell_id) => {
-                    let mut selected: Vec<_> = store
-                        .processes
-                        .values()
-                        .filter(|entry| {
-                            entry.process.background.load(Ordering::Acquire)
-                                && entry.process.delivery.uncollected_in(cell_id)
-                        })
-                        .map(TerminalSession::from)
-                        .collect();
-                    selected.sort_by_key(|t| (t.process.started_at, t.process_id));
-                    selected
-                }
-                super::CommandSelection::Ids(ids) => ids
-                    .iter()
-                    .map(|&process_id| {
-                        let entry = store
-                            .processes
-                            .get(&process_id)
-                            .filter(|entry| entry.process.background.load(Ordering::Acquire))
-                            .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
-                        Ok(TerminalSession::from(entry))
-                    })
-                    .collect::<Result<Vec<_>, UnifiedExecError>>()?,
-            }
-        };
+        let selected = self.select_commands(selection).await?;
         Ok(super::command_wait::observe(selected, max_tokens, steer, started).await)
+    }
+
+    /// Source of the selected commands that are still running. An invalid
+    /// selection names nothing; the wait itself reports the error.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn waited_commands(
+        &self,
+        selection: super::CommandSelection<'_>,
+    ) -> Vec<String> {
+        self.select_commands(selection)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|terminal| !terminal.process.has_exited())
+            .map(|terminal| terminal.hook_command)
+            .collect()
+    }
+
+    async fn select_commands(
+        &self,
+        selection: super::CommandSelection<'_>,
+    ) -> Result<Vec<TerminalSession>, UnifiedExecError> {
+        let store = self.process_store.lock().await;
+        match selection {
+            super::CommandSelection::Cell(cell_id) => {
+                let mut selected: Vec<_> = store
+                    .processes
+                    .values()
+                    .filter(|entry| {
+                        entry.process.background.load(Ordering::Acquire)
+                            && entry.process.delivery.uncollected_in(cell_id)
+                    })
+                    .map(TerminalSession::from)
+                    .collect();
+                selected.sort_by_key(|t| (t.process.started_at, t.process_id));
+                Ok(selected)
+            }
+            super::CommandSelection::Ids(ids) => ids
+                .iter()
+                .map(|&process_id| {
+                    let entry = store
+                        .processes
+                        .get(&process_id)
+                        .filter(|entry| entry.process.background.load(Ordering::Acquire))
+                        .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
+                    Ok(TerminalSession::from(entry))
+                })
+                .collect(),
+        }
     }
 
     pub(crate) async fn process_count(&self) -> usize {

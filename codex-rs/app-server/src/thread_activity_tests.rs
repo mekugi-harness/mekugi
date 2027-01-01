@@ -4,6 +4,34 @@ use codex_app_server_protocol::command_display;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn command_waits_name_the_blocking_command() {
+    let label = |commands: &[&str]| {
+        let commands: Vec<String> = commands.iter().map(|c| (*c).to_owned()).collect();
+        command_wait_label(&commands)
+    };
+    for (commands, expected) in [
+        (&["cargo test"][..], "Waiting for cargo test"),
+        (
+            &["cd app && cargo build && cargo test | tail -5"],
+            "Waiting for cargo build && cargo test | tail -5",
+        ),
+        (&["set -e\n# check\njust test"], "Waiting for just test"),
+        (&["cargo fmt\ncargo test"], "Waiting for cargo fmt …"),
+        (&["sleep 60", "b", "c"], "Waiting for sleep 60 and 2 more"),
+        (
+            &["API_KEY=abcdefghijklmnop deploy"],
+            "Waiting for API_KEY=[REDACTED_SECRET] deploy",
+        ),
+    ] {
+        assert_eq!(label(commands).as_deref(), Some(expected));
+    }
+    assert_eq!(label(&[]), None);
+    assert_eq!(label(&[" "]), None);
+    let long = label(&[&"é".repeat(200), "b"]).expect("label");
+    assert!(long.len() <= MAX_LABEL_BYTES && long.ends_with("… and 1 more"));
+}
+
+#[test]
 fn command_labels_keep_classification_and_read_count_only() {
     for (script, label) in [
         ("cat private.txt", "Reading 1 file"),
@@ -182,6 +210,12 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     let live = |id: &str, kind| LiveActivityEvent::Started {
         activity_id: id.into(),
         kind,
+        commands: vec![],
+    };
+    let waiting_on = |id: &str, kind, command: &str| LiveActivityEvent::Started {
+        activity_id: id.into(),
+        kind,
+        commands: vec![command.into()],
     };
     let done = |id: &str| LiveActivityEvent::Completed {
         activity_id: id.into(),
@@ -365,7 +399,7 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     check(None).await?;
 
     // A reasoning title replaces generic labels and stays between events, but
-    // never hides an agent wait or a silent model.
+    // never hides an agent wait, a named command wait or a silent model.
     let summary_delta = |delta: &str| {
         ServerNotification::ReasoningSummaryTextDelta(
             codex_app_server_protocol::ReasoningSummaryTextDeltaNotification {
@@ -398,14 +432,30 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
         (live("wait-2", CommandWait), tracing),
         (done("wait-2"), tracing),
         (
+            waiting_on("wait-3", CommandWait, "cargo test"),
+            Some("Waiting for cargo test"),
+        ),
+        (done("wait-3"), tracing),
+        (
             LiveActivityEvent::ResponseWaitStarted,
             Some("Waiting for model response"),
         ),
         (LiveActivityEvent::ResponseWaitEnded, tracing),
+        (
+            waiting_on("cmd-4", ForegroundCommand, "just build"),
+            Some("Waiting for just build"),
+        ),
     ] {
         sender.publish_live_activity(&event).await;
         check(expected).await?;
     }
+    // A thought after the wait began means the model moved on.
+    sender
+        .send_server_notification(summary_delta("\n\n**Fixing the build**"))
+        .await;
+    check(Some("Fixing the build")).await?;
+    sender.publish_live_activity(&done("cmd-4")).await;
+    check(Some("Fixing the build")).await?;
     sender
         .send_server_notification(complete(ThreadItemPayload::Reasoning {
             id: "r-3".into(),
