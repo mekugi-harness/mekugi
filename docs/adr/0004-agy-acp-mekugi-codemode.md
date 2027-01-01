@@ -30,12 +30,14 @@ external service dependencies:
   bound to `127.0.0.1:0` with a random per-process bearer token and stdin-EOF
   parent-death cleanup. That helper runs Mekugi's own sibling
   `codex-code-mode-host`, serves Streamable HTTP MCP (`exec`, `wait`,
-  `title`, `schedule_wakeup`) with `cd(path)` inside `exec` and nested
+  `title`) with `cd(path)` inside `exec` and nested
   `tools.request_user_input_async`, `tools.send_message_to_user_async`,
-  native `fs`, `utils`, `tools.exec_command`, `tools.wait_command`, and
+  native `fs`, `utils`, `tools.exec_command`, `tools.wait_for`, and
   `ui`, and stores frozen views inside execution receipts. The ACP
   adapter uses native unified exec with one process store per MCP
-  session. The local launcher supplies the cell cwd and session log
+  session. [Wait semantics](0007-native-waits.md) match the native
+  shell. The result header carries reminders to the connector.
+  The local launcher supplies the cell cwd and session log
   directory. Turn-only approvals, hooks and transcript notifications
   require a Codex turn and are not simulated by MCP.
 - **MCP configuration**: `acpbridge` starts agy with a `--gemini-dir`

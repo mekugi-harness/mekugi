@@ -242,7 +242,9 @@ impl FeatureHistory {
                     LiveActivityKind::FsRead => "fsReads",
                     LiveActivityKind::FsEdit => "fsEdits",
                     LiveActivityKind::CommandWait => "commandWaits",
-                    LiveActivityKind::ForegroundCommand => return None,
+                    LiveActivityKind::ForegroundCommand | LiveActivityKind::ReminderWait => {
+                        return None;
+                    }
                 };
                 self.count(&event.id, name, 1);
                 return None;

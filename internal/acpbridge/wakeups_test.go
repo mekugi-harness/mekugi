@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,35 +13,7 @@ import (
 	"time"
 )
 
-func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
-	future := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Millisecond)
-	wakeItem := &sessionItem{
-		ToolCallID: "tc-1",
-		Title:      "MCP Tool schedule_wakeup",
-		Status:     "completed",
-		RawInput:   jsontext.Value(`{"toolName":"schedule_wakeup","arguments":{"after":"10m","reason":"Check build"}}`),
-		RawOutput:  jsontext.Value(`{"text":"{\"id\":\"w1\",\"at\":\"` + future.Format(time.RFC3339Nano) + `\"}"}`),
-	}
-	_, args := extractMcpToolCall(wakeItem)
-	w := extractScheduledWakeupEffect(wakeItem, args)
-	if w == nil {
-		t.Fatalf("expected scheduled wakeup effect")
-	}
-	if w.ID != "w1" || w.Reason != "Check build" || w.DueAtMs != future.UnixMilli() {
-		t.Fatalf("unexpected wakeup: %+v", w)
-	}
-
-	pastItem := &sessionItem{
-		ToolCallID: "tc-past",
-		Title:      "MCP Tool schedule_wakeup",
-		Status:     "completed",
-		RawInput:   jsontext.Value(`{"after":"10m"}`),
-		RawOutput:  jsontext.Value(`{"text":"{\"id\":\"w0\",\"at\":\"2020-01-01T00:00:00Z\"}"}`),
-	}
-	if extractScheduledWakeupEffect(pastItem, pastItem.RawInput) != nil {
-		t.Fatalf("past wakeup should be ignored")
-	}
-
+func TestExtractSwitchProjectEffect(t *testing.T) {
 	swItem := &sessionItem{
 		ToolCallID: "tc-2",
 		Title:      "MCP Tool switch_project",
@@ -49,6 +23,47 @@ func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
 	}
 	if got := extractSwitchProjectCwdEffect(swItem); got != "/tmp/other-proj" {
 		t.Fatalf("got cwd %q, want /tmp/other-proj", got)
+	}
+}
+
+func TestWaitForReminderSurvivesReceiptLookupFailure(t *testing.T) {
+	due := time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	b, err := New(Config{StateDir: t.TempDir(), FigureUpstreamURL: server.URL + "/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	key := sessionKey{agentID: "agy", sessionID: "session"}
+	header := `Reminders: [{"id":"w1","at":"` + due.Format(time.RFC3339Nano) + `","reason":"I'll check the build."}]` + "\nWall time: 0.1 seconds\nScript completed"
+	deliver := func(id, output string) {
+		encoded, err := json.Marshal(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.handleAgentNotification(key.agentID, "session/update", jsontext.Value(`{
+			"sessionId":"session","update":{"sessionUpdate":"tool_call_update",
+			"toolCallId":"`+id+`","status":"completed",
+			"rawInput":{"serverName":"mekugi-code-mode","toolName":"wait","arguments":{"cell_id":"cell"}},
+			"rawOutput":{"text":`+string(encoded)+`}}}`))
+	}
+	deliver("call", header)
+	b.mu.Lock()
+	got := b.wakeups[key]
+	delete(b.wakeups, key)
+	b.mu.Unlock()
+	if len(got) != 1 || got[0].ID != "w1" || got[0].DueAtMs != due.UnixMilli() || got[0].Reason != "I'll check the build." {
+		t.Fatalf("unexpected alarms: %+v", got)
+	}
+	deliver("call", header)
+	deliver("fake", "Wall time: 0.1 seconds\nScript completed\nOutput:\n"+header)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.wakeups[key]) != 0 {
+		t.Fatal("duplicate completion or printed text rescheduled the reminder")
 	}
 }
 

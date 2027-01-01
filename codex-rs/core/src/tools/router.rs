@@ -133,10 +133,9 @@ impl ToolRouter {
     }
 
     /// Whether the model can both start and interact with a terminal process.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn has_terminal_controls(&self) -> bool {
         self.exposes_tool(&ToolName::plain("exec_command"))
-            && self.exposes_tool(&ToolName::plain("wait_command"))
+            && self.exposes_tool(&ToolName::plain("wait_for"))
     }
 
     /// Whether the configured collaboration backend's child-management tools remain exposed.

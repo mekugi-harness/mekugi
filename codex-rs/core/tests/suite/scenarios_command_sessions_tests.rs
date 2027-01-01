@@ -96,7 +96,7 @@ text(result.output);"#
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    // submit_turn restores the configured model, including wait_command.
+    // submit_turn restores the configured model, including wait_for.
     test.submit_turn("Check the command after compaction with shell tools restored.")
         .await?;
     harness.write_file("release-command", "done").await?;
@@ -109,7 +109,7 @@ text(result.output);"#
 
     let drain = mount_sse_sequence(server, vec![
         sse(vec![ev_custom_tool_call("drain", "exec", &format!(
-            "const {{results:[result]}} = await tools.wait_command({{session_ids:[{id}]}}); text({{output: result.output, exit_code: result.exit_code}});"
+            "const {{results:[result]}} = await tools.wait_for({{session_ids:[{id}]}}); text({{output: result.output, exit_code: result.exit_code}});"
         )), ev_completed("drain")]),
         sse(vec![ev_completed("done")]),
     ]).await;

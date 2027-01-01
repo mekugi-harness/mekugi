@@ -4524,6 +4524,7 @@ pub enum LiveActivityKind {
     CommandWait,
     /// A foreground command that has kept its caller waiting.
     ForegroundCommand,
+    ReminderWait,
     FsRead,
     FsEdit,
 }
@@ -4542,6 +4543,8 @@ pub enum LiveActivityEvent {
         /// Unredacted source of the commands still running when a wait starts.
         #[serde(default)]
         commands: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     Completed {
         activity_id: String,

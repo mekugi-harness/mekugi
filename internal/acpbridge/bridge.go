@@ -1228,8 +1228,8 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		// Run external enrichment (Code Mode receipts via HTTP or agy settings.json)
 		// outside b.mu so slow I/O never stalls other sessions or clients.
 		if sideEffect != nil {
-			if sideEffect.scheduleWakeup != nil {
-				b.recordSessionWakeup(key, *sideEffect.scheduleWakeup)
+			for _, alarm := range sideEffect.reminders {
+				b.recordSessionWakeup(key, alarm)
 			}
 			if sideEffect.switchProjectCwd != "" {
 				b.recordSessionCwd(key, sideEffect.switchProjectCwd)

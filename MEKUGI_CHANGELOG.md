@@ -35,7 +35,7 @@ git diff rust-v0.173.0 HEAD
 - Samples without provider counts refresh the context estimate without
   adding to cumulative usage or reporting estimated throughput.
 - `--turn-bridge-listen` serves authenticated private Gemini tool specs
-  and forwards `exec`, `wait` and `schedule_wakeup` to a live native
+  and forwards `exec` and `wait` to a live native
   turn. The bridge alone accepts `receipt` in an `exec` pragma.
   Calls require workspace context, a current ticket and a request ID.
   Cell handles are valid only with the issuing ticket. Gemini can yield
@@ -74,11 +74,11 @@ git diff rust-v0.173.0 HEAD
   not require a separate Codex executable.
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
-  `schedule_wakeup`, `title`), with `--code-mode-mcp-max-yield-ms` to raise
+  `title`), with `--code-mode-mcp-max-yield-ms` to raise
   the per-call yield cap above the 120s default (up to 300s), `GET /mcp` SSE
   `roots/list` session-workdir tracking, and `POST /sessions/{id}/owner` plus
   `mcpSessionId` receipt metadata for out-of-band ACP session attribution.
-  Nested `exec_command` and `wait_command` pause the cell deadline.
+  Nested `exec_command` and `wait_for` pause the cell deadline.
   The configured yield cap bounds the initial foreground wait.
   Async questions, messages and `cd(path)` are nested in `exec`, alongside
   `fs`, `utils` and `ui`. The server uses its sibling `codex-code-mode-host`
@@ -198,16 +198,19 @@ git diff rust-v0.173.0 HEAD
   tools.
 - Code Mode omits the stock clock tool and its deferral flag. Automatic
   time reminders and deadlines are independent of tool availability.
-- The managed daemon adds `schedule_wakeup` to persistent root threads.
-  Only its description appears in `exec`; the signature is in `ALL_TOOLS`.
-  SQLite stores one-shot deadlines independently of shell sessions.
+- Native Code Mode uses `wait_for` for commands and one-shot reminders.
+  The managed daemon stores time-only reminders in SQLite for saved
+  main threads. A live waiter resumes in its original turn. Steering
+  interrupts the wait but preserves the independent reminder. Gemini
+  runs the same handler. Standalone MCP uses the same command observer
+  and returns time-only reminders in the cell result header.
   The daemon can restore the next thread up to 30 seconds ahead of time.
   Only a due alarm can request an idle-only turn with internal context,
   without adding a user message. The additive v2
   `thread/wakeups/changed` notification reports the next pending deadline
   per thread on connection and changes. Older clients can ignore it.
-  Task admission consumes the alarm once, not on turn completion.
-  Scheduling and automatic start produce retained function output items
+  Live delivery or task admission consumes the alarm once.
+  Scheduling and delivery produce retained function output items
   with the deadline or actual wake time and optional label.
 - Code Mode accepts `exec_command(cmd, options?)` and
   `view_image(path, options?)`. Thread titles, mid-turn messages and
@@ -221,13 +224,16 @@ git diff rust-v0.173.0 HEAD
   Shell results carry `status` and background handoffs add
   `handoff_reason`. Completion notices include reviewed output or a tail
   unless a wait accepted the result. A cancelled
-  caller does not suppress unattended output. `wait_command` waits for
+  caller does not suppress unattended output. `wait_for` waits for
   all uncollected sessions from this cell or all explicit `session_ids`,
   including retained results from earlier cells. Both native and ACP
-  reject `wait_mode`. Native waits return pending sessions on
-  silence, PTY output, user steering or a five-minute wake. Hook blocks
-  affect individual results. Shell observations yield the live cell
-  after at most 330 seconds without terminating commands.
+  reject `wait_mode`. Ordinary native waits return pending sessions on
+  a reviewed nonzero exit, silence, PTY output, user steering or a
+  five-minute wake. Hook blocks affect individual results. Ordinary
+  shell observations yield after 330 seconds without terminating
+  commands. With explicit IDs and a deadline, only completion, steering
+  or that deadline ends the wait.
+  No command timer outlives its wait.
   PTYs batch output without a native stdin tool. The shell signatures
   track the command and wait payloads and omit unsupported policy options.
   Both shell calls reject `yield_time_ms`.
@@ -236,7 +242,7 @@ git diff rust-v0.173.0 HEAD
   JavaScript shell results keep warnings out of `output`. Callers can check
   `truncated` before parsing and compare the approximate token counts
   `original_token_count` and `returned_token_count`.
-  Managed one-shot execution exposes no handles, waits or stdin.
+  Managed one-shot execution exposes no handles, command waits or stdin.
 - `thread/awayMode` shares live Away state across a session family and keeps
   the family available for client reconnects. Prompts stay pending, shell-guard
   deadlines pause, and async questions hold model continuation while Away. A
@@ -439,6 +445,8 @@ git diff rust-v0.173.0 HEAD
   adapted to Mekugi's tools, commentary, summary-free reset and native agent roles.
   Root Persistent turns honor catalog deadline guidance. Bundled Astra renews its
   24-hour deadline after 12 hours without changing execution or cancellation limits.
+  Persistent guidance explains renewal, uses shell `date` for time
+  checks and favors interruptible waits over recurring automation.
   Sol remains the bundled default. Provider catalogs still control availability.
 - The fork owns default model instructions even when capabilities come from a
   remote catalog; the bundled fallback prompt (`models-manager/prompt.md`) is
@@ -692,9 +700,10 @@ git diff rust-v0.173.0 HEAD
   once per complete title and held until the next title, a steering user
   message, or the turn ends.
   Generic action labels appear only without a title. Agent waits and
-  messages, command waits, context resets, retry notices and a silent model
-  replace it. Except for the command in a command wait, tool inputs,
-  outputs and reply text are never included.
+  messages, named waits, context resets, retry notices and a silent model
+  replace it. Waits show the redacted next action or, by default, the
+  command being awaited. Other tool inputs, outputs and reply text are
+  never included.
   Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.

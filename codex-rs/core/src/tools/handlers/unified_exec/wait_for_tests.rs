@@ -1,14 +1,21 @@
-use super::*;
+use crate::tools::handlers::unified_exec::WaitForArgs;
+use chrono::TimeDelta;
+use codex_tools::code_mode_mcp_contract::wait_deadline;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 #[test]
 fn wakeup_deadlines_require_one_future_instant() {
     let now = "2026-12-26T12:00:00Z".parse().unwrap();
     let deadline = |args| {
-        serde_json::from_value::<Alarm>(args)
-            .ok()?
-            .deadline(now)
-            .ok()
+        let alarm = serde_json::from_value::<WaitForArgs>(args).ok()?;
+        wait_deadline(
+            alarm.after.as_deref(),
+            alarm.at,
+            alarm.reason.as_deref(),
+            now,
+        )
+        .ok()
     };
     let due = now + TimeDelta::days(1);
     for delay in ["86400s", "1440m", "24h", "1d"] {

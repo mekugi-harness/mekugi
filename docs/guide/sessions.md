@@ -23,14 +23,22 @@ rewind a remote conversation.
 
 For a one-time follow-up, ask the agent to check back later. For example,
 “Check the SSD metrics again in 24 hours and compare them with today.”
-The agent can also schedule a check during a long wait. Finishing a
-background command early doesn't wake an idle conversation sooner.
-Wake-ups work in saved main conversations. You can close the UI.
-The managed daemon needs to be running to act on a wake-up. If it was
-offline, it checks overdue wake-ups at startup. The follow-up waits for
-the conversation to be idle and uses its existing permissions. Archiving
-the conversation cancels pending wake-ups. In the Web UI sidebar,
-a moon counts down to the next wake-up while the thread is idle.
+In saved main conversations, the agent can wait for the check without
+ending the turn. You can close the UI. Sending a message interrupts the
+wait, but the reminder still applies. If the original wait has ended or
+the daemon restarted, the daemon follows up when the conversation is idle
+using its existing permissions. It checks overdue reminders on startup.
+Archiving the conversation cancels pending reminders.
+
+When the agent waits for several commands, it can act on a failure
+without waiting for the rest. Other commands keep running. With an
+explicit deadline, the agent waits until all selected commands finish,
+you send a message or the deadline arrives. The deadline limits the
+wait, not the process. There is no later alarm. Unlike a reminder, a
+running shell does not survive daemon shutdown.
+
+In the Web UI sidebar,
+a moon counts down to the next wake-up while the thread is sleeping.
 “Due” means the scheduled time has arrived but the turn hasn't started.
 The composer shows “Sleeping until” with the local wake time. You can
 still send messages. The transcript records both the scheduled time

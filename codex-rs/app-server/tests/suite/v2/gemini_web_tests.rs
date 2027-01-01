@@ -158,7 +158,7 @@ async fn turn_bridge_resumes_nested_wait_and_schedules_once_on_the_owning_thread
     let runner = home.join("provider");
     write_executable(&runner, PROVIDER)?;
     std::fs::write(home.join("mode"), "72")?;
-    std::fs::write(home.join("suspend"), "4")?;
+    std::fs::write(home.join("suspend"), "5")?;
     std::fs::write(home.join("config.toml"), "approval_policy = 'never'\n")?;
     let socket = home.join("control/server.sock");
     std::fs::write(
@@ -239,7 +239,7 @@ async fn turn_bridge_resumes_nested_wait_and_schedules_once_on_the_owning_thread
     let run = exec(
         r#"const cmd = "until test -f release; do sleep 0.02; done; echo wait-released"
 const shell = await tools.exec_command({cmd,background:true})
-text(await tools.wait_command({session_ids:[shell.session_id]}))"#,
+text(await tools.wait_for({session_ids:[shell.session_id],after:"1h"}))"#,
     );
     let yielded: Reply = run
         .try_clone()
@@ -258,10 +258,7 @@ text(await tools.wait_command({session_ids:[shell.session_id]}))"#,
         yielded
     );
     let handle = yielded.yielded.context("expected an owned cell")?;
-    let alarm = post(
-        "schedule_wakeup",
-        json!({"ticket":ticket, "after":"1d","reason":"resume test"}),
-    );
+    let alarm = exec(r#"text(await tools.wait_for({after:"1d", reason:"I'll resume the test."}))"#);
     let receipt: Reply = alarm
         .try_clone()
         .unwrap()
@@ -270,10 +267,7 @@ text(await tools.wait_command({session_ids:[shell.session_id]}))"#,
         .error_for_status()?
         .json()
         .await?;
-    assert!(
-        receipt.success && receipt.text.contains("\"id\""),
-        "{receipt:?}"
-    );
+    assert!(receipt.success && receipt.yielded.is_some(), "{receipt:?}");
     assert_eq!(
         alarm
             .send()
@@ -285,6 +279,16 @@ text(await tools.wait_command({session_ids:[shell.session_id]}))"#,
     );
     let alarms = event("thread/wakeups/changed").await?;
     assert!(alarms["nextAt"][thread].is_number(), "{alarms}");
+    let stop = post(
+        "wait",
+        json!({"ticket":ticket,"cell_id":receipt.yielded,"terminate":true}),
+    )
+    .send()
+    .await?
+    .error_for_status()?
+    .json::<Reply>()
+    .await?;
+    assert!(stop.yielded.is_none(), "{stop:?}");
     let wait = |ms| {
         post(
             "wait",

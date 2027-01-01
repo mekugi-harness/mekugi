@@ -10,7 +10,9 @@ use super::process_manager::apply_unified_exec_env;
 use crate::codex_thread::BackgroundTerminalInfo;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::unified_exec::ExecCommandArgs;
-use crate::tools::handlers::unified_exec::WaitArgs;
+use crate::tools::handlers::unified_exec::WaitForArgs;
+use crate::tools::handlers::unified_exec::WaitForHandler;
+use crate::tools::handlers::unified_exec::WaitTarget;
 use codex_code_mode::CellId;
 use codex_tools::ToolOutput;
 use codex_utils_path_uri::PathUri;
@@ -132,22 +134,35 @@ impl McpShell {
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
-    pub async fn wait_command(
+    pub async fn wait_for(
         &self,
         cell_id: &CellId,
         input: &Value,
         cancellation: CancellationToken,
     ) -> Result<Value, String> {
-        let args = WaitArgs::deserialize(input).map_err(|err| err.to_string())?;
-        let selection = args
-            .selection(Some(cell_id.as_str()))
+        let args = WaitForArgs::deserialize(input).map_err(|err| err.to_string())?;
+        let target = args
+            .target(WaitForHandler::Both, Some(cell_id.as_str()))
             .map_err(|err| err.to_string())?;
+        let (selection, deadline) = match target {
+            WaitTarget::Commands(selection, deadline) => (selection, deadline),
+            // ACP has no native turn. Its owner schedules from the cell receipt.
+            WaitTarget::Reminder(at) => {
+                let id = uuid::Uuid::now_v7().to_string();
+                return Ok(serde_json::json!(super::WaitCommandsOutput::reminder(
+                    &id,
+                    at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                    tokio::time::Instant::now(),
+                    super::WakeReason::Scheduled,
+                )));
+            }
+        };
         let steer = CancellationToken::new();
         let result = tokio::select! {
             biased;
             _ = self.shutdown.cancelled() => return Err("session shutting down".into()),
             _ = cancellation.cancelled() => return Err("Shell wait interrupted.".into()),
-            result = self.manager.wait_commands(selection, args.max_output_tokens, &steer) => result.map_err(|err|err.to_string())?,
+            result = self.manager.wait_commands(selection, args.max_output_tokens, &steer, deadline) => result.map_err(|err|err.to_string())?,
         };
         Ok(result
             .code_mode_result(&ToolPayload::Function {

@@ -23,7 +23,7 @@ fn shell_inputs_match_the_handler_and_the_published_catalog() {
     let tools = collect_code_mode_tool_definitions(&specs, None, ToolCatalogFormat::Structured);
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-        ["exec_command", "wait_command"]
+        ["exec_command", "wait_for"]
     );
     let exec = &tools[0];
     assert_eq!(
@@ -52,7 +52,7 @@ fn shell_inputs_match_the_handler_and_the_published_catalog() {
         ],
     );
     let wait = tools[1].input_schema.as_ref().unwrap();
-    check_inputs::<WaitArgs>(
+    check_inputs::<WaitForArgs>(
         wait,
         &[
             (json!({}), true),
@@ -65,6 +65,27 @@ fn shell_inputs_match_the_handler_and_the_published_catalog() {
         ],
     );
     assert!(validate_tool_schema(wait, &json!({"session_ids":[]})).is_err());
+}
+
+#[test]
+fn native_wait_schema_matches_command_and_reminder_calls() {
+    let ToolSpec::Function(wait) = create_wait_for_tool(WaitForHandler::Both) else {
+        panic!("expected native wait")
+    };
+    check_inputs::<WaitForArgs>(
+        &json!(wait.parameters),
+        &[
+            (json!({}), true),
+            (json!({"after":"1d","reason":"I'll check writes."}), true),
+            (json!({"session_ids":[1],"at":"2027-01-01T12:00:00Z"}), true),
+            (
+                json!({"session_ids":[1],"after":"5m","max_output_tokens":12}),
+                true,
+            ),
+            (json!({"recurring":true}), false),
+            (json!({"session_ids":"1"}), false),
+        ],
+    );
 }
 
 #[test]

@@ -188,31 +188,6 @@ pub fn validate_title_args(args: Value) -> Result<String, String> {
     Ok(title.into())
 }
 
-pub fn schedule_wakeup_tool_spec() -> ToolSpec {
-    ToolSpec::Function(ResponsesApiTool {
-        name: "schedule_wakeup".to_string(),
-        description: r#"For a long wait or future check, schedule once and end the turn instead of sleeping, polling or looping on wait_command. Use after: "5m" or at: RFC 3339 with offset. Put session IDs in reason for later checks. Resumes this idle thread at the deadline, not on command exit."#.to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::object(
-            BTreeMap::from([
-                ("after".into(), JsonSchema::string(Some("Delay: e.g. 30s, 5m, 24h, 2d.".into()))),
-                ("at".into(), JsonSchema::string(Some("RFC 3339 timestamp with offset.".into()))),
-                ("reason".into(), JsonSchema::string(Some("Reminder label, 1–512 bytes.".into()))),
-            ]),
-            None,
-            Some(false.into()),
-        ),
-        output_schema: Some(
-            json!({
-                "type":"object", "properties":{"id":{"type":"string"}, "at":{"type":"string"}},
-                "required":["id","at"],"additionalProperties":false
-            })
-            .into(),
-        ),
-    })
-}
-
 pub fn question_parameters() -> JsonSchema {
     let option = JsonSchema::object(
         BTreeMap::from([
@@ -391,29 +366,23 @@ pub fn build_mcp_exec_tool_description(
     description
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScheduleWakeupArgs {
-    after: Option<String>,
-    at: Option<DateTime<Utc>>,
-    reason: Option<String>,
-}
-
-/// Validates `schedule_wakeup` arguments using the same rules as `ScheduleWakeup`.
-pub fn validate_schedule_wakeup_args(
-    args: Value,
-) -> Result<(DateTime<Utc>, Option<String>), String> {
-    let parsed: ScheduleWakeupArgs = serde_json::from_value(args)
-        .map_err(|err| format!("invalid schedule_wakeup arguments: {err}"))?;
-    if parsed
-        .reason
-        .as_ref()
-        .is_some_and(|s| s.trim().is_empty() || s.len() > 512)
-    {
+/// The optional activity label has the same bound on every wait.
+pub fn validate_wait_reason(reason: Option<&str>) -> Result<(), String> {
+    if reason.is_some_and(|s| s.trim().is_empty() || s.len() > 512) {
         return Err("reason must be 1-512 bytes of nonblank text".to_string());
     }
-    let now = Utc::now();
-    let due = match (parsed.after.as_deref(), parsed.at) {
+    Ok(())
+}
+
+/// Parse the same absolute or relative deadline on native and bridge routes.
+pub fn wait_deadline(
+    after: Option<&str>,
+    at: Option<DateTime<Utc>>,
+    reason: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, String> {
+    validate_wait_reason(reason)?;
+    let due = match (after, at) {
         (None, Some(at)) => at,
         (Some(delay), None) => {
             let invalid = "use a positive integer followed by s, m, h or d";
@@ -440,7 +409,7 @@ pub fn validate_schedule_wakeup_args(
     if due.timestamp_millis() <= now.timestamp_millis() {
         return Err("wake-up must be in the future".to_string());
     }
-    Ok((due, parsed.reason))
+    Ok(due)
 }
 
 /// Resolve a cell's directory request against the active thread, not the host process.

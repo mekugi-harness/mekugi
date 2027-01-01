@@ -111,6 +111,8 @@ pub(crate) struct TurnState {
     pending_approvals: Arc<PendingApprovals>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolResponse>>,
+    // The daemon owns the alarm. A live waiter may accept its lease in this turn.
+    pub(crate) pending_wakeups: HashMap<String, oneshot::Sender<codex_state::ThreadWakeup>>,
     pub(crate) pending_input: TurnInputQueue,
     mailbox_delivery_phase: MailboxDeliveryPhase,
     pub(crate) token_usage_at_turn_start: TokenUsage,
@@ -263,6 +265,7 @@ impl TurnState {
             .clear();
         self.pending_elicitations.clear();
         self.pending_dynamic_tools.clear();
+        self.pending_wakeups.clear();
     }
 
     pub(crate) fn insert_pending_elicitation(

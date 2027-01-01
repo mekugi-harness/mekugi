@@ -211,11 +211,13 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
         activity_id: id.into(),
         kind,
         commands: vec![],
+        label: None,
     };
     let waiting_on = |id: &str, kind, command: &str| LiveActivityEvent::Started {
         activity_id: id.into(),
         kind,
         commands: vec![command.into()],
+        label: None,
     };
     let done = |id: &str| LiveActivityEvent::Completed {
         activity_id: id.into(),
@@ -340,6 +342,24 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     );
     check(Some("Running a command")).await?;
     sender
+        .publish_live_activity(&live("reminder-1", ReminderWait))
+        .await;
+    check(Some("Waiting for a reminder")).await?;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![ThreadActiveFlag::WaitingOnReminder],
+        }
+    );
+    sender.publish_live_activity(&done("reminder-1")).await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![],
+        }
+    );
+    check(Some("Running a command")).await?;
+    sender
         .send_server_notification(complete(command("cmd-2", Exited)))
         .await;
     check(Some("Thinking")).await?;
@@ -356,15 +376,12 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
             Some("Preparing a tool call"),
         ),
         (
-            code_delta("cm-1", 12, "wait_command({"),
-            Some("Waiting for a command"),
+            code_delta("cm-1", 12, "wait_for({"),
+            Some("Preparing to wait"),
         ),
+        (complete(command("old", Exited)), Some("Preparing to wait")),
         (
-            complete(command("old", Exited)),
-            Some("Waiting for a command"),
-        ),
-        (
-            code_delta("cm-1", 26, "}); await utils.replaceFile("),
+            code_delta("cm-1", 22, "}); await utils.replaceFile("),
             Some("Preparing edits"),
         ),
     ] {
@@ -436,6 +453,16 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
             Some("Waiting for cargo test"),
         ),
         (done("wait-3"), tracing),
+        (
+            LiveActivityEvent::Started {
+                activity_id: "timer".into(),
+                kind: ReminderWait,
+                commands: vec![],
+                label: Some("I'll check\nthe SSD.".into()),
+            },
+            Some("I'll check the SSD."),
+        ),
+        (done("timer"), tracing),
         (
             LiveActivityEvent::ResponseWaitStarted,
             Some("Waiting for model response"),
@@ -519,12 +546,8 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
 fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
     for (source, expected) in [
         (
-            "await tools.schedule_wakeup({ after: '5m' })",
-            Some("Scheduling a wake-up"),
-        ),
-        (
-            "await tools.wait_command({ session_id: 1 })",
-            Some("Waiting for a command"),
+            "await tools.wait_for({ after: '5m' })",
+            Some("Preparing to wait"),
         ),
         (
             "await tools.exec_command({ cmd: 'ls' })",
@@ -550,8 +573,8 @@ fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
             Some("Calling an MCP tool"),
         ),
         (
-            "await tools['wait_command']({ session_id: 1 })",
-            Some("Waiting for a command"),
+            "await tools['wait_for']({ session_ids: [1] })",
+            Some("Preparing to wait"),
         ),
         ("await fs[\"readFile\"]('a.rs')", Some("Reading files")),
         (
@@ -559,11 +582,11 @@ fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
             Some("Preparing edits"),
         ),
         (
-            "// tools.wait_command()\n/* utils.replaceFile() */\nconst s = 'fs.writeFile()';",
+            "// tools.wait_for()\n/* utils.replaceFile() */\nconst s = 'fs.writeFile()';",
             None,
         ),
         ("await obj.tools.exec_command()", None),
-        ("await tools.wait_command", None),
+        ("await tools.wait_for", None),
         ("tools.web__run({})", Some("Searching the web")),
         (
             "tools.collaboration__wait_agent({})",
@@ -593,7 +616,7 @@ fn streamed_calls_advance_past_earlier_arguments() {
     let mut draft = DraftActivity::default();
     let mut scanned = 0;
     for _ in 0..256 {
-        for delta in ["await fs.readFile(", "'tools.wait_command("] {
+        for delta in ["await fs.readFile(", "'tools.wait_for("] {
             let start = draft.scan_from;
             draft.append(delta);
             scanned += draft.source.len() - start;

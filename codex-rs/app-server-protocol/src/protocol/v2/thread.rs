@@ -2202,6 +2202,7 @@ pub enum ThreadActiveFlag {
     WaitingOnUserInput,
     WaitingOnCommand,
     WaitingOnRetry,
+    WaitingOnReminder,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

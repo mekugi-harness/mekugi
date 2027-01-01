@@ -158,6 +158,7 @@ export function threadStatusToStatus(status: ThreadStatus): Status {
     case "active": {
       const waitingApproval = status.activeFlags.includes("waitingOnApproval");
       const waitingInput = status.activeFlags.includes("waitingOnUserInput");
+      const waitingReminder = status.activeFlags.includes("waitingOnReminder");
       return {
         running: true,
         ...(status.activeFlags.length ? { activeFlags: status.activeFlags } : {}),
@@ -165,7 +166,9 @@ export function threadStatusToStatus(status: ThreadStatus): Status {
           ? "Waiting for approval"
           : waitingInput
             ? "Waiting for input"
-            : "Working",
+            : waitingReminder
+              ? "Sleeping"
+              : "Working",
       };
     }
     case "systemError":
@@ -1675,6 +1678,7 @@ class Hub {
         acp && thread.waiting && !status.activeFlags?.includes("waitingOnUserInput");
       if (permission || needs.some((need) => need.kind === "approval")) score = 200;
       else if (thread.waiting || needs.length) score = 120;
+      else if (status.activeFlags?.includes("waitingOnReminder")) score = 0;
       else if (status.activeFlags?.includes("waitingOnRetry")) score = 35;
       else if (status.activeFlags?.includes("waitingOnCommand")) score = 40;
       else if (status.running) score = 50;

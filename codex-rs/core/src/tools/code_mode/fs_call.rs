@@ -81,6 +81,7 @@ pub(super) async fn execute(
                 activity_id: call_id.clone(),
                 kind: activity_kind,
                 commands: Vec::new(),
+                label: None,
             }),
         )
         .await;

@@ -49,13 +49,13 @@ pub(crate) use mcp::McpHandlerDefinition;
 pub use new_context_window::NewContextWindowHandler;
 pub(crate) use request_permissions::PreparedPermissionRequest;
 pub use request_user_input_async::RequestUserInputAsyncHandler;
-pub(crate) use schedule_wakeup::ScheduleWakeup;
+pub(super) use schedule_wakeup::wait_for_reminder;
 pub use send_message_to_user_async::SendMessageToUserAsyncHandler;
 pub use title::ThreadTitleWriter;
 pub(crate) use title::Title;
 pub use unified_exec::ExecCommandHandler;
 pub(crate) use unified_exec::ExecCommandHandlerOptions;
-pub use unified_exec::WaitCommandHandler;
+pub(crate) use unified_exec::WaitForHandler;
 pub use view_image::ViewImageHandler;
 
 pub(crate) fn parse_arguments<T>(arguments: &str) -> Result<T, FunctionCallError>

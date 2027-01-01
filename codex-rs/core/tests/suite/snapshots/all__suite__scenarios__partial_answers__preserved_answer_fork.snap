@@ -6,8 +6,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c45f6a257142ab06):
-        - namespace/functions; hash=5c60b78e1cd1b86e
+00:additional_tools/developer (1; hash=b4471a5ee9382ee2):
+        - namespace/functions; hash=0f4e962505fec148
           - custom/exec
           - function/wait
           - function/new_context
@@ -48,8 +48,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=c45f6a257142ab06):
-        - namespace/functions; hash=5c60b78e1cd1b86e
+00:additional_tools/developer (1; hash=b4471a5ee9382ee2):
+        - namespace/functions; hash=0f4e962505fec148
           - custom/exec
           - function/wait
           - function/new_context
@@ -98,11 +98,11 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
     ## Namespace: functions
     ### `exec_command`
-    Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
+    Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use the session ID to wait or reread.
     Runs report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (f..., last?)` (1-based inclusive within returned output). [hash=5c0da75ce38f0d53]
 
     ### Session shell helpers
-    <OMITTED 44 LINES; ~695 TOKENS; hash=7de92a5738e993ca>
+    <OMITTED 43 LINES; ~687 TOKENS; hash=df142a8275682483>
       session_id?: number;
       status: "completed" | "backgrounded" | "interactive";
       termination_reason?: "timeout" | "cancelled" | "failed";

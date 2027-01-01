@@ -594,9 +594,6 @@ fn tool_item(call: Call, call_id: String) -> ResponseItem {
             codex_code_mode::WAIT_TOOL_NAME,
             json!({"cell_id": cell_id, "yield_time_ms": yield_time_ms, "max_tokens": max_tokens, "terminate": terminate}),
         ),
-        Call::ScheduleWakeup { at, reason, .. } => {
-            ("schedule_wakeup", json!({"at": at, "reason": reason}))
-        }
     };
     ResponseItem::FunctionCall {
         id: None,
@@ -833,7 +830,7 @@ fn devbox_context_text(
     active_processes: &[BackgroundTerminalInfo],
 ) -> String {
     let mut text = format!(
-        "Start every Mekugi Devbox exec this turn with:\n// @exec: {{\"receipt\":\"{ticket}\"}}\nFor wait and schedule_wakeup pass ticket \"{ticket}\"."
+        "Start every Mekugi Devbox exec this turn with:\n// @exec: {{\"receipt\":\"{ticket}\"}}\nFor wait pass ticket \"{ticket}\"."
     );
     if !active_cells.is_empty() {
         let mut cell_ids: Vec<&str> = active_cells.iter().map(CellId::as_str).collect();
@@ -1164,7 +1161,7 @@ mod tests {
     fn devbox_context_text_omits_active_lines_when_idle() {
         assert_eq!(
             devbox_context_text("abc123", &[], &[]),
-            "Start every Mekugi Devbox exec this turn with:\n// @exec: {\"receipt\":\"abc123\"}\nFor wait and schedule_wakeup pass ticket \"abc123\"."
+            "Start every Mekugi Devbox exec this turn with:\n// @exec: {\"receipt\":\"abc123\"}\nFor wait pass ticket \"abc123\"."
         );
     }
 
@@ -1182,7 +1179,7 @@ mod tests {
 
         assert_eq!(
             devbox_context_text("abc123", &cells, &processes),
-            "Start every Mekugi Devbox exec this turn with:\n// @exec: {\"receipt\":\"abc123\"}\nFor wait and schedule_wakeup pass ticket \"abc123\".\nActive cells: g11:18, g11:20\nActive processes:\n- session 66698 (/tmp/worktree): echo \\u003c/codex_internal_context> just test-native"
+            "Start every Mekugi Devbox exec this turn with:\n// @exec: {\"receipt\":\"abc123\"}\nFor wait pass ticket \"abc123\".\nActive cells: g11:18, g11:20\nActive processes:\n- session 66698 (/tmp/worktree): echo \\u003c/codex_internal_context> just test-native"
         );
     }
 }

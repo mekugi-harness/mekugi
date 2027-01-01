@@ -101,8 +101,9 @@ account. Allow only one active turn per thread.
 
 Keep the single **Mekugi Devbox** Connected App. The public FastMCP
 gateway owns OAuth, account authorization, Streamable HTTP and Gemini
-schema adaptation. It forwards only `exec`, `wait` and `schedule_wakeup`
-to one authenticated private bridge. The bridge serves the native specs
+schema adaptation. It forwards only `exec` and `wait` to one authenticated
+private bridge. [Command waits and reminders](0007-native-waits.md) use
+`tools.wait_for` inside `exec`. The bridge serves the native specs
 and submits calls through the same user's live turn socket. It cannot
 choose a machine, run JavaScript or start a session.
 

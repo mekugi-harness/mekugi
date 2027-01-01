@@ -837,7 +837,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
                 ev_response_created("resp-wait"),
                 ev_function_call(
                     WAIT_CALL_ID,
-                    "wait_command",
+                    "wait_for",
                     &json!({"session_ids": [1000]}).to_string(),
                 ),
                 ev_completed("resp-wait"),

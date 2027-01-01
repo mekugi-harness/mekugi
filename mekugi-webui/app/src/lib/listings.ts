@@ -29,7 +29,9 @@ export function threadName(thread: Listed): string {
 
 export function activity(thread: Listed) {
   if (thread.waiting || thread.status.alert) return "attention";
-  return thread.status.running ? "working" : "idle";
+  return thread.status.running && !thread.status.activeFlags?.includes("waitingOnReminder")
+    ? "working"
+    : "idle";
 }
 
 export function activityCounts(threads: Listed[]) {

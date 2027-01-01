@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=3dcaaf792665f783):
-        - namespace/functions; hash=31d3f4ad5f68fd0f
+00:additional_tools/developer (1; hash=d3c16cd539c21f83):
+        - namespace/functions; hash=1655f579056df655
           - custom/exec
           - function/wait
           - function/new_context
@@ -52,8 +52,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 04)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=3dcaaf792665f783):
-        - namespace/functions; hash=31d3f4ad5f68fd0f
+00:additional_tools/developer (1; hash=d3c16cd539c21f83):
+        - namespace/functions; hash=1655f579056df655
           - custom/exec
           - function/wait
           - function/new_context
@@ -115,7 +115,7 @@ Settings: same as window 1
 12:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.exec_command
-    - Tool: tools.wait_command
+    - Tool: tools.wait_for
 13:message/user:
     <ENVIRONMENT_CONTEXT>
 14:message/user:

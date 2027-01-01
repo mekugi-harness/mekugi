@@ -502,16 +502,28 @@ async fn gpt_6_3_astra_first_request_uses_stripped_instructions() -> Result<()> 
     let server = start_mock_server().await;
     let mock = mount_sse_sequence(&server, vec![sse_completed("first-response")]).await;
     let model_catalog = bundled_models_response()?;
+    let messages = model_catalog
+        .models
+        .iter()
+        .find(|model| model.slug == "gpt-6.3-astra")
+        .and_then(|model| model.model_messages.clone())
+        .expect("bundled Astra guidance");
     let test = test_codex()
         .with_model("gpt-6.3-astra")
         .with_config(move |config| {
             config.model_catalog = Some(model_catalog);
+            config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
         })
         .build(&server)
         .await?;
-    test.submit_turn("Inspect the available tools.").await?;
+    test.submit_text_turn("Inspect the available tools.")
+        .await?;
 
-    let instructions = mock.single_request().instructions_text();
+    let request = mock.single_request();
+    let developer = request.message_input_texts("developer").join("\n");
+    assert!(developer.contains(&messages.persistent_instructions.unwrap()));
+    assert!(developer.contains(&messages.persistent_turn_budget.unwrap().instructions));
+    let instructions = request.instructions_text();
     assert_eq!(
         instructions,
         codex_models_manager::model_info::STRIPPED_BASE_INSTRUCTIONS

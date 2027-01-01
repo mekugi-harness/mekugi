@@ -19,6 +19,8 @@ documented by their code and tests rather than standalone specs.
 - [ADR 0003: WebUI ACP support via connector bridge](adr/0003-webui-acp-connector-bridge.md)
 - [ADR 0004: Antigravity (agy) ACP customization for Mekugi philosophy](adr/0004-agy-acp-mekugi-codemode.md)
 - [ADR 0005: Native Gemini Web backend](adr/0005-native-gemini-web-backend.md)
+- [ADR 0006: Persistent guidance](adr/0006-persistent-guidance.md)
+- [ADR 0007: Native waits](adr/0007-native-waits.md)
 
 ## Shared boundary contracts
 

@@ -2967,7 +2967,7 @@ PY
             ev_response_created("resp-2"),
             ev_function_call(
                 second_call_id,
-                "wait_command",
+                "wait_for",
                 &serde_json::to_string(&second_args)?,
             ),
             ev_completed("resp-2"),

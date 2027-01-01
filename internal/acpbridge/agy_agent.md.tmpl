@@ -28,6 +28,8 @@ reported file with `read_file`.
 
 - Use `workdir` for a cell-specific cwd. An explicit first-line
   `// @exec:` pragma overrides the corresponding cell options.
+- A time-only `wait_for` returns `scheduled`. Finish the cell to send
+  the reminder to the connector. It resumes the session when idle.
 - On `Recover:`, use the supplied pragma and `@@ <line>` diff to retry.
 - `as_settled(promises)` and `stream_settled(promises, emit)` stream
   successes and failures as promises settle.

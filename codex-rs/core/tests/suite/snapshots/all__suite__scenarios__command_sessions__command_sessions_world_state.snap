@@ -4,152 +4,152 @@ expression: "history.join(\"\\n\")"
 ---
 Request 1
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 None.
 </command_sessions>
 Request 2
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 None.
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 Request 3
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 None.
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 Request 4
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 None.
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 Request 5
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 Request 6
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 </command_sessions>
 Shell session 1000 completed (exit 7), output "finished"
 Request 7
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 </command_sessions>
 Shell session 1000 completed (exit 7), output "finished"
 Request 8
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 </command_sessions>
 Shell session 1000 completed (exit 7), output "finished"
 Request 9
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 </command_sessions>
 Shell session 1000 completed (exit 7), output "finished"
 Request 10
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 1001: running
 </command_sessions>
 Shell session 1000 completed (exit 7), output "finished"
 Request 11
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
-wait_command is unavailable with the current tool set.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
+Command collection is unavailable with the current tool set.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 1000: exited
 1001: running
 </command_sessions>
 <command_sessions>
-Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.
+Current command sessions for this thread (supersedes earlier snapshots). Collect exited results by session ID. In-use sessions are busy with a tool or result finalization.
 None.
 </command_sessions>
 Shell session 1000 completed (exit 7), output "finished"

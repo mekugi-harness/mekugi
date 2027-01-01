@@ -1,4 +1,4 @@
-//! Deliver persisted alarms through normal cold resume and idle-only admission.
+//! Resume the waiting call or use normal cold resume and idle-only admission.
 //! No shell, attached client, or long-lived thread runtime is needed.
 
 use super::ThreadRequestProcessor;
@@ -8,7 +8,6 @@ use chrono::Utc;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadWakeupsChangedNotification;
-use codex_core::StartIfIdleSubmission;
 use codex_protocol::ThreadId;
 use codex_state::StateRuntime;
 use codex_state::ThreadWakeup;
@@ -110,12 +109,8 @@ impl ThreadRequestProcessor {
                             continue;
                         }
                     }
-                    let Ok(_permit) = admission.admit() else {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        continue;
-                    };
                     if let Err(err) = processor
-                        .deliver_next_wakeup(&db, Utc::now().timestamp_millis())
+                        .deliver_next_wakeup(&db, Utc::now().timestamp_millis(), &admission)
                         .await
                     {
                         tracing::warn!(%err, "cannot dispatch scheduled wake-up");
@@ -131,14 +126,19 @@ impl ThreadRequestProcessor {
         }))
     }
 
-    #[tracing::instrument(skip(self, db))]
-    async fn deliver_next_wakeup(&self, db: &StateRuntime, now: i64) -> anyhow::Result<()> {
+    #[tracing::instrument(skip(self, db, admission))]
+    async fn deliver_next_wakeup(
+        &self,
+        db: &StateRuntime,
+        now: i64,
+        admission: &TurnAdmission,
+    ) -> anyhow::Result<()> {
         let Some(alarm) = db.claim_wakeup(now).await? else {
             return Ok(());
         };
-        let retry = match self.wake_thread(&alarm).await {
-            Ok(StartIfIdleSubmission::Started { .. }) => return Ok(()),
-            Ok(StartIfIdleSubmission::NotSubmitted { .. }) => now + 5_000,
+        let retry = match self.wake_thread(&alarm, admission).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => now + 5_000,
             Err(err) => {
                 tracing::warn!(%err, thread_id = %alarm.thread_id, "scheduled wake-up deferred");
                 now + 60_000
@@ -168,10 +168,27 @@ impl ThreadRequestProcessor {
     }
 
     #[tracing::instrument(skip_all, fields(thread_id = %alarm.thread_id))]
-    async fn wake_thread(&self, alarm: &ThreadWakeup) -> anyhow::Result<StartIfIdleSubmission> {
+    async fn wake_thread(
+        &self,
+        alarm: &ThreadWakeup,
+        admission: &TurnAdmission,
+    ) -> anyhow::Result<bool> {
+        // Drain waits for active turns. Finishing an existing call must not
+        // require permission to start another turn.
+        if let Ok(thread) = self.thread_manager.get_thread(alarm.thread_id).await
+            && thread.resume_waiting_wakeup(alarm).await
+        {
+            return Ok(true);
+        }
+        let Ok(_permit) = admission.admit() else {
+            return Ok(false);
+        };
         self.restore_wakeup_thread(alarm.thread_id).await?;
         let thread = self.thread_manager.get_thread(alarm.thread_id).await?;
-        Ok(thread.start_scheduled_wakeup(alarm.clone()).await?)
+        Ok(matches!(
+            thread.start_scheduled_wakeup(alarm.clone()).await?,
+            codex_core::StartIfIdleSubmission::Started { .. }
+        ))
     }
 }
 

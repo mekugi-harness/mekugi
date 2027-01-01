@@ -111,14 +111,30 @@ const COMMAND_OBSERVATION_MAX: std::time::Duration = std::time::Duration::from_s
 enum DeadlinePolicy {
     Ordinary,
     Paused,
+    TimedWait,
+    CommandWait,
     Shell,
 }
 
 impl DeadlinePolicy {
-    fn for_call(name: &codex_protocol::ToolName, pauses: bool) -> Self {
+    fn is_wait(self) -> bool {
+        matches!(self, Self::TimedWait | Self::CommandWait)
+    }
+
+    fn has_shell_cap(self) -> bool {
+        matches!(self, Self::CommandWait | Self::Shell)
+    }
+
+    fn for_call(name: &codex_protocol::ToolName, pauses: bool, input: Option<&JsonValue>) -> Self {
         match (pauses, name.is_default_namespace(), name.name.as_str()) {
             (false, _, _) => Self::Ordinary,
-            (true, true, "exec_command" | "wait_command") => Self::Shell,
+            (true, true, "wait_for")
+                if input.is_some_and(|args| !args["after"].is_null() || !args["at"].is_null()) =>
+            {
+                Self::TimedWait
+            }
+            (true, true, "wait_for") => Self::CommandWait,
+            (true, true, "exec_command") => Self::Shell,
             (true, _, _) => Self::Paused,
         }
     }
@@ -167,7 +183,9 @@ async fn run_cell<H: CellHost>(
     let mut started = false;
     let mut has_side_effect = false;
     let mut runtime_paused = false;
-    let mut deadline_pausing_tasks = HashMap::new();
+    let mut deadline_pausing_tasks = HashMap::<_, DeadlinePolicy>::new();
+    let mut wait_returned = false;
+    let mut steer_deadline = None;
     // Scoped to the observer, not to individual callbacks or transport pulses.
     let mut shell_deadline: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut runtime_failure_reported = false;
@@ -253,10 +271,11 @@ async fn run_cell<H: CellHost>(
                         !send_pending(&mut output, response_tx, &mut pending_tool_call_ids);
                     continue;
                 }
+                steer_deadline = None;
                 yield_signal = Some(observation.yield_signal.clone());
                 observer = Some(Observer { observation, response_tx });
                 shell_deadline = (matches!(mode, ObserveMode::YieldAfter(_))
-                    && deadline_pausing_tasks.values().any(|policy| *policy == DeadlinePolicy::Shell))
+                    && deadline_pausing_tasks.values().any(|policy| policy.has_shell_cap()))
                     .then(|| Box::pin(tokio::time::sleep(COMMAND_OBSERVATION_MAX)));
                 if deadline_pausing_tasks.is_empty() {
                     yield_timer = observer.as_ref().and_then(observer_timer);
@@ -294,6 +313,15 @@ async fn run_cell<H: CellHost>(
                     _ = async {
                         if let Some(yield_signal) = yield_signal.as_ref() {
                             yield_signal.cancelled().await;
+                            // A steer also wakes wait_for. Let its callback and JS
+                            // continuation return the result rather than racing them
+                            // with an empty yield. A wedged cell still yields promptly.
+                            if wait_returned || deadline_pausing_tasks.values().any(|p| p.is_wait()) {
+                                let deadline = *steer_deadline.get_or_insert_with(||
+                                    tokio::time::Instant::now() + crate::service::YIELD_GRACE_PERIOD
+                                );
+                                tokio::time::sleep_until(deadline).await;
+                            }
                         } else {
                             std::future::pending::<()>().await;
                         }
@@ -313,7 +341,16 @@ async fn run_cell<H: CellHost>(
                         Ok((id, ())) => *id,
                         Err(error) => error.id(),
                     };
-                    if deadline_pausing_tasks.remove(&id).is_some()
+                    let finished = deadline_pausing_tasks.remove(&id);
+                    wait_returned |= finished.is_some_and(DeadlinePolicy::is_wait);
+                    if shell_deadline.is_some()
+                        && finished.is_some_and(DeadlinePolicy::has_shell_cap)
+                        && deadline_pausing_tasks.values().any(|p| *p == DeadlinePolicy::TimedWait)
+                        && !deadline_pausing_tasks.values().any(|p| p.has_shell_cap())
+                    {
+                        shell_deadline = None;
+                    }
+                    if finished.is_some()
                         && deadline_pausing_tasks.is_empty()
                         && !termination
                     {
@@ -455,7 +492,8 @@ async fn run_cell<H: CellHost>(
                                 || !matches!(name.name.as_str(), "get_context_remaining" | "view_image");
                         }
                         pending_tool_call_ids.push(id.clone());
-                        let policy = DeadlinePolicy::for_call(&name, pauses_cell_deadline);
+                        wait_returned = false;
+                        let policy = DeadlinePolicy::for_call(&name, pauses_cell_deadline, input.as_ref());
                         let task = spawn_tool(
                             &mut tool_tasks,
                             Arc::clone(&host),
@@ -473,8 +511,16 @@ async fn run_cell<H: CellHost>(
                             task_failure_handler.clone(),
                         );
                         if policy != DeadlinePolicy::Ordinary {
+                            // Retain a preceding launch's cap across ordinary waits,
+                            // but not when only explicit timers remain.
+                            if policy == DeadlinePolicy::TimedWait
+                                && shell_deadline.is_some()
+                                && !deadline_pausing_tasks.values().any(|p| p.has_shell_cap())
+                            {
+                                shell_deadline = None;
+                            }
                             deadline_pausing_tasks.insert(task.id(), policy);
-                            if policy == DeadlinePolicy::Shell && observer.as_ref().is_some_and(|o| matches!(o.observation.mode, ObserveMode::YieldAfter(_))) {
+                            if policy.has_shell_cap() && observer.as_ref().is_some_and(|o| matches!(o.observation.mode, ObserveMode::YieldAfter(_))) {
                                 shell_deadline.get_or_insert_with(|| Box::pin(tokio::time::sleep(COMMAND_OBSERVATION_MAX)));
                             }
                             yield_timer = None;

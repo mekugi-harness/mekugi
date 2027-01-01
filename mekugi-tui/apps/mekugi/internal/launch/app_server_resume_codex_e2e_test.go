@@ -424,7 +424,7 @@ func TestAppServerOptionWordNavigationNativeCodex(t *testing.T) {
 	}
 }
 
-func resumeFixtureCommand(t *testing.T, provider *appResumeProvider) func(context.Context) *exec.Cmd {
+func resumeFixtureCommand(t *testing.T, provider fixtureResponsesProvider) func(context.Context) *exec.Cmd {
 	t.Helper()
 	codex, err := exec.LookPath("mekugi-app-server")
 	if err != nil {

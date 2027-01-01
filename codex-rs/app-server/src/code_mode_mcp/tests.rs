@@ -297,8 +297,8 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     let tools = list_body["result"]["tools"].as_array().unwrap();
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup", "title"]);
-    let title = &tools[3];
+    assert_eq!(tool_names, vec!["exec", "wait", "title"]);
+    let title = tools.iter().find(|tool| tool["name"] == "title").unwrap();
     assert_eq!(title["inputSchema"]["required"], json!(["title"]));
     assert!(!title["description"].as_str().unwrap().starts_with("({"));
     let exec_desc = tools[0]["description"].as_str().unwrap();
@@ -318,7 +318,7 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     std::fs::write(workspace.join("dot.png"), png_bytes).unwrap();
 
     // Run exec cell exercising fs.writeFile, utils.replaceFile, tools.exec_command,
-    // background + tools.wait_command, tools.view_image + image(), and a UI block.
+    // background + tools.wait_for, tools.view_image + image(), and a UI block.
     let shell = codex_core::code_mode_mcp_contract::native_shell_tool_specs();
     let mut expected = shell.iter().map(|spec| spec.name()).collect::<Vec<_>>();
     expected.extend([
@@ -337,16 +337,16 @@ const content = await fs.readFile("hello.txt", "utf8");
 const signature = name => ALL_TOOLS.find(t => t.name === name).signature;
 if (!signature("exec_command").startsWith("exec_command(cmd: string, options?: {") ||
     !signature("exec_command").includes("max_output_tokens") ||
-    !signature("wait_command").includes("wake_reason"))
+    !signature("wait_for").includes("wake_reason"))
   throw Error("missing unified exec signatures");
 const sh = await tools.exec_command("printf 'shell-ok'", { max_output_tokens: 100 });
 const job = await tools.exec_command({ cmd: "printf 'bg-ok'", background: true });
-const waited = await tools.wait_command({});
+const waited = await tools.wait_for({});
 if (sh.status !== "completed" || job.handoff_reason !== "requested" ||
     waited.wake_reason !== "completed" || waited.pending.length ||
-    (await tools.wait_command({})).results.length)
+    (await tools.wait_for({})).results.length)
   throw Error("unexpected command lifecycle");
-const reread = await tools.wait_command({session_ids:[job.session_id]});
+const reread = await tools.wait_for({session_ids:[job.session_id]});
 if (reread.results[0].chunk_id !== waited.results[0].chunk_id)
   throw Error("wait did not retain the same completed command");
 image(await tools.view_image("dot.png"));
@@ -635,50 +635,44 @@ text("done");
         }
     }
 
-    // schedule_wakeup validates after/at and returns id + at.
-    let (status, _, wake_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 8,
-            "method": "tools/call",
-            "params": {
-                "name": "schedule_wakeup",
-                "arguments": { "after": "15m", "reason": "Check deploy" }
-            }
-        }),
+    let code = r#"
+const alarm = await tools.wait_for({after:"15m",reason:"I'll check the deploy."});
+text(alarm);
+const slow = await tools.exec_command({cmd:"until test -f finish; do sleep .02; done; printf done",background:true});
+await tools.exec_command({cmd:"exit 7",background:true});
+const batch = await tools.wait_for({});
+if (batch.wake_reason !== "command_failed" || batch.results[0].exit_code !== 7 ||
+    batch.pending[0].session_id !== slow.session_id) throw Error("expected an early failure");
+await fs.writeFile("finish", "");
+const rest = await tools.wait_for({session_ids:[slow.session_id],after:"1h"});
+if (rest.wake_reason !== "completed" || rest.results[0].output !== "done") throw Error("lost peer");
+"#;
+    let wake = call_result("exec", json!({"code":code})).await;
+    let output = wake["content"][0]["text"].as_str().unwrap();
+    assert_eq!(wake["isError"], false, "{output}");
+    let receipt: Value =
+        serde_json::from_str(&load_receipt(&figure_dir, code, output).unwrap()).unwrap();
+    let alarm = &receipt["items"][0];
+    assert_eq!(alarm["name"], "schedule_wakeup");
+    let id = alarm["id"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("wakeup:schedule_wakeup:")
+        .unwrap();
+    let body: Value = serde_json::from_str(alarm["output"].as_str().unwrap()).unwrap();
+    assert_eq!(body["reason"], "I'll check the deploy.");
+    assert_eq!(body["id"], id);
+    let (header, rest) = output.split_once('\n').unwrap();
+    assert!(rest.starts_with("Wall time: "));
+    let reminders: Value =
+        serde_json::from_str(header.strip_prefix("Reminders: ").unwrap()).unwrap();
+    assert_eq!(reminders, json!([body]));
+    let invalid = call_result(
+        "exec",
+        json!({"code": r#"await tools.wait_for({after:"0s"})"#}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(wake_body["result"]["isError"], false);
-    let wake_payload: Value =
-        serde_json::from_str(wake_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(wake_payload["id"], "w1");
-    assert!(wake_payload["at"].as_str().is_some());
-
-    let (status, _, bad_wake_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "tools/call",
-            "params": {
-                "name": "schedule_wakeup",
-                "arguments": { "after": "0s" }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(bad_wake_body["result"]["isError"], true);
+    assert_eq!(invalid["isError"], true);
 
     let broken = format!(
         "// {}\nconst n = ;\nawait fs.writeFile('target', String(n));",
@@ -836,14 +830,14 @@ async fn mcp_shell_matches_native_catalog() {
     check("exec_command", &start, &job);
     let wait = json!({"session_ids":[job["session_id"]]});
     let result = shell
-        .wait_command(
+        .wait_for(
             &CellId::new("later".into()),
             &wait,
             CancellationToken::new(),
         )
         .await
         .unwrap();
-    check("wait_command", &wait, &result);
+    check("wait_for", &wait, &result);
     assert_eq!(result["results"][0]["output"], "waited");
 
     for input in [
@@ -871,7 +865,7 @@ async fn mcp_shell_matches_native_catalog() {
                 .is_err()
         );
     }
-    for name in ["exec_command", "wait_command", "request_user_input_async"] {
+    for name in ["exec_command", "wait_for", "request_user_input_async"] {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         assert!(
             tool.pauses_cell_deadline,
@@ -929,11 +923,7 @@ async fn cell_wait_collects_own_unread_results_and_supports_explicit_rereads() {
         "while [ ! -f release ]; do sleep .01; done; printf two",
     )
     .await;
-    let wait = async |args: Value| {
-        shell
-            .wait_command(&here, &args, CancellationToken::new())
-            .await
-    };
+    let wait = async |args: Value| shell.wait_for(&here, &args, CancellationToken::new()).await;
     for invalid in [
         json!({"session_ids":[]}),
         json!({"wait_mode":"all"}),
@@ -980,13 +970,13 @@ async fn abandoned_cell_wait_releases_readers_without_consuming_results() {
         .unwrap();
     let args = json!({});
     {
-        let wait = shell.wait_command(&cell, &args, CancellationToken::new());
+        let wait = shell.wait_for(&cell, &args, CancellationToken::new());
         tokio::pin!(wait);
         assert!(futures::poll!(&mut wait).is_pending());
     }
     std::fs::write(tmp.path().join("release"), "").unwrap();
     let done = shell
-        .wait_command(&cell, &args, CancellationToken::new())
+        .wait_for(&cell, &args, CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(done["results"][0]["session_id"], job["session_id"]);
@@ -1251,124 +1241,6 @@ fn mcp_max_yield_time_stays_below_three_minute_client_timeout() {
     const {
         assert!(super::MAX_YIELD_TIME_MS < 180_000);
     }
-}
-
-#[tokio::test]
-#[allow(clippy::await_holding_invalid_type)]
-async fn schedule_wakeup_works_over_mcp() {
-    let tmp = TempDir::new().unwrap();
-    let figure_dir = tmp.path().join("figures");
-    let workspace = tmp.path().join("ws");
-    std::fs::create_dir_all(&workspace).unwrap();
-
-    let provider = Arc::new(ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
-        std::path::PathBuf::from("/bin/true"),
-    ));
-    let state = create_server_state(
-        provider,
-        figure_dir,
-        workspace.clone(),
-        Some("secret-tok".to_string()),
-    );
-    let app = build_router(Arc::clone(&state));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let shutdown = CancellationToken::new();
-    let server_task = tokio::spawn(
-        axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown.clone().cancelled_owned())
-            .into_future(),
-    );
-
-    let client = reqwest::Client::new();
-    let mcp_url = format!("http://{addr}/mcp");
-
-    let (status, sid, _) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        None,
-        Some(workspace.to_str().unwrap()),
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": { "name": "test", "version": "1" }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let sid = sid.expect("mcp-session-id header");
-
-    let (status, _, list_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let tool_names: Vec<&str> = list_body["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|t| t["name"].as_str())
-        .collect();
-    assert_eq!(tool_names, vec!["exec", "wait", "schedule_wakeup", "title"]);
-
-    let (status, _, wake_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {
-                "name": "schedule_wakeup",
-                "arguments": { "after": "15m", "reason": "Check deploy" }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(wake_body["result"]["isError"], false);
-    let wake_payload: Value =
-        serde_json::from_str(wake_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(wake_payload["id"], "w1");
-    assert!(wake_payload["at"].as_str().is_some());
-
-    let (status, _, bad_wake_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-                "name": "schedule_wakeup",
-                "arguments": { "after": "0s" }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(bad_wake_body["result"]["isError"], true);
-
-    shutdown_all_sessions(&state).await;
-    shutdown.cancel();
-    let _ = server_task.await;
 }
 
 #[test]

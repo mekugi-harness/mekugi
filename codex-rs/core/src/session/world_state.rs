@@ -282,9 +282,9 @@ impl Session {
             let mut sessions =
                 crate::unified_exec::command_sessions_state(&self.services.unified_exec_manager)
                     .await;
-            if step_context
-                .tool_router
-                .exposes_tool(&ToolName::plain("wait_command"))
+            // One-shot policy can expose both exec_command and reminder-only wait_for.
+            if turn_context.config.features.enabled(Feature::UnifiedExec)
+                && step_context.tool_router.has_terminal_controls()
             {
                 world_state.add_section(sessions);
             } else {

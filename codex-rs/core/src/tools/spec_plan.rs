@@ -13,7 +13,7 @@ use crate::tools::handlers::NewContextWindowHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::ViewImageHandler;
-use crate::tools::handlers::WaitCommandHandler;
+use crate::tools::handlers::WaitForHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
@@ -98,7 +98,10 @@ pub(crate) fn build_tool_router(
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
     let context = CoreToolPlanContext {
         tool_policy: &session.tool_policy,
-        wakeups_enabled: !turn_context.session_source.is_non_root_agent()
+        // Saved one-off conversations also have a state DB, but only Main
+        // can make a commitment that outlives this turn.
+        wakeups_enabled: !turn_context.root_capabilities_restricted
+            && !session.services.model_client.is_side_fork()
             && session.state_db().is_some_and(|db| db.wakeups_enabled()),
         turn_context,
         model_info,
@@ -947,7 +950,14 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
         return;
     }
 
-    add_shell_tools(context, registry);
+    let commands = add_shell_tools(context, registry);
+    let reminders = context.wakeups_enabled && exec_enabled(registry);
+    match (commands, reminders) {
+        (true, true) => registry.add(WaitForHandler::Both),
+        (true, false) => registry.add(WaitForHandler::Commands),
+        (false, true) => registry.add(WaitForHandler::Reminders),
+        (false, false) => {}
+    }
     add_core_utility_tools(context, registry);
     add_collaboration_tools(context, registry);
 }
@@ -987,18 +997,18 @@ fn should_include_windows_shell_guidance(environments: &TurnEnvironmentSnapshot)
 }
 
 #[instrument(level = "trace", skip_all)]
-fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
+fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) -> bool {
     let turn_context = context.turn_context;
     let features = turn_context.config.features.get();
     let environment_mode = tool_environment_mode(context.environments);
     if !features.enabled(Feature::ShellTool)
         || matches!(context.model_info.shell_type, ConfigShellToolType::Disabled)
     {
-        return;
+        return false;
     }
 
     if context.tool_policy.require_unified_exec && !features.enabled(Feature::UnifiedExec) {
-        return;
+        return false;
     }
     let exec_permission_approvals_enabled = features.enabled(Feature::ExecPermissionApprovals)
         && context.tool_policy.expose_additional_permissions;
@@ -1051,9 +1061,10 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
         ExecCommandHandler::one_shot(options)
     };
     registry.add(command.with_helper_guidance(helper_guidance));
-    if unified_exec {
-        registry.add(WaitCommandHandler);
-    }
+    unified_exec
+        && registry
+            .tool_policy
+            .allows(&ToolName::plain("exec_command"))
 }
 
 #[instrument(level = "trace", skip_all)]
@@ -1102,10 +1113,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         && exec_enabled(registry)
     {
         registry.add(crate::tools::handlers::Title);
-    }
-
-    if context.wakeups_enabled && exec_enabled(registry) {
-        registry.add(crate::tools::handlers::ScheduleWakeup);
     }
 
     if features.enabled(Feature::ViewImage) {

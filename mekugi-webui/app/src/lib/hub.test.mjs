@@ -280,18 +280,19 @@ test("thread order distinguishes approvals, questions, active work and waits", a
     { id: "command", status: { running: true, activeFlags: ["waitingOnCommand"] }, updated: 8 },
     { id: "retry", status: { running: true, activeFlags: ["waitingOnRetry"] }, updated: 9 },
     { id: "scheduled", status: {}, updated: 1 },
+    { id: "reminder", status: { running: true, activeFlags: ["waitingOnReminder"] }, updated: 3 },
     { id: "question", status: {}, waiting: 1, updated: 2 },
   ];
-  machine.wakeups = { scheduled: 1, question: 1 };
+  machine.wakeups = { scheduled: 1, reminder: 1, question: 1 };
   await owner.togglePin("m1", "question");
   await owner.markUnread("m1", "question");
   await owner.togglePin("m1", "pin");
   const ids = () => owner.threads.map((row) => row.thread.id);
   await owner.markUnread("m1", "message");
   const first = ["approval", "question", "work", "command", "retry"];
-  assert.deepEqual(ids(), [...first, "message", "scheduled", "pin", "idle"]);
+  assert.deepEqual(ids(), [...first, "message", "reminder", "scheduled", "pin", "idle"]);
   await owner.togglePin("m1", "scheduled");
-  assert.deepEqual(ids(), [...first, "scheduled", "message", "pin", "idle"]);
+  assert.deepEqual(ids(), [...first, "scheduled", "message", "reminder", "pin", "idle"]);
   await owner.markUnread("m1", "scheduled");
   assert.deepEqual(ids(), [
     "approval",
@@ -301,6 +302,7 @@ test("thread order distinguishes approvals, questions, active work and waits", a
     "command",
     "retry",
     "message",
+    "reminder",
     "pin",
     "idle",
   ]);
@@ -315,6 +317,7 @@ test("thread order distinguishes approvals, questions, active work and waits", a
     "retry",
     "pin",
     "idle",
+    "reminder",
   ]);
 });
 

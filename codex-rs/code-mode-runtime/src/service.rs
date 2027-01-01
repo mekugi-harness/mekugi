@@ -37,7 +37,7 @@ use crate::output::OutputCollector;
 use crate::session_runtime as runtime;
 use crate::session_runtime::SessionRuntime;
 
-const YIELD_GRACE_PERIOD: Duration = Duration::from_secs(1);
+pub(crate) const YIELD_GRACE_PERIOD: Duration = Duration::from_secs(1);
 const MIN_YIELD_TIME_FOR_GRACE: Duration = Duration::from_secs(10);
 
 /// Reports a timed observation's pause, its continued liveness, or its resumption.

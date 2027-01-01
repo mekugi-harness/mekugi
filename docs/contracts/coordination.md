@@ -38,10 +38,13 @@ Inherited from [product requirements](../product.md#user-requirements):
   A queued message alone does not assign work.
   `new_context` owns summary-free reset and source reload separately (wait-specific reset
   composition is deferred; a `new_context` acknowledgement is not completion proof).
-- **One-shot wake-ups**: the managed daemon exposes
-  `schedule_wakeup` on persistent root threads with `exec` enabled.
-  `exec` shows the description; `ALL_TOOLS` includes the declaration.
-  Pass either `after` (a
+- **Native waits**: [ADR-0007](../adr/0007-native-waits.md) defines
+  `wait_for` inside `exec`. Use a short first-person `reason` for the
+  next action. Steering returns control without killing a command or
+  deleting an independent reminder. A resumed tool needs another model
+  request, not another harness turn.
+- **One-shot reminders**: in a saved main thread on the managed daemon,
+  omit `session_ids` and pass either `after` (a
   positive integer followed by `s`, `m`, `h` or `d`) or `at` (RFC 3339
   with offset). Optional `reason` is an agent-written label up to 512 bytes.
   The receipt contains `id` and UTC `at`. Up to 32 alarms can be pending per
@@ -50,24 +53,24 @@ Inherited from [product requirements](../product.md#user-requirements):
   `thread/wakeups/changed`. Its `nextAt` map replaces the previous snapshot:
   each thread with alarms maps to its earliest deadline in Unix seconds
   rounded up, not the retry time. No reasons or scopes are disclosed
-  in the snapshot. Successful scheduling and automatic turn start emit
-  retained `functions` output items named `schedule_wakeup` and
+  in the snapshot. Scheduling and delivery (in the waiting turn or a
+  new automatic turn) emit retained `functions` outputs `schedule_wakeup` and
   `scheduled_wakeup`, carrying the scheduled and actual UTC `at` times
   respectively and the optional `reason`. These are not model inputs.
-  The daemon restores overdue alarms after startup recovery, resumes the
-  original thread if unloaded and starts an automatic turn only when idle.
+  The daemon offers the claim to the live waiter for that exact alarm.
+  The waiter consumes it before returning `wait_elapsed`. After steering,
+  `steered` returns the scheduled ID and time, not a second alarm.
+  When no waiter remains, including after startup recovery, the daemon
+  restores the original thread and starts an automatic turn only when idle.
   It may prepare the next unloaded thread up to 30 seconds before its
   deadline. Preparation neither claims the alarm nor starts its turn.
   A deadline is the earliest start, not a guarantee under host load.
   Delivery uses a tagged internal event, not a new user request or permission.
   A changed execution scope defers delivery. Archiving cancels pending alarms.
-  At task registration, only the current unexpired claim can consume the
-  alarm. An interruption before admission leaves it retriable. After admission
-  the alarm is spent, even if the turn is interrupted before it finishes.
-  For an intentional long wait, schedule one check, record the session
-  IDs in the reason and end the turn. An idle thread records native
-  command results without starting a turn or advancing the alarm.
-  The alarm survives restart, not the running shell or its handles.
+  Only the current unexpired claim can consume an alarm, either at
+  live delivery or at new task registration. After admission the alarm
+  is spent even if the turn is interrupted. The alarm survives restart,
+  not the running shell or its handles.
 - **Shell sessions** use `exec_command` as their sole launcher. The default
   foreground wait pauses the JavaScript cell deadline until exit or a single
   handoff at the runtime threshold. `background: true` hands off on launch.
@@ -84,13 +87,21 @@ Inherited from [product requirements](../product.md#user-requirements):
   is clipped to a tail. An active wait can deliver the output directly,
   leaving only a short notice.
   Blocked results expose neither output nor the log path.
-  `wait_command({})` waits for all uncollected shell sessions handed off
+  `wait_for({})` waits for all uncollected shell sessions handed off
   in this JavaScript cell, including those already finished. Each wait
   snapshots its selection when it starts. With none it returns immediately.
   A delivered result (implicit or explicit) leaves the implicit selection;
   a pending session stays eligible. A completion notice is not collection.
   Pass a nonempty `session_ids` array to select specific sessions, including
   earlier cells. The wait targets all selected IDs. There is no `wait_mode`.
+
+  With explicit IDs, `after` or `at` sets a command deadline, not an
+  alarm. Only completion of all selected commands, steering or that
+  deadline wakes the wait. No idle or 330-second observation yield
+  applies. Returning drops the timer. A timeout does not kill a process.
+  With a time but no IDs, the call is always a reminder, even when
+  this cell has uncollected commands. A `PreToolUse` rewrite can change
+  a duration but cannot switch among these three wait types.
 
   Native waits pause the ordinary cell timer.
   They return `wake_reason`, `waited_ms`, `results` and `pending`.
@@ -101,9 +112,12 @@ Inherited from [product requirements](../product.md#user-requirements):
   Only a delivered wait suppresses the unattended output. Review alone
   does not count as delivery.
 
-  - `completed`: all selected results are ready.
-  - `wait_elapsed`: 300 seconds since the wait began, even with output or
-    partial completions. No caller timer is needed.
+  - `completed`: all selected results are ready, regardless of exit code.
+  - `command_failed`: an ordinary multi-command wait has a reviewed,
+    unblocked nonzero exit and still has pending commands. Return all
+    ready results. Other commands keep running.
+  - `wait_elapsed`: the explicit deadline, or 300 seconds by default,
+    even with output or partial completions.
   - `output_idle`: a non-PTY was silent for 120 seconds within this wait.
     This fires once per silence, including silence observed at handoff.
   - `interactive_output`: a fresh background PTY batch is ready.
@@ -114,20 +128,31 @@ Inherited from [product requirements](../product.md#user-requirements):
   in-memory `output_tail` (256 tokens each, 1024 total). Steering and
   `finalizing` (exit through Bash review) return metadata only.
   Rewait on pending IDs. Wakes and wait interruption leave commands alive.
-  A timed cell observation yields after at most 330 seconds from its first
-  paused shell call, even across overlapping or sequential waits. The cell
-  stays live. Elicitation delays delivery, not the observation clocks.
+  Ordinary shell observation yields after at most 330 seconds from the
+  first paused shell call, even across overlapping or sequential calls.
+  An explicit timed wait clears that cap once concurrent ordinary shell
+  calls finish. The cell stays live. Elicitation delays delivery, not
+  the observation clocks.
   A hard `timeout_ms` or command cancellation stops the process group and
   flushes partial output. Large results include a bounded tail. When the
   log is available, `total_lines` and `log_path` describe the session log
   with ANSI escapes and redraws removed. A logging failure can return
   `log_error` and a tail from the captured stream without a `log_path`.
-  Managed one-shot execution exposes no handles, waits or stdin.
+  Managed one-shot execution exposes no command handles, command waits
+  or stdin. Eligible threads can still set time-only reminders.
 
-  ACP/MCP uses the same selection rules but collects each result only
-  once. Its `yield_time_ms` limits the wait for the entire batch. It
-  returns `results` and `pending` (session IDs in `{session_id}` objects),
-  retaining unread output for the next wait.
+  Gemini and ACP use the same `tools.wait_for` in `exec`, including
+  early failure, command deadlines and rereading explicit IDs.
+  Gemini's HTTP deadline may yield the cell while the wait continues.
+  Resume the cell with `wait`, not another `wait_for`. ACP/MCP's
+  `yield_time_ms` applies to the cell, not the shell wait.
+
+  ACP has no native turn. A time-only wait returns `scheduled` with
+  the ID and UTC time. The connector registers alarms from the server's
+  `Reminders:` JSON header when the cell returns or yields. The header
+  precedes the wall time, never the cell's printed output alone.
+  Display receipt lookup can fail without losing the alarm. Replaying
+  a transcript does not register it again.
 
   Each unblocked native shell output includes `truncated`, `original_token_count`
   and `returned_token_count`. The counts estimate tokens from captured bytes

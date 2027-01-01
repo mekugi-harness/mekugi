@@ -23,7 +23,7 @@ const background = {cmd: "printf 'second'", background: true};
 const first = await tools.exec_command(foreground);
 const job = await tools.exec_command(background);
 const wait = {};
-const done = await tools.wait_command(wait);
+const done = await tools.wait_for(wait);
 text([[foreground,first],[background,job],[wait,done]]);
 "#,
     )
@@ -364,9 +364,9 @@ async fn shell_run_survives_cell_yield_and_repeated_command_waits() -> Result<()
     let code = r#"// @exec: {"yield_time_ms": 1}
 const started = await tools.exec_command({cmd:"printf 'one\\ntwo\\nthree\\n'; exit 9", background:true});
 while (await fs.readFile("continue","utf8") === "hold") await tools.get_context_remaining({});
-const {results:[tail]} = await tools.wait_command({max_output_tokens:2});
+const {results:[tail]} = await tools.wait_for({max_output_tokens:2});
 text([tail.exit_code, tail.output]);
-const reread = await tools.wait_command({session_ids:[started.session_id], max_output_tokens:100});
+const reread = await tools.wait_for({session_ids:[started.session_id], max_output_tokens:100});
 text(reread.results[0].output);
 "#;
     let follow = mount_code_mode_turn(&server, code).await;
@@ -514,7 +514,7 @@ async fn quiet_foreground_pauses_cell_until_handoff() -> Result<()> {
         r#"// @exec: {"yield_time_ms": 500}
 const quick = await tools.exec_command({cmd: "sleep 1; printf short"});
 const job = await tools.exec_command({cmd: "while [ ! -f release ]; do sleep .02; done; printf built",timeout_ms:15000});
-const wait = tools.wait_command({session_ids: [job.session_id]});
+const wait = tools.wait_for({session_ids: [job.session_id]});
 await fs.writeFile("release","ready");
 const {results: [done]} = await wait;
 text([quick.output, quick.exit_code, !!job.session_id, done.session_id === job.session_id,
@@ -557,7 +557,7 @@ const a = await tools.exec_command({cmd:"while [ ! -f a ]; do sleep .01; done; p
 const b = await tools.exec_command({cmd:"while [ ! -f b ]; do sleep .01; done; printf beta", background:true});
 const session_ids = [a.session_id, b.session_id];
 const wait = async (ids, max_output_tokens) =>
-  (await tools.wait_command({session_ids: ids, max_output_tokens})).results.map(
+  (await tools.wait_for({session_ids: ids, max_output_tokens})).results.map(
     r => [session_ids.indexOf(r.session_id), r.exit_code, r.output,
           r.truncated, r.original_token_count, r.returned_token_count,
           r.event_call_id === [a, b][session_ids.indexOf(r.session_id)].event_call_id]);
@@ -595,6 +595,41 @@ text(await wait(session_ids, 4));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nonzero_exit_returns_ready_results_and_leaves_peers_collectable() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(&server, "check the builds", r#"
+const launch = cmd => tools.exec_command({cmd, background:true});
+const good = await launch("printf ok");
+await tools.wait_for({session_ids:[good.session_id]});
+const slow = await launch("while [ ! -f finish ]; do sleep .01; done; printf done");
+const bad = await launch("while [ ! -f fail ]; do sleep .01; done; printf error; exit 7");
+const first = tools.wait_for({});
+await fs.writeFile("fail", "");
+const batch = await first;
+const reread = await tools.wait_for({session_ids:[slow.session_id, bad.session_id, good.session_id]});
+await fs.writeFile("finish", "");
+const last = await tools.wait_for({});
+for (const r of [batch, reread, last]) {
+  text([r.wake_reason, r.results.map(x => [x.exit_code, x.output]),
+        r.pending.map(x => x.session_id === slow.session_id)]);
+}
+"#).await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    let values = (1..=3)
+        .map(|index| serde_json::from_str::<Value>(text_item(&items, index)))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        values,
+        vec![
+            json!(["command_failed", [[7, "error"]], [true]]),
+            json!(["command_failed", [[7, "error"], [0, "ok"]], [true]]),
+            json!(["completed", [[0, "done"]], []]),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_batches_and_rejects_polling() -> Result<()> {
     let server = responses::start_mock_server().await;
     let (_, mock) = run_code_mode_turn(&server, "collect a terminal batch", r#"
@@ -605,11 +640,16 @@ const term = await tools.exec_command({
 const session_ids = [term.session_id];
 const bad = await Promise.allSettled([
   tools.exec_command({cmd:"false", yield_time_ms:1}),
-  tools.wait_command({session_ids, yield_time_ms:1}),
-  tools.wait_command({session_ids:[term.session_id,-1]}),
+  tools.wait_for({session_ids, yield_time_ms:1}),
+  tools.wait_for({session_ids:[term.session_id,-1]}),
+  tools.wait_for({session_ids, after:"1h", at:"2099-01-01T00:00:00Z"}),
+  tools.wait_for({session_ids, at:"2000-01-01T00:00:00Z"}),
+  tools.wait_for({session_ids:[], after:"1h"}),
+  tools.wait_for({session_ids, reason:" "}),
+  tools.wait_for({after:"1h"}),
 ]);
 await fs.writeFile("finish", "");
-const [answer] = (await tools.wait_command({session_ids})).results;
+const [answer] = (await tools.wait_for({session_ids})).results;
 text([term.output, bad.map(p=>p.status), answer.output, answer.exit_code,
       term.event_call_id === answer.event_call_id, term.status, answer.status]);
 "#).await?;
@@ -618,7 +658,7 @@ text([term.output, bad.map(p=>p.status), answer.output, answer.exit_code,
         serde_json::from_str::<Value>(text_item(&items, 1))?,
         json!([
             "part1part2part3prompt>",
-            ["rejected", "rejected", "rejected"],
+            vec!["rejected"; 8],
             "part1part2part3prompt>got yes",
             0,
             true,
@@ -727,7 +767,7 @@ async fn hard_timeout_stops_process_group_and_flushes_log() -> Result<()> {
     let server = responses::start_mock_server().await;
     let (_, mock) = run_code_mode_turn(&server, "bound the build", r#"
 const job = await tools.exec_command({cmd:"sleep 600 & printf '%s %s\\r\\n' $$ $!; wait", timeout_ms:1000, background:true});
-const {results:[r]} = await tools.wait_command({session_ids:[job.session_id]});
+const {results:[r]} = await tools.wait_for({session_ids:[job.session_id]});
 text([r.termination_reason,r.exit_code,r.output,r.log_path,
       [r.truncated,r.original_token_count,r.returned_token_count]]);
 "#).await?;
@@ -774,9 +814,9 @@ text([r.session_id,r.output]);
                     "exec",
                     &format!(
                         r#"
-const empty = await tools.wait_command({{}});
+const empty = await tools.wait_for({{}});
 if (empty.results.length || empty.pending.length) throw Error("unrelated cell selected");
-const {{results:[r]}} = await tools.wait_command({{session_ids:[{id}]}});
+const {{results:[r]}} = await tools.wait_for({{session_ids:[{id}]}});
 text([r.termination_reason,r.log_path]);
 "#
                     ),
@@ -844,6 +884,7 @@ async fn slow_foreground_command_reports_a_wait_until_it_ends() -> Result<()> {
         activity_id,
         kind,
         commands,
+        ..
     }) = started
     else {
         unreachable!("filtered above")
@@ -876,7 +917,7 @@ async fn user_steering_but_not_a_background_notice_wakes_a_quiet_job() -> Result
     let response = mount_code_mode_turn(&server, r#"
 const job = await tools.exec_command({cmd:"printf waiting; sleep 60", background:true});
 await tools.exec_command({cmd:"while [ ! -f release ]; do sleep .01; done", background:true});
-const r = await tools.wait_command({session_ids:[job.session_id]});
+const r = await tools.wait_for({session_ids:[job.session_id],after:"1h"});
 text([r.wake_reason, r.waited_ms >= 30000, r.results.length, r.pending.length,
       r.pending[0].session_id === job.session_id, r.pending[0].status, "output_tail" in r.pending[0]]);
 "#).await;
@@ -929,7 +970,7 @@ text(job.session_id);
 "#).await?;
     let start = custom_tool_output_items(&started.single_request(), "call-1");
     let id = text_item(&start, 1).parse::<i32>()?;
-    let code = format!("await tools.wait_command({{session_ids:[{id}]}});");
+    let code = format!("await tools.wait_for({{session_ids:[{id}]}});");
     responses::mount_sse_once(
         &server,
         sse(vec![
@@ -956,7 +997,7 @@ async fn background_pty_prompt_wakes_wait_and_preserves_the_transcript() -> Resu
     let server = responses::start_mock_server().await;
     let (_, mock) = run_code_mode_turn(&server, "collect a background terminal", r#"
 await tools.exec_command({cmd:"printf prompt; while [ ! -f finish ]; do sleep .01; done; printf done", tty:true, background:true});
-const wait = () => tools.wait_command({});
+const wait = () => tools.wait_for({});
 const batch = await wait();
 text([batch.wake_reason, batch.pending[0].status, batch.pending[0].output_tail]);
 await fs.writeFile("finish", "");
@@ -981,7 +1022,7 @@ async fn interrupting_a_wait_leaves_the_selected_command_alive() -> Result<()> {
     let (finished_tx, finished_rx) = oneshot::channel();
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();
     extensions.tool_lifecycle_contributor(Arc::new(InterruptedNestedToolObserver {
-        tool: "wait_command",
+        tool: "wait_for",
         started: Mutex::new(Some(started_tx)),
         finished: Mutex::new(Some(finished_tx)),
     }));
@@ -993,7 +1034,7 @@ async fn interrupting_a_wait_leaves_the_selected_command_alive() -> Result<()> {
     responses::mount_sse_once(&server, sse(vec![
         ev_custom_tool_call("wait-running", "exec", r#"
 const job = await tools.exec_command({cmd:"while [ ! -f release ]; do sleep .01; done; printf survived", background:true});
-await tools.wait_command({session_ids:[job.session_id]});
+await tools.wait_for({session_ids:[job.session_id],after:"1h"});
 "#),
         ev_completed("started"),
     ])).await;
@@ -1018,7 +1059,7 @@ await tools.wait_command({session_ids:[job.session_id]});
         &format!(
             r#"
 await fs.writeFile("release","ok");
-const {{results:[r]}} = await tools.wait_command({{session_ids:[{id}]}});
+const {{results:[r]}} = await tools.wait_for({{session_ids:[{id}]}});
 text(r.output);
 "#
         ),
