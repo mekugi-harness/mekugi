@@ -683,7 +683,10 @@ git diff rust-v0.173.0 HEAD
   Active thread status also exposes `waitingOnCommand` during command
   waits and `waitingOnRetry` during provider backoff and usage pauses.
   List and status clients with closed flag enums must accept both values.
-  Command waits show `Waiting for a command`. Code
+  Command waits show `Waiting for a command`. Reported retry and usage-reset
+  waits retain their current retry message in live thread activity and replay
+  the active retryable error notification on warm `thread/resume`, refreshing
+  any countdown when present. Code
   Mode reports reads and edits from `fs.*`, `utils.replaceFile` and
   `utils.updateJson`. While input streams, the roster names recognized
   tool actions and uses `Preparing a tool call` for unknown calls.
