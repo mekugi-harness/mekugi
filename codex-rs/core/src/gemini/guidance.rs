@@ -24,7 +24,7 @@ pub const DEVBOX_WAIT_MCP_DESCRIPTION: &str =
 pub const GEMINI_EXEC_GUIDANCE: &str = r#"Gemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed.
 Read and follow applicable instructions and the guides they reference before acting.
 Before finishing, ask yourself: if the user said "keep going", what in-scope work or verification remains? Do it now. Wait for checks, inspect results, fix failures within scope and recheck. Report anything you couldn't verify.
-If authorized work remains unfinished when stopping (not waiting on the user), end with [mekugi:continue] on its own line to continue."#;
+If authorized work remains unfinished when stopping (including hitting a per-turn tool-call limit or 0 remaining tool calls, not waiting on the user), do not report blocked or write a final-reply summary; emit only [mekugi:continue] on its own line (optionally preceded by a brief progress line) to continue automatically."#;
 
 /// Renders the first-request guidance for a workspace-enabled Gemini Web turn.
 pub fn render_first_request_guidance(helper_guidance: &str) -> String {

@@ -28,8 +28,14 @@ pub(super) struct Worker {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Response<T> {
-    Error { error: String },
-    Success { result: T },
+    Error {
+        error: String,
+        #[serde(default)]
+        retryable: bool,
+    },
+    Success {
+        result: T,
+    },
 }
 
 impl Worker {
@@ -116,8 +122,49 @@ impl Worker {
             .map_err(|e| io::Error::other(e.to_string()))?;
         match serde_json::from_str(&line)? {
             Response::Success { result } => Ok(result),
-            Response::Error { error } => Err(CodexErr::InvalidRequest(error)),
+            Response::Error {
+                error,
+                retryable: true,
+            } => Err(CodexErr::Stream(error)),
+            Response::Error {
+                error,
+                retryable: false,
+            } => Err(CodexErr::InvalidRequest(error)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_protocol::error::CodexErrorDetails;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn worker_error_retryable_flag_maps_to_stream_or_invalid_request() {
+        let retryable: Response<serde_json::Value> =
+            serde_json::from_str(r#"{"error":"Gemini Web rejected Neon.","retryable":true}"#)
+                .expect("parse retryable error");
+        let err = match retryable {
+            Response::Error {
+                error,
+                retryable: true,
+            } => CodexErr::Stream(error),
+            _ => panic!("expected retryable error"),
+        };
+        assert!(matches!(err.details(), CodexErrorDetails::Stream(_)));
+        assert!(err.retry_delay(/*retry_count*/ 1).is_some());
+
+        let terminal: Response<serde_json::Value> =
+            serde_json::from_str(r#"{"error":"Bad request"}"#).expect("parse terminal error");
+        let err = match terminal {
+            Response::Error {
+                error,
+                retryable: false,
+            } => CodexErr::InvalidRequest(error),
+            _ => panic!("expected terminal error"),
+        };
+        assert_eq!(err.retry_delay(/*retry_count*/ 1), None);
     }
 }
 

@@ -35,7 +35,10 @@ git diff rust-v0.173.0 HEAD
   Idle resets mark the initial context in local history so the first turn
   can refresh stale catalogs without replacing retained inputs.
   Gemini Web disables guardian auto-review and routes MCP and tool
-  approvals to the user.
+  approvals to the user. Retryable Gemini Web upstream errors (including
+  unconfirmed model degradation) map to native stream retries while
+  deferring remote cursor persistence until text, tool calls,
+  confirmations, or completion arrive.
 - Samples without provider counts refresh the context estimate without
   adding to cumulative usage or reporting estimated throughput.
 - `--turn-bridge-listen` serves authenticated private Gemini tool specs

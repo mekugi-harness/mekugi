@@ -122,6 +122,14 @@ class GeminiRetry extends Error {
   }
 }
 
+export class GeminiUpstreamError extends Error {
+  readonly retryable = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "GeminiUpstreamError";
+  }
+}
+
 function retryAfter(response: Response): number | undefined {
   const value = response.headers.get("retry-after")?.trim();
   if (!value) return;
@@ -1560,13 +1568,12 @@ export class GeminiWebClient {
     const prev = continuation ? JSON.parse(continuation) as GeminiContinuation : null;
     if (prev && !prev.cid) throw new Error("Invalid Gemini Web cursor.");
     const signal = options?.signal;
-    let unconfirmedRetries = 0;
     for (;;) {
       signal?.throwIfAborted();
       // Do not open the receipt route or publish a cursor for a downgraded model.
       const pending: ProviderEvent[] = [];
       let verified = false;
-      let published = false;
+      let textPublished = false;
       let toolStarted = false;
       try {
         const stream = this.streamProcessSession(
@@ -1598,26 +1605,26 @@ export class GeminiWebClient {
             verified = true;
             yield { type: "ready" };
             if (pending.length) {
-              published = true;
+              textPublished ||= pending.some((item) => item.type === "text");
               yield* pending;
               pending.length = 0;
             }
           } else if (verified) {
-            published = true;
+            textPublished ||= event.type === "text";
             yield event;
           } else {
             toolStarted ||= event.type === "tool";
             pending.push(event);
           }
         }
-        if (!verified) throw new Error("Gemini did not identify the responding model.");
+        if (!verified) throw new GeminiUpstreamError("Gemini did not identify the responding model.");
         return;
       } catch (err) {
         if (!(err instanceof GeminiRetry)) throw err;
         if (toolStarted || options?.toolStarted?.()) {
           throw new Error(`${err.message} Not retrying because a tool may have run.`);
         }
-        if (published) throw err;
+        if (textPublished) throw err;
         signal?.throwIfAborted();
         const timeout = AbortSignal.timeout(10_000);
         const usage = await this.getUsageLimits(
@@ -1627,15 +1634,11 @@ export class GeminiWebClient {
         const now = Date.now();
         const advised = err.retryAt && err.retryAt > now ? err.retryAt : 0;
         const reset = Math.max(exhaustedUntil(usage), advised);
-        // A model mismatch without a quota signal can also mean a catalog
-        // change. Do not create an endless series of rejected conversations.
-        if (reset > now) unconfirmedRetries = 0;
-        else if (++unconfirmedRetries > 2) throw err;
-        const retryAt = reset > now ? reset : now + 1000 * 2 ** (unconfirmedRetries - 1);
-        if (retryAt - now > 2_147_483_647) throw err;
-        const when = new Date(retryAt).toISOString();
+        if (reset <= now) throw new GeminiUpstreamError(err.message);
+        if (reset - now > 2_147_483_647) throw err;
+        const when = new Date(reset).toISOString();
         options?.onRetry?.(`${err.message} Retrying ${selectedModel.displayName} at ${when}.`, usage);
-        await sleep(retryAt - now, undefined, { signal });
+        await sleep(reset - now, undefined, { signal });
       }
     }
   }
@@ -2019,7 +2022,7 @@ export class GeminiWebClient {
                   // Gemini can send an error as a candidate, then repeat or revise
                   // it in the final frame. Don't publish it as an answer.
                   if (
-                    !lastText && !lastThought && !toolStarted &&
+                    !lastText &&
                     GENERIC_BACKEND_REJECTION_RE.test(cleaned.trim())
                   ) {
                     if (pendingRejectionText !== cleaned.trim()) madeProgress = true;
@@ -2069,7 +2072,7 @@ export class GeminiWebClient {
 
     if (pendingRejectionText && !lastText) {
       const modelLabel = selectedModel.displayName || `mode ${selectedModel.mode}`;
-      throw new Error(`Gemini Web rejected ${modelLabel} (${pendingRejectionText}).`);
+      throw new GeminiUpstreamError(`Gemini Web rejected ${modelLabel} (${pendingRejectionText}).`);
     }
     signal?.throwIfAborted();
     if (recovered) {
