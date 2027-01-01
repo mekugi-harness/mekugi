@@ -47,6 +47,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   `hooks/src/events/session_start.rs`),
   thread titles (`core/src/tools/handlers/title.rs`,
   `app-server/src/request_processors/thread_processor.rs`),
+  [native waits](docs/adr/0007-native-waits.md)
+  (`core/src/tools/handlers/unified_exec/wait_for.rs`),
   one-shot wake-ups (`core/src/tools/handlers/schedule_wakeup.rs`,
   `state/src/runtime/wakeups.rs`, `app-server/src/request_processors/wakeups.rs`),
   shell comparison, session waits, PTY batches and full command logs
@@ -125,6 +127,7 @@ Non-TUI Go owners under root `internal/`:
   `internal/acpbridge/answers.go` owns batching and transcript settlement.
   `app-server/src/code_mode_mcp/receipts.rs` stores display data for
   built-in ACP calls. `internal/acpbridge/receipts.go` attaches it.
+  `internal/acpbridge/wakeups.go` consumes the MCP reminder header.
   `acp-projection.ts` applies versioned patches and snapshot recovery.
   [Gemini Web](docs/guide/remote.md#gemini-web) uses native projection.
 - Terminal parsing and width-adaptive rendering live in `libraries/figureview/`

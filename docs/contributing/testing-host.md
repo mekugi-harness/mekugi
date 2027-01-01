@@ -13,8 +13,9 @@ yourself.
 Run the focused host suite against the managed runtime. It
 checks terminal resume, pickers, steering and queues, approval denial,
 side questions, one-off execution, and manual titles. Managed-runtime cases
-also exercise native `mrun` with piped input, backgrounded commands and `wait_command`,
-nested shell edits captured on command exit, and execution through a user hook,
+also exercise native `mrun` with piped input, `wait_for` with background
+commands, steering a reminder after registration, nested shell edits
+captured on command exit, and execution through a user hook,
 workspace relocation, Dash, and both restricted Linux sandbox modes.
 
 ```sh

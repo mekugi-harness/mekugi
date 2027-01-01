@@ -331,9 +331,10 @@ commands also keep their own changes in Details. See
 
 The line above the composer and each row in **Agents** show what the agent
 is thinking about, taken from its latest reasoning summary. Agents without
-summaries show the current action instead. While an agent is blocked on a
-command, its line names it, for example `Waiting for cargo test`. Waiting for
-agents, retry notices and `Waiting for model response` also temporarily
+summaries show the current action instead. While an agent waits, the line
+shows its next action if supplied, for example “I'll compare SSD writes.”
+Otherwise a command wait names the command, such as `Waiting for cargo test`.
+Agent waits, retry notices and `Waiting for model response` also temporarily
 replace the summary. The composer line adds elapsed time and connection
 problems. After 30 seconds without activity it shows how long
 the thread has been quiet. Hover over the ring beside the model or focus

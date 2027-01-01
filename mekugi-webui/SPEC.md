@@ -112,7 +112,7 @@ Native-local filesystem/editor actions remain native-terminal-only.
   A sidebar dot marks unread messages
   (assistant messages, final replies, and async user messages).
   Keep background results unread after the transcript detaches.
-  An online idle thread with scheduled wake-ups shows a moon and the
+  An online idle or reminder-waiting thread with scheduled wake-ups shows a moon and the
   countdown to the earliest alarm, or Due until admitted. Active work
   and requests for attention take precedence. Keep the bell visible until
   the last approval or question is resolved, including async questions in
