@@ -82,6 +82,13 @@ re-introducing the stock Codex patterns Mekugi deliberately changed or removed:
   helpers inside upstream Code Mode) over `apply_patch`, custom editing
   languages, hashline formats or compressed wire protocols that inflate prompt
   overhead and fight model priors.
+- **Postel's Law for tool ergonomics; fail fast on ambiguity.** Be liberal in
+  what tools accept when agent intent is unambiguous and safe (tolerant
+  clamping of `end` past EOF in `mcat` and `utils.replaceText`, skipping
+  benign unknown flags in read helpers), and conservative in what they emit.
+  Fail fast on genuinely ambiguous, destructive, or invalid operations (such
+  as `start` past EOF, `start > end`, or mismatched literal edits) so agents
+  do not burn round trips fighting pedantic validation.
 - **Lean cold-start surface with no competing modes.** Make upstream Code Mode
   the sole execution interface and keep one quiet flat UI. Reject direct tool
   mode, collaboration/plan modes, `update_plan`, blocking `request_user_input`,
