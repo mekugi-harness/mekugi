@@ -96,6 +96,18 @@
   let mountedSource: Stream | AcpStreamAdapter | undefined;
   let mountedScroller: HTMLElement | undefined;
   let pagingViewport: HTMLElement | undefined;
+  let lastScrollTop = 0;
+  let lastMaxScroll = 0;
+
+  function recordScrollMetrics(viewport: HTMLElement) {
+    lastScrollTop = viewport.scrollTop;
+    lastMaxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  }
+
+  function pinToBottom(viewport: HTMLElement) {
+    viewport.scrollTop = viewport.scrollHeight;
+    recordScrollMetrics(viewport);
+  }
 
   type ReadingPosition = NonNullable<Stream["scroll"]>;
   const rowIdentity = (entry: Entry) =>
@@ -715,7 +727,12 @@
       if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
       if (!loaded) {
         jumping = false;
-        if (unread && source) source.scroll = readingPosition(viewport);
+        if (unread) {
+          pinned = true;
+          if (windowActive) syncWindow(viewport);
+          pinToBottom(viewport);
+          if (source) source.scroll = { top: viewport.scrollTop, pinned: true };
+        }
         return;
       }
     }
@@ -738,6 +755,12 @@
     const row = found.row;
     if (!row) {
       jumping = false;
+      if (unread) {
+        pinned = true;
+        if (windowActive) syncWindow(viewport);
+        pinToBottom(viewport);
+        if (source) source.scroll = { top: viewport.scrollTop, pinned: true };
+      }
       return;
     }
     for (
@@ -803,7 +826,12 @@
         }
         jumping = false;
         row.removeAttribute("data-anchor-layout");
+        recordScrollMetrics(viewport);
         if (scroller === viewport && transcript === source) {
+          if (unread && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
+            pinned = true;
+            if (source) source.scroll = { top: viewport.scrollTop, pinned: true };
+          }
           syncWindow(viewport);
           if (!pinned) syncActiveLandmark(viewport);
         }
@@ -846,8 +874,13 @@
         const next = computeWindowRange(windowLayout, 0, viewport.clientHeight, { pinned: true });
         windowStart = next.start;
         windowEnd = next.end;
+        pinToBottom(viewport);
+        void tick().then(() => {
+          if (pinned && scroller === viewport) pinToBottom(viewport);
+        });
+        return;
       }
-      viewport.scrollTop = viewport.scrollHeight;
+      pinToBottom(viewport);
       return;
     }
     const anchor = position.anchor;
@@ -886,6 +919,7 @@
         anchor.offset
       : position.top;
     if (Math.abs(viewport.scrollTop - top) >= 1) viewport.scrollTop = top;
+    recordScrollMetrics(viewport);
   }
 
   async function maybeEarlier(viewport: HTMLElement) {
@@ -926,10 +960,24 @@
     // Opening the phone/tablet drawer can reflow rows, but its inert canvas
     // is excluded from hit testing. Keep the last reading anchor while covered.
     if (viewport.closest("[inert]")) return;
-    const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    // A slow swipe starts inside the old follow threshold. Detach before a
-    // resize or streaming update can pull the reader back to the bottom.
-    if (!jumping) pinned = distance <= 1;
+    const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    const distance = maxScroll - viewport.scrollTop;
+    if (!jumping) {
+      if (pinned) {
+        // A slow swipe starts inside the old follow threshold. Detach as soon
+        // as the reader moves scrollTop upward, while ignoring layout growth
+        // (hydration, deferred rows, window measurement) that grows maxScroll
+        // without the reader scrolling up.
+        if (distance > 1 && viewport.scrollTop < lastScrollTop - 0.5) {
+          pinned = false;
+        } else if (distance > 1 && maxScroll > lastMaxScroll) {
+          pinToBottom(viewport);
+        }
+      } else if (distance <= 1) {
+        pinned = true;
+      }
+    }
+    recordScrollMetrics(viewport);
     if (pinned) {
       cancelScrollMeasure();
       source.scroll = { top: viewport.scrollTop, pinned: true };
@@ -1046,7 +1094,7 @@
     if (!pinned || !viewport) return;
     if (windowActive) syncWindow(viewport);
     void tick().then(() => {
-      if (pinned && scroller === viewport) viewport.scrollTop = viewport.scrollHeight;
+      if (pinned && scroller === viewport) pinToBottom(viewport);
     });
   });
 
@@ -1063,7 +1111,7 @@
       }
       lastViewportWidthBucket = bucket;
       if (pinned && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) {
-        viewport.scrollTop = viewport.scrollHeight;
+        pinToBottom(viewport);
       }
       // A short initial page may not be scrollable at all.
       if (viewport.scrollHeight <= viewport.clientHeight) void maybeEarlier(viewport);
@@ -1224,8 +1272,9 @@
     const scrollBottom = () => {
       if (!pinned || scroller !== viewport) return;
       if (options?.instant) {
-        viewport.scrollTop = viewport.scrollHeight;
+        pinToBottom(viewport);
       } else {
+        recordScrollMetrics(viewport);
         viewport.scrollTo({ top: viewport.scrollHeight, behavior: preferredScrollBehavior() });
       }
     };

@@ -506,3 +506,95 @@ test("ErrorBoundary isolates an earlier $effect crash from ThreadDocks and Compo
     target.remove();
   }
 });
+
+test("opening a pinned virtualized transcript stays at the bottom across layout growth and detaches on upward scroll", async () => {
+  await page.viewport(1280, 800);
+  const target = document.createElement("div");
+  target.style.height = "500px";
+  target.style.display = "flex";
+  target.style.flexDirection = "column";
+  document.body.append(target);
+
+  const entries = Array.from({ length: 16 }, (_, idx) => {
+    const turn = idx + 1;
+    const base = turn * 2 - 1;
+    return [
+      {
+        position: base,
+        seq: base,
+        turn,
+        turnId: `t${turn}`,
+        kind: "user" as const,
+        text: `Prompt ${turn}`,
+      },
+      {
+        position: base + 1,
+        seq: base + 1,
+        turn,
+        turnId: `t${turn}`,
+        kind: "assistant" as const,
+        text: `Reply ${turn} with enough content to fill the transcript viewport.`,
+      },
+    ];
+  }).flat();
+
+  const mockStream: Record<string, unknown> = {
+    scroll: undefined,
+    hydrating: false,
+    loadingEarlier: false,
+    hasEarlier: false,
+    connection: "open",
+    session: { thread: "t-scroll" },
+    threadId: "t-scroll",
+    machine: { id: "m1" },
+    jumps: 0,
+    entry: () => undefined,
+    earlier: async () => false,
+    unreadEntry: () => undefined,
+  };
+
+  const view = mount(Transcript, {
+    target,
+    props: {
+      entries,
+      transcript: mockStream as never,
+    },
+  });
+
+  try {
+    await tick();
+    const scroller = target.querySelector<HTMLElement>(".transcript-scroller")!;
+    const content = scroller.firstElementChild as HTMLElement;
+    await expect
+      .poll(() => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
+      .toBeLessThanOrEqual(2);
+    expect(within(target).queryByRole("button", { name: "Latest" })).toBeNull();
+
+    // Simulate layout growth (deferred rows / hydration / window measurement)
+    // followed by a scroll event without the user moving scrollTop upward.
+    const filler = document.createElement("div");
+    filler.style.height = "600px";
+    content.append(filler);
+    scroller.dispatchEvent(new Event("scroll"));
+    await tick();
+
+    await expect
+      .poll(() => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
+      .toBeLessThanOrEqual(2);
+    expect(within(target).queryByRole("button", { name: "Latest" })).toBeNull();
+    expect((mockStream.scroll as { pinned: boolean } | undefined)?.pinned).toBe(true);
+
+    // A small upward user scroll detaches immediately.
+    scroller.scrollTop = Math.max(0, scroller.scrollTop - 4);
+    scroller.dispatchEvent(new Event("scroll"));
+    await tick();
+
+    await expect
+      .poll(() => within(target).queryByRole("button", { name: "Latest" }))
+      .not.toBeNull();
+    expect((mockStream.scroll as { pinned: boolean } | undefined)?.pinned).toBe(false);
+  } finally {
+    await unmount(view);
+    target.remove();
+  }
+});
