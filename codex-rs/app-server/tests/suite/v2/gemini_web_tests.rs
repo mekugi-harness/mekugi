@@ -758,7 +758,7 @@ async fn steer_during_exchange(rollover: bool) -> Result<()> {
     let home = TempDir::new()?;
     let home = home.path();
     let config = if rollover {
-        "model_auto_compact_token_limit = 4096\n"
+        "model_auto_compact_token_limit = 8192\n"
     } else {
         ""
     };
@@ -1925,5 +1925,93 @@ async fn devbox_disconnect_preserves_midturn_notices_for_next_exchange() -> Resu
     assert_eq!(agent_msg["recipient"], "/root");
     assert_eq!(agent_msg["content"][0]["type"], "input_text");
     assert_eq!(agent_msg["content"][0]["text"], body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_web_first_request_guidance_snapshot() -> Result<()> {
+    const MACOS_SHELL_HINT: &str =
+        "- On macOS, set `shell` to `bash` unless the task requires another shell.";
+    let home = TempDir::new()?;
+    let home = home.path();
+    let project = TempDir::new()?;
+    let cwd = project.path();
+    let helpers = TempDir::new()?;
+    for name in ["mfinspect", "mcat", "msymbol", "mrun", "mchanges"] {
+        let path = helpers.path().join(name);
+        #[cfg(unix)]
+        codex_utils_cargo_bin::write_executable(&path, "")?;
+        #[cfg(not(unix))]
+        std::fs::write(&path, "")?;
+    }
+    let helper_path = helpers.path().display().to_string();
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "approval_policy = \"never\"\n[shell_environment_policy.set]\nPATH = {helper_path:?}\n"
+        ),
+    )?;
+    std::fs::write(home.join("mode"), "72")?;
+
+    let mut app = launch_as(home, "mekugi").await?;
+    let mut env = serde_json::to_value(app.auto_env_params()?)?;
+    env["cwd"] = json!(cwd);
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": cwd,
+            "environments": [env],
+            "modelProvider": "gemini-web",
+            "model": "72",
+            "config": {"gemini_web": {"workspace_context": true}}
+        }),
+    )
+    .await?;
+    let thread = started["thread"]["id"].as_str().unwrap();
+
+    send(&mut app, thread, "Inspect the available tools.").await?;
+    let req1 = captured(home)?;
+    let input1 = req1["input"].as_array().context("request input array")?;
+    let first_msg = input1[0]["content"][0]["text"]
+        .as_str()
+        .context("first guidance message text")?;
+    let second_msg = input1[1]["content"][0]["text"]
+        .as_str()
+        .context("follow-up actions message text")?;
+    assert!(
+        first_msg.contains("### Session shell helpers"),
+        "missing shell helpers in first Gemini Web request: {first_msg}"
+    );
+    assert!(
+        second_msg.contains("<follow_up_actions>"),
+        "expected follow_up_actions immediately after first-request guidance: {second_msg}"
+    );
+    assert_eq!(
+        first_msg.lines().any(|line| line == MACOS_SHELL_HINT),
+        cfg!(target_os = "macos")
+    );
+    let normalized_first = first_msg
+        .lines()
+        .filter(|line| *line != MACOS_SHELL_HINT)
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let devbox_specs = codex_app_server::devbox_tool_specs();
+    let snapshot = format!(
+        "# first_request_guidance\n{normalized_first}\n\n# follow_up_actions\n{second_msg}\n\n# devbox_tool_specs\n{}",
+        serde_json::to_string_pretty(&devbox_specs)?
+    );
+    insta::assert_snapshot!("gemini_web_first_request_guidance", snapshot);
+
+    // Follow-up turn must not repeat the first-request guidance once cursor is set.
+    send(&mut app, thread, "Second turn.").await?;
+    let req2 = captured(home)?;
+    let input2_str = req2["input"].to_string();
+    assert!(
+        !input2_str.contains("# Mekugi Devbox"),
+        "follow-up turn should not repeat first-request guidance: {input2_str}"
+    );
+    assert!(input2_str.contains("Second turn."));
     Ok(())
 }
