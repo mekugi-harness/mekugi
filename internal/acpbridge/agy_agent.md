@@ -58,21 +58,6 @@ wait(args: {
 })
 ```
 
-## `schedule_wakeup`
-
-For a long wait or future check, schedule once and end the turn instead of sleeping, polling or looping on wait_command. Use after: "5m" or at: RFC 3339 with offset. Put session IDs in reason for later checks. Resumes this idle thread at the deadline, not on command exit.
-
-```ts
-schedule_wakeup(args: {
-  // Delay: e.g. 30s, 5m, 24h, 2d.
-  after?: string;
-  // RFC 3339 timestamp with offset.
-  at?: string;
-  // Reminder label, 1–512 bytes.
-  reason?: string;
-})
-```
-
 ## `title`
 
 Name the thread once before starting work when the task is clear (3-6 words for the overall topic). Threads have no default title. Rename only for an unrelated task, not follow-ups, steers, or phases.
@@ -86,7 +71,7 @@ title(args: { title: string; })
 Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and files or shell redirection for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
-- Locate symbols/outline (`mfinspect`) before reading bodies (`mcat`); read only needed ranges (don't dump every matched file). Batch independent reads or edits (`await Promise.allSettled(...)`) and chain related short shell/git commands (`&&`/`;`) in one call instead of per-item loops; give each long-running/test job its own shell call so it can be cancelled independently, and overlap background runs with other work or `wait_command` in the same cell when nothing else can proceed.
+- Locate symbols/outline (`mfinspect`) before reading bodies (`mcat`); read only needed ranges (don't dump every matched file). Batch independent reads or edits (`await Promise.allSettled(...)`) and chain related short shell/git commands (`&&`/`;`) in one call instead of per-item loops; give each long-running/test job its own shell call so it can be cancelled independently, and overlap background runs with other work or wait for them in the same cell when nothing else can proceed.
 - Filter large results in JS; print each result once.
 
 - Global helpers:
@@ -106,7 +91,7 @@ Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: n
 `await utils.replaceFile(path, transform)` edits UTF-8 via a sync or async string transform, skipping unchanged writes. Shorthand `await utils.replaceFile(path, oldText, newText, opts?)` uses the same literal checks.
 
 ### `exec_command`
-Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
+Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use the session ID to wait or reread.
 
 exec tool declaration:
 ```ts
@@ -137,7 +122,6 @@ declare const tools: { exec_command(cmd: string, options?: {
   original_token_count: number;
   output: string;
   returned_token_count: number;
-  // Session ID for wait_command.
   session_id?: number;
   status: "completed" | "backgrounded" | "interactive";
   termination_reason?: "timeout" | "cancelled" | "failed";
@@ -186,17 +170,23 @@ exec tool declaration:
 declare const tools: { send_message_to_user_async(message: string): Promise<{ accepted: boolean; }>; };
 ```
 
-### `wait_command`
-Wait for all or reread results. May wake on idle, PTY output or after 5 min. Rewait on pending IDs.
+### `wait_for`
+Wait for all or reread. May wake on nonzero exit, idle, PTY output, steer or 5 min. Rewait on pending IDs. With IDs and a time, wait for all, steer or deadline only. A time without IDs sets an independent one-shot reminder.
 
 exec tool declaration:
 ```ts
-declare const tools: { wait_command(args: {
+declare const tools: { wait_for(args: {
+  // Delay, e.g. 30s, 5m, 1h, 2d. Use after or at, not both.
+  after?: string;
+  // Future RFC 3339 timestamp with offset.
+  at?: string;
   // Combined completed output budget.
   max_output_tokens?: number /* minimum: 0.0 */;
-  // Distinct IDs, including earlier cells. Omit for this cell's uncollected sessions.
+  // Brief first-person next action (1–512 bytes).
+  reason?: string;
+  // Distinct IDs, including earlier cells. Untimed: omit for this cell's uncollected sessions.
   session_ids?: Array<number>;
-}): Promise<{ pending: Array<{ elapsed_ms: number; idle_ms: number; log_path?: string; output_tail?: string; session_id: number; status: "running" | "interactive" | "finalizing"; }>; results: Array<{
+}): Promise<{ at?: string; id?: string; pending: Array<{ elapsed_ms: number; idle_ms: number; log_path?: string; output_tail?: string; session_id: number; status: "running" | "interactive" | "finalizing"; }>; results: Array<{
   chunk_id?: string;
   // Run ID for mekugi:run/<id>.
   event_call_id?: string;
@@ -213,11 +203,13 @@ declare const tools: { wait_command(args: {
   total_lines?: number;
   truncated: boolean;
   wall_time_seconds: number;
-} | { event_call_id: string; result_blocked: boolean; session_id: number; status: "completed"; }>; waited_ms: number; wake_reason: "completed" | "wait_elapsed" | "output_idle" | "interactive_output" | "steered"; }>; };
+} | { event_call_id: string; result_blocked: boolean; session_id: number; status: "completed"; }>; waited_ms: number; wake_reason: "completed" | "command_failed" | "wait_elapsed" | "output_idle" | "interactive_output" | "steered" | "scheduled"; }>; };
 ```
 
 - Use `workdir` for a cell-specific cwd. An explicit first-line
   `// @exec:` pragma overrides the corresponding cell options.
+- A time-only `wait_for` returns `scheduled`. Finish the cell to send
+  the reminder to the connector. It resumes the session when idle.
 - On `Recover:`, use the supplied pragma and `@@ <line>` diff to retry.
 - `as_settled(promises)` and `stream_settled(promises, emit)` stream
   successes and failures as promises settle.

@@ -5190,7 +5190,8 @@
         "waitingOnApproval",
         "waitingOnUserInput",
         "waitingOnCommand",
-        "waitingOnRetry"
+        "waitingOnRetry",
+        "waitingOnReminder"
       ],
       "type": "string"
     },
