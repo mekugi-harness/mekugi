@@ -318,3 +318,44 @@ async fn interruption_releases_the_http_caller_and_stalled_calls_hit_the_deadlin
     })
     .await
 }
+
+#[tokio::test]
+async fn shutdown_bounds_graceful_drain_when_connection_stays_open() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let token = Uuid::new_v4().simple().to_string();
+    let app = router(token.clone())?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+
+    let turn = TurnSocket::bind()?;
+    let ticket = turn.ticket().simple();
+    let client = Client::builder().no_proxy().build()?;
+    let server_task = tokio::spawn(serve_turn_bridge(
+        listener,
+        app,
+        async move {
+            let _ = stopped.await;
+        },
+        Duration::from_millis(100),
+    ));
+
+    let in_flight = tokio::spawn(
+        client
+            .post(format!("http://{addr}/exec"))
+            .bearer_auth(&token)
+            .header("idempotency-key", Uuid::new_v4().simple().to_string())
+            .json(&json!({
+                "code": format!("// @exec: {{\"receipt\":\"{ticket}\"}}\ntext(1)")
+            }))
+            .send(),
+    );
+
+    let (_call, _responder) = turn.accept().await?;
+    let _ = stop.send(());
+    let server_result = tokio::time::timeout(Duration::from_secs(1), server_task)
+        .await
+        .context("turn bridge graceful shutdown exceeded drain timeout")??;
+    server_result?;
+    in_flight.abort();
+    Ok(())
+}

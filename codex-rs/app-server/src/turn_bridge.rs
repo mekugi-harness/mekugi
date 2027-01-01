@@ -4,6 +4,8 @@
 
 mod tools;
 
+use std::future::Future;
+use std::future::IntoFuture;
 use std::net::IpAddr;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -47,6 +49,7 @@ use crate::code_mode_mcp::check_auth;
 
 const TOKEN_ENV: &str = "MEKUGI_TURN_BRIDGE_TOKEN";
 const MAX_REQUEST_TIME: Duration = Duration::from_secs(24);
+const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 type Failure = (StatusCode, &'static str);
 
 struct Bridge {
@@ -112,15 +115,46 @@ pub async fn run_turn_bridge(listen: SocketAddr) -> anyhow::Result<()> {
     let mut term = tokio::signal::unix::signal(SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(SignalKind::interrupt())?;
     eprintln!("Turn bridge listening on {}", listener.local_addr()?);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
+    serve_turn_bridge(
+        listener,
+        app,
+        async move {
             tokio::select! {
                 _ = term.recv() => (),
                 _ = interrupt.recv() => (),
             }
-        })
-        .await
-        .context("serve turn bridge")
+        },
+        SHUTDOWN_DRAIN_TIMEOUT,
+    )
+    .await
+}
+
+#[tracing::instrument(skip_all)]
+async fn serve_turn_bridge<F>(
+    listener: TcpListener,
+    app: Router,
+    shutdown: F,
+    drain_timeout: Duration,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let (drain_tx, drain_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut server = std::pin::pin!(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                shutdown.await;
+                let _ = drain_tx.send(());
+            })
+            .into_future()
+    );
+    tokio::select! {
+        res = &mut server => res.context("serve turn bridge"),
+        _ = drain_rx => match tokio::time::timeout(drain_timeout, server).await {
+            Ok(res) => res.context("serve turn bridge"),
+            Err(_) => Ok(()),
+        },
+    }
 }
 
 fn router(token: String) -> anyhow::Result<Router> {
