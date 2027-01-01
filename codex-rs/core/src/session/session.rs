@@ -1622,7 +1622,7 @@ impl Session {
                 config.features.enabled(Feature::ContentItemKinds),
                 reasoning_effort_override_enabled,
                 config.features.enabled(Feature::EnableRequestCompression),
-                config.features.enabled(Feature::RuntimeMetrics),
+                /*enable_runtime_metrics*/ false,
                 Self::build_model_client_beta_features_header(config.as_ref()),
                 /*concurrent_reasoning_summaries_enabled*/
                 config
@@ -1845,7 +1845,6 @@ impl Session {
                     service_tier: thread_config.service_tier,
                     approval_policy: thread_config.approval_policy,
                     approvals_reviewer: thread_config.approvals_reviewer,
-                    network_proxy: None,
                     permission_profile: thread_config.permission_profile,
                     active_permission_profile: thread_config.active_permission_profile,
                     reasoning_effort: thread_config.reasoning_effort,

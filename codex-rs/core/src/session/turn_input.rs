@@ -1325,10 +1325,6 @@ async fn pending_turn_input(
     turn_id: &str,
     input_metadata: UserInputMetadata,
 ) -> TurnInput {
-    let retain = match &input {
-        SubmittedTurnInput::AnnotatedResponseItem(input) => input.annotations.retain,
-        _ => false,
-    };
     match input {
         SubmittedTurnInput::UserInput { content, client_id } => TurnInput::UserInput {
             content,
@@ -1345,7 +1341,7 @@ async fn pending_turn_input(
                 ResponseItem::FunctionCallOutput { call_id: None, .. }
             ) =>
         {
-            let mut metadata = if let Some(fragment) = sender_messages {
+            let metadata = if let Some(fragment) = sender_messages {
                 let config = session.get_config().await;
                 let text = if let Some(budget) = &config.guardian_sync_elastic_budget {
                     fragment.render_elastic(budget)
@@ -1372,12 +1368,6 @@ async fn pending_turn_input(
             } else {
                 None
             };
-            if retain
-                && session.enabled(Feature::RetainClientToolOutputs)
-                && matches!(item, ResponseItem::FunctionCallOutput { name: Some(_), .. })
-            {
-                metadata.get_or_insert_default().retain_across_windows = Some(true);
-            }
             TurnInput::FunctionCallOutput(ResponseItemEnvelope { item, metadata })
         }
         SubmittedTurnInput::ResponseItem(item)

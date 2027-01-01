@@ -28,12 +28,8 @@ pub use feature_configs::GuardianV2ConfigToml;
 pub use feature_configs::GuardianV2ReviewScopeConfigToml;
 pub use feature_configs::GuardianV2TranscriptConfigToml;
 pub use feature_configs::GuardianV2TranscriptSource;
-pub use feature_configs::GuardianV3ConfigToml;
-pub use feature_configs::GuardianV3HousekeeperConfigToml;
-pub use feature_configs::GuardianV3ReviewerConfigToml;
 pub use feature_configs::MultiAgentV2ConfigToml;
 pub use feature_configs::NonPrefixedMcpToolNamesConfigToml;
-pub use feature_configs::RemoteMessageBoardConfigToml;
 use feature_configs::RemovedAppsMcpPathOverrideConfigToml;
 pub use feature_configs::RolloutBudgetConfigToml;
 pub use feature_configs::TokenBudgetConfigToml;
@@ -213,7 +209,6 @@ pub enum Feature {
     /// Removed compatibility flag for working-directory-relative turn diffs.
     CwdRelativeTurnDiffs,
     /// Enable runtime metrics snapshots via a manual reader.
-    RuntimeMetrics,
     /// Capture internal direct-tool dependency paths for turn attribution.
     CriticalPathTiming,
     /// Enable startup memory extraction and file-backed memory consolidation.
@@ -266,9 +261,7 @@ pub enum Feature {
     /// Interrupt upstream inference when a turn is cancelled.
     InterruptOnCancel,
     /// Enable shared discussion tools for an agent tree.
-    AgentMessageBoard,
     /// Expose a tree-scoped in-memory message board through HTTP MCP.
-    AgentMessageBoardMcp,
     /// Removed compatibility flag retained as a no-op.
     MultiAgentMode,
     /// Removed compatibility flag for the deleted agent-job tools.
@@ -475,12 +468,9 @@ pub enum Feature {
     GuardianV2,
     /// Run Decisions alongside Guardian V2 for measurement without changing approvals.
     GuardianV2DecisionsComparison,
-    /// Enable Guardian V3 integrations.
-    GuardianV3,
     /// Removed compatibility flag for the unused Guardian extension prototype.
     GuardianExt,
     /// Enable persisted thread goals and automatic goal continuation.
-    Goals,
     /// Add current context-window metadata to model-visible context.
     TokenBudget,
     /// Enables experimental context management.
@@ -520,7 +510,6 @@ pub enum Feature {
     /// Retain client-authored developer messages across compacted context windows.
     RetainClientDeveloperMessages,
     /// Honor client-requested tool-output retention across context windows.
-    RetainClientToolOutputs,
     /// Register an ephemeral runtime for OpenAI request authentication.
     RuntimeAgentInstances,
     /// Enable workspace dependency support.
@@ -878,13 +867,7 @@ impl Features {
             .enable(Feature::ReasoningEffortOverride)
             .enable(Feature::TokenBudget)
             .enable(Feature::MultiAgentV2)
-            .disable(Feature::RetainClientToolOutputs)
-            .disable(Feature::Goals)
-            .disable(Feature::AgentMessageBoard)
-            .disable(Feature::AgentMessageBoardMcp)
             .disable(Feature::Apps)
-            .disable(Feature::RuntimeMetrics)
-            .disable(Feature::GuardianV3)
             .disable(Feature::SendMessageToUserAsync);
     }
 }
@@ -999,8 +982,6 @@ pub struct FeaturesToml {
     )]
     pub guardianv2: Option<FeatureToml<GuardianV2ConfigToml>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub guardianv3: Option<FeatureToml<GuardianV3ConfigToml>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_v2: Option<FeatureToml<MultiAgentV2ConfigToml>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<FeatureToml<TokenBudgetConfigToml>>,
@@ -1051,9 +1032,6 @@ impl FeaturesToml {
             && let Some(enabled) = config.thread_context
         {
             entries.insert(Feature::GuardianThreadContext.key().to_string(), enabled);
-        }
-        if let Some(enabled) = self.guardianv3.as_ref().and_then(FeatureToml::enabled) {
-            entries.insert(Feature::GuardianV3.key().to_string(), enabled);
         }
         if let Some(enabled) = self.multi_agent_v2.as_ref().and_then(FeatureToml::enabled) {
             entries.insert(Feature::MultiAgentV2.key().to_string(), enabled);
@@ -1452,12 +1430,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
-        id: Feature::RuntimeMetrics,
-        key: "runtime_metrics",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
         id: Feature::CriticalPathTiming,
         key: "critical_path_timing",
         stage: Stage::UnderDevelopment,
@@ -1692,18 +1664,6 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::WakeOnAgentMessages,
         key: "wake_on_agent_messages",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::AgentMessageBoard,
-        key: "agent_message_board",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::AgentMessageBoardMcp,
-        key: "agent_message_board_mcp",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
@@ -2266,21 +2226,9 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
-        id: Feature::GuardianV3,
-        key: "guardianv3",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
         id: Feature::GuardianExt,
         key: "guardian_ext",
         stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::Goals,
-        key: "goals",
-        stage: Stage::Stable,
         default_enabled: false,
     },
     FeatureSpec {
@@ -2443,12 +2391,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::RetainClientDeveloperMessages,
         key: "retain_client_developer_messages",
         stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::RetainClientToolOutputs,
-        key: "retain_client_tool_outputs",
-        stage: Stage::Stable,
         default_enabled: false,
     },
     FeatureSpec {

@@ -10329,7 +10329,6 @@ wait_agent_enabled = false
 interrupt_at_item_boundary = true
 disable_native_tools = true
 disable_direct_message = true
-message_board_in_memory = true
 
 [agents]
 max_concurrent_threads_per_session = 9
@@ -10388,7 +10387,6 @@ max_concurrent_threads_per_session = 9
     assert!(config.multi_agent_v2.interrupt_at_item_boundary);
     assert!(config.multi_agent_v2.disable_native_tools);
     assert!(config.multi_agent_v2.disable_direct_message);
-    assert!(config.multi_agent_v2.message_board_in_memory);
 
     Ok(())
 }

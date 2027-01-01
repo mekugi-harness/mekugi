@@ -110,9 +110,8 @@ pub(crate) fn should_retain_client_item(item: &ResponseItemEnvelope, features: &
     if let Some(retain) = item.metadata.as_ref().and_then(|m| m.retain_across_windows) {
         return retain;
     }
-    (features.enabled(Feature::RetainClientDeveloperMessages)
-        && is_client_authored_developer_message(item))
-        || (features.enabled(Feature::RetainClientToolOutputs) && is_retained_tool_output(item))
+    features.enabled(Feature::RetainClientDeveloperMessages)
+        && is_client_authored_developer_message(item)
 }
 
 /// Inserts canonical initial context into replacement history at the

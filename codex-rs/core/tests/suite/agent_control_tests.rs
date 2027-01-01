@@ -331,13 +331,9 @@ async fn test_with_host_control(
     let extra_features = extra_features.to_vec();
     let test = test_codex()
         .with_config(move |config| {
-            for feature in [
-                Feature::Collab,
-                Feature::MultiAgentV2,
-                Feature::AgentMessageBoard,
-            ]
-            .into_iter()
-            .chain(extra_features.iter().copied())
+            for feature in [Feature::Collab, Feature::MultiAgentV2]
+                .into_iter()
+                .chain(extra_features.iter().copied())
             {
                 config
                     .features

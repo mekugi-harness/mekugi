@@ -2138,10 +2138,6 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                 .features
                 .enable(Feature::MultiAgentV2)
                 .expect("test config should allow feature update");
-            config
-                .features
-                .enable(Feature::AgentMessageBoard)
-                .expect("test config should allow channel tools");
             config.ephemeral = false;
             config.multi_agent_v2.expose_spawn_agent_model_overrides = false;
             config.code_mode.disable_in_process_fallback = true;

@@ -359,11 +359,6 @@ pub async fn load_config_layers_state(
         if let Some(cli_overrides_layer) = cli_overrides_layer.as_ref() {
             merge_toml_values(&mut merged_so_far, cli_overrides_layer);
         }
-        let trusted_broker_config = credential_broker_trusted_config(
-            &merged_so_far,
-            &thread_config_layers,
-            &loaded_config_layers,
-        );
         // Managed config wins over CLI config. Apply it before choosing the
         // project root and trust, but keep its final layers above project config.
         project_discovery::merge_managed_config_for_discovery(
@@ -385,10 +380,9 @@ pub async fn load_config_layers_state(
                 return Err(err);
             }
         };
-        let mut project_trust_context = match project_trust_context(
+        let project_trust_context = match project_trust_context(
             fs,
             &merged_so_far,
-            &trusted_broker_config,
             &cwd,
             &project_root_markers,
             codex_home,
@@ -412,11 +406,6 @@ pub async fn load_config_layers_state(
                 return Err(err);
             }
         };
-        apply_credential_broker_requirements(
-            &mut project_trust_context,
-            &requirements,
-            &trusted_broker_config,
-        );
         let project_layers = load_project_layers(
             fs,
             &cwd,
@@ -1042,54 +1031,6 @@ fn toml_value_from_serializable<T: serde::Serialize>(value: T) -> io::Result<Tom
     TomlValue::try_from(value).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CredentialBrokerProjectState {
-    Unconfigured,
-    Disabled,
-    Enabled,
-}
-
-fn apply_credential_broker_requirements(
-    context: &mut ProjectTrustContext,
-    requirements: &ConfigRequirements,
-    trusted_broker_config: &TomlValue,
-) {
-    let credential_masking_enabled = requirements
-        .feature_requirements
-        .as_ref()
-        .and_then(|requirements| requirements.entries.get("credential_masking"))
-        .copied()
-        .or_else(|| {
-            trusted_broker_config
-                .get("features")
-                .and_then(|features| features.get("credential_masking"))
-                .and_then(TomlValue::as_bool)
-        })
-        .unwrap_or(false);
-    if !credential_masking_enabled
-        && context.credential_broker == CredentialBrokerProjectState::Unconfigured
-    {
-        return;
-    }
-    let enabled = credential_masking_enabled
-        || requirements
-            .feature_requirements
-            .as_ref()
-            .and_then(|requirements| requirements.entries.get("network_proxy"))
-            .copied()
-            .unwrap_or(context.credential_broker == CredentialBrokerProjectState::Enabled);
-    context.credential_broker = if enabled
-        && requirements
-            .network
-            .as_ref()
-            .is_none_or(|network| network.enabled != Some(false))
-    {
-        CredentialBrokerProjectState::Enabled
-    } else {
-        CredentialBrokerProjectState::Disabled
-    };
-}
-
 struct ProjectTrustContext {
     project_root: AbsolutePathBuf,
     has_project_root_marker: bool,
@@ -1101,8 +1042,6 @@ struct ProjectTrustContext {
     repo_root_lookup_keys: Option<Vec<String>>,
     projects_trust: std::collections::HashMap<String, TrustLevel>,
     user_config_file: AbsolutePathBuf,
-    credential_broker: CredentialBrokerProjectState,
-    credential_broker_provider_env_keys: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -1202,17 +1141,11 @@ fn project_layer_entry(
     entry.with_hooks_config_folder_override(hooks_config_folder_override)
 }
 
-fn sanitize_project_config(
-    config: &mut TomlValue,
-    credential_broker: CredentialBrokerProjectState,
-    trusted_provider_env_keys: &[String],
-) -> Vec<String> {
+fn sanitize_project_config(config: &mut TomlValue) -> Vec<String> {
     let Some(table) = config.as_table_mut() else {
         return Vec::new();
     };
 
-    let credential_broker_configured =
-        credential_broker != CredentialBrokerProjectState::Unconfigured;
     let mut ignored_keys = Vec::new();
     for key in PROJECT_LOCAL_CONFIG_DENYLIST {
         if table.remove(*key).is_some() {
@@ -1220,92 +1153,10 @@ fn sanitize_project_config(
         }
     }
     if let Some(features) = table.get_mut("features").and_then(TomlValue::as_table_mut) {
-        if credential_broker == CredentialBrokerProjectState::Enabled
-            && features.remove("shell_snapshot").is_some()
-        {
-            ignored_keys.push("features.shell_snapshot".to_string());
-        }
-        if let Some(guardian) = features
-            .get_mut("guardianv3")
-            .and_then(TomlValue::as_table_mut)
-        {
-            if guardian.remove("max_instruction_tokens").is_some() {
-                ignored_keys.push("features.guardianv3.max_instruction_tokens".to_string());
-            }
-            for (section, key) in [
-                ("housekeeper", "routing_instructions"),
-                ("reviewer", "retrieval_instructions"),
-            ] {
-                if let Some(settings) = guardian.get_mut(section).and_then(TomlValue::as_table_mut)
-                    && settings.remove(key).is_some()
-                {
-                    ignored_keys.push(format!("features.guardianv3.{section}.{key}"));
-                }
-            }
-        }
-        if let Some(multi_agent) = features
-            .get_mut("multi_agent_v2")
-            .and_then(TomlValue::as_table_mut)
-            && multi_agent.remove("message_board_remote").is_some()
-        {
-            ignored_keys.push("features.multi_agent_v2.message_board_remote".to_string());
-        }
-        for key in [
-            "respect_system_proxy",
-            "system_proxy_fallback",
-            "credential_masking",
-        ] {
+        for key in ["respect_system_proxy", "system_proxy_fallback"] {
             if features.remove(key).is_some() {
                 ignored_keys.push(format!("features.{key}"));
             }
-        }
-        if credential_broker_configured
-            && features
-                .get("network_proxy")
-                .is_some_and(|network_proxy| network_proxy.as_bool().is_some())
-        {
-            features.remove("network_proxy");
-            ignored_keys.push("features.network_proxy".to_string());
-        } else if let Some(network_proxy) = features
-            .get_mut("network_proxy")
-            .and_then(TomlValue::as_table_mut)
-        {
-            if network_proxy.remove("credential_broker").is_some() {
-                ignored_keys.push("features.network_proxy.credential_broker".to_string());
-            }
-            if network_proxy.remove("credentials").is_some() {
-                ignored_keys.push("features.network_proxy.credentials".to_string());
-            }
-            if credential_broker_configured && network_proxy.remove("enabled").is_some() {
-                ignored_keys.push("features.network_proxy.enabled".to_string());
-            }
-        }
-    }
-    if credential_broker == CredentialBrokerProjectState::Enabled
-        && let Some(policy) = table
-            .get_mut("shell_environment_policy")
-            .and_then(TomlValue::as_table_mut)
-    {
-        if policy.remove("experimental_use_profile").is_some() {
-            ignored_keys.push("shell_environment_policy.experimental_use_profile".to_string());
-        }
-        let environment_keys_match = |left: &str, right: &str| {
-            left == right || cfg!(windows) && left.eq_ignore_ascii_case(right)
-        };
-        if let Some(overrides) = policy.get_mut("set").and_then(TomlValue::as_table_mut) {
-            overrides.retain(|key, _| {
-                if key.eq_ignore_ascii_case("ZDOTDIR")
-                    || key.eq_ignore_ascii_case("BASH_ENV")
-                    || trusted_provider_env_keys
-                        .iter()
-                        .any(|provider_key| environment_keys_match(key, provider_key))
-                {
-                    ignored_keys.push(format!("shell_environment_policy.set.{key}"));
-                    false
-                } else {
-                    true
-                }
-            });
         }
     }
     // Repository contents must not turn an ordinary key into a permission increase.
@@ -1345,7 +1196,6 @@ fn project_ignored_config_keys_warning(
 async fn project_trust_context(
     fs: &dyn ExecutorFileSystem,
     merged_config: &TomlValue,
-    trusted_broker_config: &TomlValue,
     cwd: &AbsolutePathBuf,
     project_root_markers: &[String],
     config_base_dir: &Path,
@@ -1388,48 +1238,6 @@ async fn project_trust_context(
         .into_iter()
         .filter_map(|(key, project)| project.trust_level.map(|trust_level| (key, trust_level)))
         .collect();
-    let network_proxy = trusted_broker_config
-        .get("features")
-        .and_then(|features| features.get("network_proxy"))
-        .and_then(TomlValue::as_table);
-    let credential_broker_configured = network_proxy.is_some_and(|network_proxy| {
-        network_proxy.get("credential_broker") == Some(&TomlValue::Boolean(true))
-    });
-    let credential_broker = if credential_broker_configured {
-        if network_proxy
-            .and_then(|network_proxy| network_proxy.get("enabled"))
-            .and_then(TomlValue::as_bool)
-            .unwrap_or(false)
-        {
-            CredentialBrokerProjectState::Enabled
-        } else {
-            CredentialBrokerProjectState::Disabled
-        }
-    } else {
-        CredentialBrokerProjectState::Unconfigured
-    };
-    let configured_providers = network_proxy
-        .and_then(|network_proxy| network_proxy.get("credentials"))
-        .and_then(TomlValue::as_table);
-    let credential_broker_provider_env_keys = configured_providers
-        .into_iter()
-        .flat_map(|providers| providers.values())
-        .flat_map(|provider| {
-            provider
-                .get("env")
-                .and_then(TomlValue::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(TomlValue::as_str)
-                .chain(
-                    provider
-                        .get("url_prefix_from_env")
-                        .and_then(TomlValue::as_str),
-                )
-                .map(str::to_string)
-        })
-        .collect::<Vec<_>>();
-
     Ok(ProjectTrustContext {
         project_root,
         has_project_root_marker,
@@ -1441,29 +1249,7 @@ async fn project_trust_context(
         repo_root_lookup_keys,
         projects_trust,
         user_config_file: user_config_file.clone(),
-        credential_broker,
-        credential_broker_provider_env_keys,
     })
-}
-
-// Start before managed layers are merged: replaying credential source remaps
-// can discard provider fields needed to protect their environment bindings.
-fn credential_broker_trusted_config(
-    merged_config: &TomlValue,
-    thread_config_layers: &[ConfigLayerEntry],
-    loaded_config_layers: &LoadedConfigLayers,
-) -> TomlValue {
-    let mut trusted_config = merged_config.clone();
-    for layer in thread_config_layers {
-        merge_toml_values(&mut trusted_config, &layer.config);
-    }
-    if let Some(config) = loaded_config_layers.managed_config.as_ref() {
-        merge_toml_values(&mut trusted_config, &config.managed_config);
-    }
-    if let Some(config) = loaded_config_layers.managed_config_from_mdm.as_ref() {
-        merge_toml_values(&mut trusted_config, &config.managed_config);
-    }
-    trusted_config
 }
 
 /// Canonicalize the path and convert it to a string to be used as a key in the
@@ -1801,11 +1587,7 @@ async fn discover_project_layers(
                         dot_codex_abs.as_path(),
                     )?;
                 }
-                let ignored_project_config_keys = sanitize_project_config(
-                    &mut config,
-                    trust_context.credential_broker,
-                    &trust_context.credential_broker_provider_env_keys,
-                );
+                let ignored_project_config_keys = sanitize_project_config(&mut config);
                 if disabled_reason.is_none() && !ignored_project_config_keys.is_empty() {
                     startup_warnings.push(project_ignored_config_keys_warning(
                         &dot_codex_abs,
