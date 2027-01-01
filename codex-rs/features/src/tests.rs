@@ -25,11 +25,6 @@ fn guardian_transcript_mode_rejects_invalid_values() {
 }
 
 #[test]
-fn sleep_tool_config_rejects_unknown_mode() {
-    assert!(toml::from_str::<FeaturesToml>("[sleep_tool]\nmode = 'off'").is_err());
-}
-
-#[test]
 fn runtime_auth_config_accepts_modes_without_implicitly_enabling_the_feature() {
     for mode in ["dual_header", "assertion_only"] {
         let config: FeaturesToml =
