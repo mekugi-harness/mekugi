@@ -876,10 +876,11 @@ export class GeminiWebClient {
     return false;
   }
 
-  private async navigate(target: string): Promise<Response> {
+  private async navigate(target: string, signal?: AbortSignal): Promise<Response> {
     let current = target;
     for (let hop = 0; hop < 20; hop++) {
       const resp = await this.fetchWithCookies(current, {
+        signal,
         method: "GET",
         headers: {
           accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -1002,8 +1003,8 @@ export class GeminiWebClient {
     }
   }
 
-  async init(allowRotateRetry = true): Promise<GeminiBootstrap> {
-    const resp = await this.navigate(this.pageUrl("/app"));
+  async init(allowRotateRetry = true, signal?: AbortSignal): Promise<GeminiBootstrap> {
+    const resp = await this.navigate(this.pageUrl("/app"), signal);
     if (resp.status >= 300 && resp.status < 400) {
       const loc = resp.headers.get("location") ?? "";
       if (loc.includes("accounts.google.com")) {
@@ -1031,7 +1032,7 @@ export class GeminiWebClient {
       throw err;
     }
 
-    const catalogPayload = await this.batchExecute(base, "otAQ7b", "[1]", "en");
+    const catalogPayload = await this.batchExecute(base, "otAQ7b", "[1]", "en", false, signal);
     const { defaultModel, models } = parseModelCatalog(catalogPayload);
     const { tierCode, enterpriseTier } = parseAccountTier(catalogPayload);
 
@@ -1100,10 +1101,22 @@ export class GeminiWebClient {
   ): Promise<string | undefined> {
     if (!cid || !rid || !rcid) return;
     const timeout = AbortSignal.timeout(10_000);
-    const [turns] = await this.batchExecute(
-      bootstrap, "hNvQHb", JSON.stringify([cid, 4, null, 1, [0], [4], null, 1]),
-      bootstrap.language, false, signal ? AbortSignal.any([signal, timeout]) : timeout,
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    // A long-running WebChannel can outlive the page credentials used
+    // for history. Refresh only the read, never the prompt or tool call.
+    const read = (page: GeminiBootstrap) => this.batchExecute(
+      page, "hNvQHb", JSON.stringify([cid, 4, null, 1, [0], [4], null, 1]),
+      page.language, false, deadline,
     );
+    const [turns] = await read(this.bootstrap ?? bootstrap).catch(async (error) => {
+      if (!(error instanceof GeminiAuthError)) throw error;
+      const page = await this.init(false, deadline);
+      if (!bootstrap.email || page.email !== bootstrap.email) {
+        this.bootstrap = null;
+        throw new GeminiAuthError("Gemini account changed. Sync Google cookies again.");
+      }
+      return read(page);
+    });
     if (!Array.isArray(turns)) return;
     for (const turn of turns) {
       if (turn?.[15] !== requestID || turn[0]?.[0] !== cid || turn[0]?.[1] !== rid) continue;
@@ -1626,16 +1639,19 @@ export class GeminiWebClient {
     let timedOutMs = 0;
     let recovered: string | undefined;
     let doneAt = 0;
-    let probedCompletedAfterText = false;
-    let probedCompletedAt = 0;
+    let lastProbeAt = 0;
+    let historyUnavailable = false;
     const readIdleMs = watchdog?.readIdleMs ?? 45_000;
     // Neon can take over 90s to return a candidate while heartbeats continue.
     const noProgressMs = watchdog?.noProgressMs ?? 240_000;
     const POST_DONE_TOKEN_WAIT_MS = 2_500;
     let lastProgressAt = Date.now();
     let toolActive = watchdog?.toolActivity?.isActive() ?? false;
+    let nativeTool = toolActive;
     const unsubscribeToolActivity = watchdog?.toolActivity?.subscribe((active) => {
       toolActive = active;
+      nativeTool ||= active;
+      lastProbeAt = 0;
       lastProgressAt = Date.now();
     });
 
@@ -1656,19 +1672,48 @@ export class GeminiWebClient {
       }
     };
 
+    // A Devbox result can be the last activity we see. Google may have
+    // saved the entire answer without streaming even its first character.
+    const canProbe = () => !sawDone && !toolActive && !seenCards.size &&
+      receivedRid && !!nextState.rcid && !signal?.aborted;
+    const probeDelay = (now: number) =>
+      canProbe() && lastProbeAt < lastProgressAt && (lastText || nativeTool || toolStarted)
+        ? Math.max(0, readIdleMs - (now - lastProgressAt))
+        : Infinity;
+    const checkIdle = async () => {
+      if (sendError) throw sendError;
+      if (sawDone || toolActive) return;
+      const now = Date.now();
+      const elapsed = now - lastProgressAt;
+      const expired = elapsed >= noProgressMs;
+      if (probeDelay(now) === 0 || (expired && canProbe() && now - lastProbeAt >= 10_000)) {
+        lastProbeAt = now;
+        historyUnavailable = false;
+        const reply = await this.completedAnswer(bootstrap, requestID, nextState, selectedModel, signal)
+          .catch((error) => {
+            if (error instanceof GeminiAuthError) throw error;
+            historyUnavailable = true;
+            return undefined;
+          });
+        // An accepted tool can change the turn during the history read.
+        if (lastProbeAt !== now) return;
+        if (reply) {
+          recovered = reply;
+          finished = true;
+          return;
+        }
+      }
+      if (expired) {
+        timedOut = true;
+        timedOutMs = elapsed;
+        finished = true;
+      }
+    };
+
     try {
       while (!finished && !signal?.aborted) {
-        if (sendError) throw sendError;
-        if (toolActive) {
-          lastProgressAt = Date.now();
-        } else {
-          const elapsed = Date.now() - lastProgressAt;
-          if (elapsed >= noProgressMs) {
-            timedOut = true;
-            timedOutMs = elapsed;
-            break;
-          }
-        }
+        await checkIdle();
+        if (finished) break;
         const pollQuery = `gsessionid=${channelEscape(gsessionid)}&VER=8&RID=rpc&SID=${channelEscape(sid)}&AID=${aid}&CI=0&TYPE=xmlhttp&zx=${channelZX()}&t=1`;
         let pollResp: Response;
         try {
@@ -1700,50 +1745,14 @@ export class GeminiWebClient {
             }
             const now = Date.now();
             const remainingNoProgressMs = noProgressMs - (now - lastProgressAt);
-            const canProbeCompleted =
-              !sawDone &&
-              !toolActive &&
-              !!lastText &&
-              receivedRid &&
-              !seenCards.size &&
-              !signal?.aborted &&
-              !probedCompletedAfterText;
-            const remainingProbeMs = canProbeCompleted
-              ? Math.max(1, readIdleMs - (now - lastProgressAt))
-              : readIdleMs;
             const timeoutMs = sawDone
               ? Math.max(100, POST_DONE_TOKEN_WAIT_MS - (now - doneAt))
               : toolActive
                 ? readIdleMs
-                : Math.min(readIdleMs, remainingProbeMs, Math.max(1, remainingNoProgressMs));
+                : Math.min(readIdleMs, Math.max(1, probeDelay(now)), Math.max(1, remainingNoProgressMs));
             const readResult = await readChunkWithTimeout(reader, timeoutMs);
             if (readResult === "timeout") {
-              if (sawDone) {
-                finished = true;
-              } else if (toolActive) {
-                lastProgressAt = Date.now();
-              } else {
-                const elapsed = Date.now() - lastProgressAt;
-                if (elapsed >= noProgressMs) {
-                  timedOut = true;
-                  timedOutMs = elapsed;
-                  finished = true;
-                } else if (canProbeCompleted && elapsed >= readIdleMs) {
-                  probedCompletedAfterText = true;
-                  probedCompletedAt = Date.now();
-                  const early = await this.completedAnswer(
-                    bootstrap,
-                    requestID,
-                    nextState,
-                    selectedModel,
-                    signal,
-                  ).catch(() => undefined);
-                  if (early) {
-                    recovered = early;
-                    finished = true;
-                  }
-                }
-              }
+              if (sawDone) finished = true;
               break;
             }
             const { done, value } = readResult;
@@ -1843,7 +1852,6 @@ export class GeminiWebClient {
                   } else if (cleaned !== lastText) {
                     pendingRejectionText = "";
                     lastText = cleaned;
-                    probedCompletedAfterText = false;
                     madeProgress = true;
                     yield { type: "answer", text: cleaned };
                   }
@@ -1860,40 +1868,10 @@ export class GeminiWebClient {
                   finished = true;
                   break;
                 }
-                if (!madeProgress && !sawDone && !toolActive) {
-                  const elapsed = Date.now() - lastProgressAt;
-                  if (elapsed >= noProgressMs) {
-                    timedOut = true;
-                    timedOutMs = elapsed;
-                    finished = true;
-                    break;
-                  }
-                  if (
-                    lastText &&
-                    receivedRid &&
-                    !seenCards.size &&
-                    !signal?.aborted &&
-                    !probedCompletedAfterText &&
-                    elapsed >= readIdleMs
-                  ) {
-                    probedCompletedAfterText = true;
-                    probedCompletedAt = Date.now();
-                    const early = await this.completedAnswer(
-                      bootstrap,
-                      requestID,
-                      nextState,
-                      selectedModel,
-                      signal,
-                    ).catch(() => undefined);
-                    if (early) {
-                      recovered = early;
-                      finished = true;
-                      break;
-                    }
-                  }
-                }
               }
             }
+            // Heartbeats and duplicate frames must not postpone recovery.
+            if (!finished) await checkIdle();
           }
         } finally {
           await reader.cancel().catch(() => {});
@@ -1904,17 +1882,6 @@ export class GeminiWebClient {
       }
       await sendPromise;
       if (sendError) throw sendError;
-      if (
-        !recovered &&
-        timedOut &&
-        receivedRid &&
-        !seenCards.size &&
-        !signal?.aborted &&
-        (!probedCompletedAfterText || Date.now() - probedCompletedAt >= 10_000)
-      ) {
-        recovered = await this.completedAnswer(bootstrap, requestID, nextState, selectedModel, signal)
-          .catch(() => undefined);
-      }
     } catch (error) {
       // A rejected setup/prompt POST also aborts an in-progress poll read.
       throw sendError ?? error;
@@ -1938,12 +1905,16 @@ export class GeminiWebClient {
       const modelLabel = selectedModel.displayName || `mode ${selectedModel.mode}`;
       const waitedSeconds = Math.max(1, Math.round(timedOutMs / 1000));
       throw new Error(
-        `Gemini Web processSession stalled for ${modelLabel} (no response after ${waitedSeconds}s).`,
+        `Gemini Web processSession stalled for ${modelLabel} (no response after ${waitedSeconds}s).` +
+          (historyUnavailable ? " Reply history unavailable." : ""),
       );
     }
     if (!nextState.cid) {
       throw new Error("Gemini Web processSession ended without a conversation ID.");
     }
+    // Devbox admission is authoritative even when WebChannel lost its
+    // matching tool frame. Only this exchange can authorize its marker.
+    if (nativeTool && !toolStarted) yield { type: "tool" };
     if (media && videoAnswer && videos.size) {
       const local = new Map<string, string>();
       const timeout = AbortSignal.timeout(30_000);

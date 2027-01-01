@@ -114,6 +114,7 @@ class TaskChannel {
   finishReply?: Promise<void>;
   history?: () => unknown[];
   historyReads = 0;
+  rejectHistory = false;
   rejectOpen = false;
   omitModel = false;
   quota?: { pools: unknown[] };
@@ -299,6 +300,10 @@ const server = Bun.serve({
         const query = JSON.parse(String(form.get("f.req")))[0][0][1];
         assert.equal(slot, 2);
         assert.deepEqual(JSON.parse(query), ["c_ps00000000000001", 4, null, 1, [0], [4], null, 1]);
+        if (ps.rejectHistory) {
+          ps.rejectHistory = false;
+          return new Response("expired", { status: 403 });
+        }
         if (!ps.history) return new Response("unavailable", { status: 503 });
         return new Response(batchRpcBody(rpc, [ps.history()]));
       }
@@ -764,7 +769,7 @@ try {
   // A final frame can be lost even though the tool ran and Google saved
   // the reply. Only the completed, selected candidate for this POST counts.
   {
-    assert.equal(ps.historyReads, 0);
+    const historyBefore = ps.historyReads;
     const turn = (overrides: {
       requestID?: string; rid?: string; chosen?: string; mode?: number;
       hash?: string; final?: boolean; status?: number; text?: string;
@@ -798,7 +803,7 @@ try {
       const count = ps.prompts.length;
       ps.history = () => [turn({ rid: "r_new", text: "Other turn" }), turn()];
       await stalled();
-      assert.equal(ps.historyReads, 1);
+      assert.equal(ps.historyReads, historyBefore + 1);
       assert.equal(ps.prompts.length, count + 1);
       assert.equal(visible(), "Hello again");
       assert.equal(frames.at(-1)?.type, "done");
@@ -819,8 +824,47 @@ try {
       ps.history = () => { stop.abort(); return [turn()]; };
       await assert.rejects(stalled(stop.signal), /abort/i);
       assert.equal(visible(), "Hello");
-      assert.equal(ps.historyReads, 5);
+      assert.equal(ps.historyReads, historyBefore + 5);
       assert.equal(ps.prompts.length, count + 5);
+
+      // Devbox ran, but only a thought and cursor made it over WebChannel.
+      // The first history read fails. Recover the saved marker without
+      // posting the task again, even if only noops reach the reader.
+      const reads = ps.historyReads;
+      const prompts = ps.prompts.length;
+      let notify: (active: boolean) => void = () => {};
+      let resumed = false;
+      ps.rejectHistory = true;
+      ps.history = () => {
+        resumed = true;
+        return [turn({ text: "Part one\n" + AUTO_CONTINUE_MARKER })];
+      };
+      ps.pollHook = (aid, _req, chunk, modelFrame) => {
+        if (resumed) return;
+        return new Response(new ReadableStream({
+          start(controller) {
+            const data = aid === 0 ? [modelFrame, psFrameThought] : ["noop"];
+            controller.enqueue(new TextEncoder().encode(data.map((f, i) => chunk(aid + i + 1, f)).join("")));
+          },
+        }));
+      };
+      frames.length = 0;
+      await stream(client, request, AbortSignal.timeout(2500), (frame) => {
+        send(frame);
+        if (!resumed && frame.type === "cursor") {
+          notify(true);
+          notify(false);
+        }
+      }, async () => null, () => true, {
+        isActive: () => false,
+        subscribe(listener) { notify = listener; return () => {}; },
+      }, { readIdleMs: 50, noProgressMs: 650 });
+      assert.equal(ps.historyReads, reads + 2);
+      assert.equal(ps.prompts.length, prompts + 2);
+      assert.equal(ps.text(-2), "Hello");
+      assert.equal(ps.text(-1), "Continue.");
+      assert.equal(visible(), "Part one\n\nHello world");
+      assert.equal(frames.at(-1)?.type, "done");
       assert.equal(ps.disconnects, ps.terminates);
     } finally {
       ps.history = undefined;
@@ -925,7 +969,7 @@ try {
           undefined,
           { readIdleMs: 60, noProgressMs: 1050 },
         ),
-        /processSession stalled for .* \(no response after 1s\)/,
+        /processSession stalled for .* \(no response after 1s\).*Reply history unavailable/,
       );
       assert.ok(polls >= 2, `expected read-idle reconnect before stalling, got ${polls}`);
     } finally {
