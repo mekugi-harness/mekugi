@@ -31,6 +31,17 @@ fn git_activity(script: &str, cwd: &PathUri) -> GitActivity {
             // A newly authored commit can make an unrelated edit look like
             // a clean HEAD transition. Retain ambiguous compound scripts.
             "commit" => return GitActivity::default(),
+            // Deleting a branch only changes refs, but its capture can
+            // overlap removal of the corresponding linked worktree.
+            "branch"
+                if inv
+                    .rest
+                    .iter()
+                    .take_while(|arg| *arg != "--")
+                    .any(|arg| matches!(arg.as_str(), "-d" | "-D" | "--delete")) =>
+            {
+                activity.worktrees = true
+            }
             "worktree"
                 if matches!(
                     inv.rest.first().map(String::as_str),

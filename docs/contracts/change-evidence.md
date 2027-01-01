@@ -285,7 +285,9 @@ words only to select metadata checks. For worktree add, move or removal
 and HEAD updates (including cherry-pick, rebase, merge, pull, checkout,
 switch, reset and revert), omit a path only when both its raw modes and
 blob IDs match the Git transition for that checkout. Treat a newly
-registered or removed checkout as empty on its absent side. Keep residual
+registered or removed checkout as empty on its absent side. Check for
+overlapping worktree cleanup during `git branch -d`, `-D` or `--delete`
+as well. Branch deletion alone explains no file changes. Keep residual
 writes, including changes in the very same checkout and shell invocation.
 Never exclude a directory by name or suppress an entire shell script.
 
