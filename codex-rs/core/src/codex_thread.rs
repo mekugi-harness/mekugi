@@ -1222,6 +1222,22 @@ impl CodexThread {
             .await
     }
 
+    /// Active retry wait snapshot with a freshly formatted countdown message.
+    pub fn active_retry_wait(
+        &self,
+    ) -> Option<(String, codex_protocol::protocol::StreamErrorEvent)> {
+        self.thread_extension_data()
+            .get::<crate::responses_retry::ActiveRetryWait>()
+            .map(|wait| (wait.turn_id.clone(), wait.to_stream_error_event()))
+    }
+
+    /// Current retry wait message, recomputed from any live deadline.
+    pub fn active_retry_wait_message(&self) -> Option<String> {
+        self.thread_extension_data()
+            .get::<crate::responses_retry::ActiveRetryWait>()
+            .map(|wait| wait.format_message())
+    }
+
     /// Live activity, confirmed skills, and background terminals belonging to this thread.
     pub async fn observed_thread_extra(&self) -> Option<codex_app_server_protocol::ThreadExtra> {
         let skills = self
@@ -1230,10 +1246,11 @@ impl CodexThread {
             .map(|state| state.used_skill_names())
             .unwrap_or_default();
         let background_terminal_count = u32::try_from(self.background_terminal_count().await).ok();
-        let activity = self
-            .thread_extension_data()
-            .get::<codex_app_server_protocol::ThreadActivityUpdatedNotification>()
-            .and_then(|snapshot| snapshot.activity.clone());
+        let activity = self.active_retry_wait_message().or_else(|| {
+            self.thread_extension_data()
+                .get::<codex_app_server_protocol::ThreadActivityUpdatedNotification>()
+                .and_then(|snapshot| snapshot.activity.clone())
+        });
         (!skills.is_empty() || activity.is_some() || background_terminal_count.is_some()).then_some(
             codex_app_server_protocol::ThreadExtra {
                 skills,

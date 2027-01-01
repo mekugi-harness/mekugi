@@ -1272,19 +1272,12 @@ pub(crate) async fn apply_bespoke_event_handling(
         EventMsg::StreamError(ev) => {
             // We don't need to update the turn summary store for stream errors as they are intermediate error states for retries,
             // but we notify the client.
-            let turn_error = TurnError {
-                misalignment: None,
-                message: ev.message,
-                codex_error_info: ev.codex_error_info.map(V2CodexErrorInfo::from),
-                additional_details: ev.additional_details,
-            };
             outgoing
-                .send_server_notification(ServerNotification::Error(ErrorNotification {
-                    error: turn_error,
-                    will_retry: true,
-                    thread_id: conversation_id.to_string(),
-                    turn_id: event_turn_id.clone(),
-                }))
+                .send_server_notification(ServerNotification::Error(stream_error_notification(
+                    conversation_id,
+                    event_turn_id.clone(),
+                    ev,
+                )))
                 .await;
         }
         EventMsg::ViewImageToolCall(_) => {}
@@ -4477,5 +4470,23 @@ mod tests {
         }
         assert!(rx.try_recv().is_err(), "no extra messages expected");
         Ok(())
+    }
+}
+
+pub(crate) fn stream_error_notification(
+    conversation_id: ThreadId,
+    turn_id: String,
+    ev: codex_protocol::protocol::StreamErrorEvent,
+) -> ErrorNotification {
+    ErrorNotification {
+        error: TurnError {
+            misalignment: None,
+            message: ev.message,
+            codex_error_info: ev.codex_error_info.map(V2CodexErrorInfo::from),
+            additional_details: ev.additional_details,
+        },
+        will_retry: true,
+        thread_id: conversation_id.to_string(),
+        turn_id,
     }
 }

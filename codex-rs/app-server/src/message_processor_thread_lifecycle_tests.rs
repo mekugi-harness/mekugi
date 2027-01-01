@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 use super::ConnectionSessionState;
 use super::MessageProcessor;
 use super::message_processor_tracing_tests::build_test_processor;
+use super::message_processor_tracing_tests::build_test_processor_with_state_db;
 use super::message_processor_tracing_tests::read_response_from;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingEnvelope;
@@ -956,6 +957,228 @@ decision = "prompt-user"
     processor.clear_runtime_references();
     processor.shutdown_threads().await;
     server.shutdown().await;
+    result
+}
+
+#[tokio::test]
+async fn warm_resume_replays_active_usage_limit_retry_wait() -> Result<()> {
+    use codex_app_server_protocol::ThreadActiveFlag;
+    use codex_app_server_protocol::ThreadResumeResponse;
+    use codex_app_server_protocol::ThreadStatus;
+
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path_regex(".*/responses$"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(429)
+                .insert_header("Retry-After", "7200")
+                .set_body_json(json!({
+                    "error": {
+                        "type": "usage_limit_reached",
+                        "message": "The usage limit has been reached"
+                    }
+                })),
+        )
+        .mount(&server)
+        .await;
+
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let config = Arc::new(
+        ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await?,
+    );
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
+    let state_db = codex_state::StateRuntime::init(
+        config.sqlite_config().clone(),
+        config.model_provider_id.clone(),
+    )
+    .await?;
+    let (processor, mut outgoing) =
+        build_test_processor_with_state_db(config, auth, Some(state_db)).await;
+    let phone_id = ConnectionId(1);
+    let desktop_id = ConnectionId(2);
+    let phone = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
+    let desktop = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
+
+    let result: Result<()> = async {
+        for (id, session) in [(phone_id, &phone), (desktop_id, &desktop)] {
+            send_request(
+                &processor,
+                id,
+                session,
+                json!({"id": 1, "method": "initialize", "params": {
+                    "clientInfo": {"name": "retry-wait-test", "version": "1"},
+                    "capabilities": {"experimentalApi": true}
+                }}),
+            )
+            .await;
+            let _: InitializeResponse =
+                read_response_from(&mut outgoing, id, /*request_id*/ 1).await;
+            processor
+                .connection_initialized(id, session.request_attestation())
+                .await;
+        }
+
+        send_request(
+            &processor,
+            phone_id,
+            &phone,
+            json!({"id": 2, "method": "thread/start", "params": {"cwd": home.path()}}),
+        )
+        .await;
+        let started: ThreadStartResponse =
+            read_response_from(&mut outgoing, phone_id, /*request_id*/ 2).await;
+
+        send_request(
+            &processor,
+            phone_id,
+            &phone,
+            json!({"id": 3, "method": "turn/start", "params": {
+                "threadId": started.thread.id,
+                "input": [{"type": "text", "text": "continue"}]
+            }}),
+        )
+        .await;
+        let turn_started: TurnStartResponse =
+            read_response_from(&mut outgoing, phone_id, /*request_id*/ 3).await;
+
+        // Wait until the thread enters the usage-limit retry wait and publishes its activity.
+        let mut phone_error = None;
+        let mut live_activity = None;
+        let mut saw_status_flag = false;
+        timeout(Duration::from_secs(/*secs*/ 10), async {
+            while phone_error.is_none() || live_activity.is_none() || !saw_status_flag {
+                let notification = match outgoing.recv().await.context("outgoing channel closed")? {
+                    OutgoingEnvelope::ToConnection {
+                        connection_id,
+                        message: OutgoingMessage::AppServerNotification(notification),
+                        ..
+                    } if connection_id == phone_id => notification,
+                    OutgoingEnvelope::Broadcast {
+                        message: OutgoingMessage::AppServerNotification(notification),
+                    } => notification,
+                    _ => continue,
+                };
+                match notification.notification {
+                    ServerNotification::Error(error)
+                        if error.thread_id == started.thread.id && error.will_retry =>
+                    {
+                        phone_error = Some(error);
+                    }
+                    ServerNotification::ThreadActivityUpdated(update)
+                        if update.thread_id == started.thread.id && update.activity.is_some() =>
+                    {
+                        live_activity = update.activity;
+                    }
+                    ServerNotification::ThreadStatusChanged(changed)
+                        if changed.thread_id == started.thread.id
+                            && changed.status
+                                == ThreadStatus::Active {
+                                    active_flags: vec![ThreadActiveFlag::WaitingOnRetry],
+                                } =>
+                    {
+                        saw_status_flag = true;
+                    }
+                    _ => {}
+                }
+            }
+            anyhow::Ok(())
+        })
+        .await
+        .context("phone did not observe usage-limit retry wait")??;
+        let phone_error = phone_error.context("missing original retry error")?;
+        let live_activity = live_activity.context("missing live retry activity")?;
+        assert_eq!(live_activity, phone_error.error.message);
+
+        // A second client (desktop web browser) attaches to the running thread via thread/resume.
+        send_request(
+            &processor,
+            desktop_id,
+            &desktop,
+            json!({"id": 4, "method": "thread/resume", "params": {
+                "threadId": started.thread.id,
+                "excludeTurns": true
+            }}),
+        )
+        .await;
+        let resumed: ThreadResumeResponse = timeout(Duration::from_secs(/*secs*/ 5), async {
+            loop {
+                let env = outgoing.recv().await.context("outgoing channel closed")?;
+                if let OutgoingEnvelope::ToConnection {
+                    connection_id,
+                    message,
+                    ..
+                } = env
+                    && connection_id == desktop_id
+                {
+                    match message {
+                        OutgoingMessage::Response(resp) if resp.id == RequestId::Integer(4) => {
+                            return Ok(serde_json::from_value(serde_json::to_value(resp.result)?)?);
+                        }
+                        OutgoingMessage::Error(err) if err.id == RequestId::Integer(4) => {
+                            anyhow::bail!("thread/resume returned error: {err:?}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .await
+        .context("timed out waiting for thread/resume response")??;
+        assert_eq!(
+            resumed.thread.status,
+            ThreadStatus::Active {
+                active_flags: vec![ThreadActiveFlag::WaitingOnRetry],
+            }
+        );
+        let activity = resumed
+            .thread
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.activity.as_deref())
+            .context("expected live retry activity in resumed thread extra")?;
+        assert_eq!(activity, live_activity);
+
+        let replayed = timeout(Duration::from_secs(/*secs*/ 10), async {
+            loop {
+                if let OutgoingEnvelope::ToConnection {
+                    connection_id,
+                    message: OutgoingMessage::AppServerNotification(notification),
+                    ..
+                } = outgoing.recv().await.context("outgoing channel closed")?
+                    && connection_id == desktop_id
+                    && let ServerNotification::Error(error) = notification.notification
+                {
+                    break anyhow::Ok(error);
+                }
+            }
+        })
+        .await
+        .context("desktop did not receive replayed retry error notification")??;
+        assert!(replayed.will_retry);
+        assert_eq!(replayed.thread_id, started.thread.id);
+        assert_eq!(replayed.turn_id, turn_started.turn.id);
+        assert_eq!(
+            replayed.error.codex_error_info,
+            phone_error.error.codex_error_info
+        );
+        assert_eq!(
+            replayed.error.additional_details,
+            phone_error.error.additional_details
+        );
+        assert_eq!(replayed.error.message, activity);
+        Ok(())
+    }
+    .await;
+
+    drop(outgoing);
+    processor.clear_runtime_references();
+    processor.shutdown_threads().await;
     result
 }
 
