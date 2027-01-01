@@ -14,11 +14,13 @@ import {
   stripAutoContinueMarker,
   computeSapisidHash,
   encodeJSPB,
+  encodeProcessSessionTurn,
   GeminiAuthError,
   GeminiWebClient,
   parseBootstrapHtml,
   parseCustomMcpPermissions,
   parseCustomMcpServers,
+  parseProtoFields,
   parseUsageLimitsPayload,
 } from "./gemini-web";
 
@@ -489,8 +491,68 @@ try {
     await rm(multiRoot, { recursive: true, force: true });
   }
 
+  // 9. Chat mode vs Work mode protobuf encoding (thinking levels Low/Medium/High/Auto)
+  {
+    const extractInner1 = (setup: Uint8Array) => {
+      const top = parseProtoFields(setup);
+      const f1 = parseProtoFields(top.get(1)![0] as Uint8Array);
+      const f8 = parseProtoFields(f1.get(8)![0] as Uint8Array);
+      const f5 = parseProtoFields(f8.get(5)![0] as Uint8Array);
+      return parseProtoFields(f5.get(1)![0] as Uint8Array);
+    };
+    const base = {
+      promptText: "hi",
+      model: { hash: "h", mode: 3 },
+      language: "en",
+      requestID: "req-1",
+    };
+    const workNew = extractInner1(encodeProcessSessionTurn(base).setup);
+    assert.equal(workNew.get(50)?.[0], 40);
+    assert.equal(workNew.get(81)?.[0], 1);
+    assert.equal(workNew.get(84)?.[0], 1);
+    assert.equal(workNew.get(97)?.[0], 1);
+    assert.equal(workNew.get(18), undefined);
+
+    for (const [level, code] of [
+      ["low", 1],
+      ["medium", 4],
+      ["high", 2],
+    ] as const) {
+      const chatNew = extractInner1(
+        encodeProcessSessionTurn({ ...base, conversationMode: "chat", thinkingLevel: level }).setup,
+      );
+      assert.equal(chatNew.get(50)?.[0], 0);
+      assert.equal(chatNew.get(81)?.[0], code);
+      assert.equal(chatNew.get(84), undefined);
+      assert.equal(chatNew.get(97)?.[0], 0);
+      assert.ok(chatNew.get(18)?.[0] instanceof Uint8Array);
+    }
+
+    const chatCont = extractInner1(
+      encodeProcessSessionTurn({
+        ...base,
+        conversationMode: "chat",
+        thinkingLevel: "high",
+        continuation: { cid: "c_123", token: "tok" },
+      }).setup,
+    );
+    assert.equal(chatCont.get(97)?.[0], 1);
+
+    const chatAuto = extractInner1(
+      encodeProcessSessionTurn({
+        ...base,
+        model: { hash: "h", mode: 6 },
+        conversationMode: "chat",
+        thinkingLevel: "high",
+      }).setup,
+    );
+    assert.equal(chatAuto.get(50)?.[0], 0);
+    assert.equal(chatAuto.get(81), undefined);
+    assert.equal(chatAuto.get(84), undefined);
+  }
+
   console.log(
-    "PASS: cookie formats, MultiAccountCookieStore, JSPB, SAPISIDHASH, bootstrap, connector discovery, rotation, usage limits, and lmdx sanitization",
+    "PASS: cookie formats, MultiAccountCookieStore, JSPB, SAPISIDHASH, bootstrap, connector discovery, rotation, usage limits, lmdx sanitization, and Chat thinking levels",
   );
 } finally {
   server.stop(true);

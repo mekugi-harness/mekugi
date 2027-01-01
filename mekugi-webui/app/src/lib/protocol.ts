@@ -716,8 +716,10 @@ export type MessageDelivery = {
   error?: string;
 };
 
+export type GeminiMode = "work" | "chat";
+
 export type Start = {
-  gemini?: { accountId: string; workspaceContext: boolean };
+  gemini?: { accountId: string; workspaceContext: boolean; mode?: GeminiMode };
   workspace?: string;
   profile?: string;
   model?: string;

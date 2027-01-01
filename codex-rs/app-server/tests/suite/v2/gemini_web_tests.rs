@@ -2015,3 +2015,100 @@ async fn gemini_web_first_request_guidance_snapshot() -> Result<()> {
     assert!(input2_str.contains("Second turn."));
     Ok(())
 }
+
+#[tokio::test]
+async fn gemini_web_chat_mode_and_reasoning_effort() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    let cwd = home.join("work");
+    std::fs::create_dir_all(&cwd)?;
+    std::fs::write(home.join("mode"), "72")?;
+    let mut app = launch(home).await?;
+
+    // Picker model/list (no threadId) exposes Low/Medium/High thinking levels.
+    let picker = rpc(
+        &mut app,
+        "model/list",
+        json!({"modelProvider":"gemini-web"}),
+    )
+    .await?;
+    let picker_efforts: Vec<&str> = picker["data"][0]["supportedReasoningEfforts"]
+        .as_array()
+        .context("picker supportedReasoningEfforts")?
+        .iter()
+        .filter_map(|row| row["reasoningEffort"].as_str())
+        .collect();
+    assert_eq!(picker_efforts, vec!["low", "medium", "high"]);
+    assert_eq!(picker["data"][0]["defaultReasoningEffort"], "low");
+
+    let mut env = serde_json::to_value(app.auto_env_params()?)?;
+    env["cwd"] = json!(cwd);
+
+    // Work mode (default) hides reasoning efforts and sends mode="work", effort=null.
+    let work_started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": cwd,
+            "environments": [env.clone()],
+            "modelProvider": "gemini-web",
+            "model": "72",
+            "config": {"gemini_web": {"workspace_context": false}}
+        }),
+    )
+    .await?;
+    let work_thread = work_started["thread"]["id"].as_str().unwrap().to_string();
+    let work_catalog = rpc(&mut app, "model/list", json!({"threadId": work_thread})).await?;
+    assert_eq!(
+        work_catalog["data"][0]["supportedReasoningEfforts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    send(&mut app, &work_thread, "work turn").await?;
+    let work_req = captured(home)?;
+    assert_eq!(work_req["mode"], "work");
+    assert!(work_req["effort"].is_null(), "{work_req}");
+
+    // Chat mode exposes reasoning efforts, sends mode="chat" + effort, and persists on resume.
+    let chat_started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": cwd,
+            "environments": [env],
+            "modelProvider": "gemini-web",
+            "model": "72",
+            "config": {
+                "gemini_web": {"workspace_context": false, "mode": "chat"},
+                "model_reasoning_effort": "high"
+            }
+        }),
+    )
+    .await?;
+    let chat_thread = chat_started["thread"]["id"].as_str().unwrap().to_string();
+    let chat_catalog = rpc(&mut app, "model/list", json!({"threadId": chat_thread})).await?;
+    let chat_efforts: Vec<&str> = chat_catalog["data"][0]["supportedReasoningEfforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["reasoningEffort"].as_str())
+        .collect();
+    assert_eq!(chat_efforts, vec!["low", "medium", "high"]);
+    send(&mut app, &chat_thread, "chat high turn").await?;
+    let chat_req = captured(home)?;
+    assert_eq!(chat_req["mode"], "chat");
+    assert_eq!(chat_req["effort"], "high");
+
+    // Cold resume preserves chat mode and effort.
+    drop(app);
+    let mut app = launch(home).await?;
+    let resumed = rpc(&mut app, "thread/resume", json!({"threadId": chat_thread})).await?;
+    assert_eq!(resumed["reasoningEffort"], "high");
+    send(&mut app, &chat_thread, "chat resumed turn").await?;
+    let resumed_req = captured(home)?;
+    assert_eq!(resumed_req["mode"], "chat");
+    assert_eq!(resumed_req["effort"], "high");
+    Ok(())
+}

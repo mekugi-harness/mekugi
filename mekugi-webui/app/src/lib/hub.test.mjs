@@ -1183,6 +1183,28 @@ test("native Gemini catalog and selected account stay outside the profile and AC
       config: { gemini_web: { account_id: "signed", workspace_context: false } },
     },
   });
+  const chatResult = await hub.createSession(
+    {
+      workspace: "/repo",
+      model: data[0].id,
+      effort: "high",
+      gemini: { accountId: gemini.selectedId, workspaceContext: false, mode: "chat" },
+    },
+    machine,
+  );
+  assert.equal(chatResult.response.thread.id, "t");
+  assert.deepEqual(calls.at(-1), {
+    method: "thread/start",
+    params: {
+      cwd: "/repo",
+      model: "75",
+      modelProvider: "gemini-web",
+      config: {
+        gemini_web: { account_id: "signed", workspace_context: false, mode: "chat" },
+        model_reasoning_effort: "high",
+      },
+    },
+  });
   machine.close();
 });
 

@@ -167,6 +167,33 @@ pub struct RolloutTraceToml {
     pub max_bytes: Option<u64>,
 }
 
+/// Gemini Web conversation mode for a new conversation.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GeminiWebMode {
+    /// Task (Work) mode (default).
+    #[default]
+    Work,
+    /// Conversational Chat mode with thinking-level selection.
+    Chat,
+}
+
+impl GeminiWebMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Work => "work",
+            Self::Chat => "chat",
+        }
+    }
+
+    pub fn from_stored(value: &str) -> Self {
+        match value {
+            "chat" => Self::Chat,
+            _ => Self::Work,
+        }
+    }
+}
+
 /// Gemini Web defaults for a new conversation. Resume keeps its saved choices.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -175,6 +202,8 @@ pub struct GeminiWebConfig {
     pub account_id: Option<String>,
     /// Include the normal workspace preload and session hooks (default true).
     pub workspace_context: Option<bool>,
+    /// Conversation mode ("work" or "chat", default "work").
+    pub mode: Option<GeminiWebMode>,
 }
 
 /// Base config deserialized from ~/.codex/config.toml.

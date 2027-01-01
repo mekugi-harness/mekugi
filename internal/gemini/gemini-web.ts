@@ -365,16 +365,36 @@ export function pbStringField(fieldNumber: number, value: string): number[] {
   return pbBytesField(fieldNumber, new TextEncoder().encode(value));
 }
 
-function encodeProcessSessionTurn(params: {
+export type GeminiConversationMode = "work" | "chat";
+export type GeminiThinkingLevel = "low" | "medium" | "high";
+
+const GEMINI_AUTO_MODE = 6;
+
+function thinkingLevelCode(level?: GeminiThinkingLevel): number | undefined {
+  switch (level) {
+    case "low": return 1;
+    case "medium": return 4;
+    case "high": return 2;
+    default: return undefined;
+  }
+}
+
+export function encodeProcessSessionTurn(params: {
   promptText: string;
   attachments?: GeminiUploadedAttachment[];
   model: Pick<GeminiModel, "hash" | "mode">;
   language: string;
   requestID: string;
   continuation?: GeminiContinuation | null;
+  conversationMode?: GeminiConversationMode;
+  thinkingLevel?: GeminiThinkingLevel;
 }): { setup: Uint8Array; prompt: Uint8Array } {
   const lang = params.language || "en";
   const isNew = !params.continuation?.cid;
+  const isChat = params.conversationMode === "chat";
+  const thinkingCode = isChat
+    ? (params.model.mode === GEMINI_AUTO_MODE ? undefined : (thinkingLevelCode(params.thinkingLevel) ?? 1))
+    : 1;
   const contBytes = params.continuation?.cid
     ? pbBytesField(72, [
         ...pbStringField(1, params.continuation.cid),
@@ -404,19 +424,20 @@ function encodeProcessSessionTurn(params: {
     ...pbVarintField(8, 1),
     ...pbVarintField(11, 1),
     ...pbVarintField(12, 0),
+    ...(isChat ? pbBytesField(18, pbBytesField(1, pbVarintField(1, isNew ? 0 : 1))) : []),
     ...pbVarintField(28, 1),
     ...pbBytesField(42, pbVarintField(1, 2)),
-    // Gemini Task (Work) requires fields 50 and 84, independent of model 80.
-    ...pbVarintField(50, 40),
+    // Gemini Task (Work) uses field 50=40 + field 84=1; Chat uses 50=0 without 84.
+    ...pbVarintField(50, isChat ? 0 : 40),
     ...pbVarintField(54, 0),
     ...pbStringField(60, params.requestID),
     ...pbVarintField(69, 2),
     ...contBytes,
     ...pbVarintField(80, params.model.mode),
-    ...pbVarintField(81, 1),
-    ...pbVarintField(84, 1),
+    ...(thinkingCode !== undefined ? pbVarintField(81, thinkingCode) : []),
+    ...(isChat ? [] : pbVarintField(84, 1)),
     ...pbVarintField(92, 1),
-    ...pbVarintField(97, isNew ? 1 : 0),
+    ...pbVarintField(97, isChat ? (isNew ? 0 : 1) : (isNew ? 1 : 0)),
     ...pbVarintField(99, 1),
   ];
   const header = [
@@ -1365,9 +1386,14 @@ export class GeminiWebClient {
     bootstrap: GeminiBootstrap,
     model: GeminiModel,
     requestID: string,
+    conversationMode?: GeminiConversationMode,
+    thinkingLevel?: GeminiThinkingLevel,
   ): string {
     const { tierCode, enterpriseTier } = bootstrap;
     const useEnterprise = enterpriseTier !== 0 && tierCode !== 3 && tierCode !== 6;
+    const headerThinking = conversationMode === "chat" && model.mode !== GEMINI_AUTO_MODE
+      ? (thinkingLevelCode(thinkingLevel) ?? 1)
+      : null;
     const modelHeader = encodeJSPB(
       withVariantAndTimezone(
         [
@@ -1386,7 +1412,7 @@ export class GeminiWebClient {
           useEnterprise ? enterpriseTier : null,
           null,
           model.mode,
-          null,
+          headerThinking,
           this.clientID,
           [bootstrap.bl],
           null,
@@ -1514,6 +1540,8 @@ export class GeminiWebClient {
     continuation: string | null,
     options?: {
       modelMode?: number;
+      conversationMode?: GeminiConversationMode;
+      thinkingLevel?: GeminiThinkingLevel;
       media?: MediaTarget;
       onRetry?: (message: string, usage: GeminiUsageLimits | null) => void;
       toolStarted?: () => boolean;
@@ -1546,6 +1574,8 @@ export class GeminiWebClient {
             toolActivity: options?.toolActivity,
             readIdleMs: options?.readIdleMs,
             noProgressMs: options?.noProgressMs,
+            conversationMode: options?.conversationMode,
+            thinkingLevel: options?.thinkingLevel,
           },
         );
         for await (const event of stream) {
@@ -1622,6 +1652,8 @@ export class GeminiWebClient {
       toolActivity?: ToolActivityTracker;
       readIdleMs?: number;
       noProgressMs?: number;
+      conversationMode?: GeminiConversationMode;
+      thinkingLevel?: GeminiThinkingLevel;
     },
   ): AsyncIterable<ProviderEvent | { type: "model"; hash: string; name: string; notice?: string; hasTool: boolean }> {
     if (!this.endpoints.processSessionUrl) {
@@ -1636,7 +1668,13 @@ export class GeminiWebClient {
     const requestID = newProtocolID();
     let rid = Math.floor(Math.random() * 90000) + 10000;
     const open = () => {
-      const headers = this.buildChannelHeaders(bootstrap, selectedModel, requestID);
+      const headers = this.buildChannelHeaders(
+        bootstrap,
+        selectedModel,
+        requestID,
+        watchdog?.conversationMode,
+        watchdog?.thinkingLevel,
+      );
       const query = `VER=8&RID=${rid}&CVER=22&X-HTTP-Session-Id=gsessionid&%24httpHeaders=${channelEscape(headers)}&zx=${channelZX()}&t=1`;
       return this.channelRequest("POST", query, "count=0", false, signal);
     };
@@ -1730,6 +1768,8 @@ export class GeminiWebClient {
       language: bootstrap.language,
       requestID,
       continuation: prev,
+      conversationMode: watchdog?.conversationMode,
+      thinkingLevel: watchdog?.thinkingLevel,
     });
 
     const pollAbort = new AbortController();

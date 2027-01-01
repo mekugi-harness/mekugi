@@ -26,9 +26,11 @@ not yet provided.
 
 ## Gemini Web session context
 
-Mekugi uses Gemini’s **Task** (Work) mode for every model, including
-prompts with images. It never switches to Chat. Task has no thinking-level
-selector.
+Mekugi defaults to Gemini’s **Task** (Work) mode for new threads, including
+prompts with images, and also supports **Chat** mode when selected on a new
+thread. Task has no thinking-level selector; Chat exposes **Low**, **Medium**,
+and **High** thinking levels on non-Auto models (defaulting to Low). Resuming
+a thread keeps the mode chosen when it was started.
 
 The model picker reads the selected account's current catalog. Mekugi
 checks which model answers before showing output. It cancels an unexpected

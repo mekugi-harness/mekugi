@@ -9,6 +9,7 @@ use crate::session::session::Session;
 use adapter::Worker;
 use codex_app_server_protocol::RateLimitSnapshot;
 use codex_app_server_protocol::RateLimitWindow;
+use codex_config::config_toml::GeminiWebMode;
 use codex_features::Feature;
 use codex_history::InitialHistory;
 use codex_models_manager::model_info::model_info_from_slug;
@@ -19,6 +20,8 @@ use codex_protocol::gemini::GeminiAccounts;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
+use codex_protocol::openai_models::ReasoningEffort;
+use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::openai_models::ToolMode;
 use codex_state::ExternalBackend;
 use codex_thread_store::LocalThreadStore;
@@ -95,9 +98,56 @@ pub async fn rate_limits(config: &Config) -> Result<RateLimitSnapshot> {
     })
 }
 
+const GEMINI_AUTO_MODE: u32 = 6;
+
+fn gemini_thinking_levels() -> Vec<ReasoningEffortPreset> {
+    vec![
+        ReasoningEffortPreset {
+            effort: ReasoningEffort::Low,
+            description: "Fast and efficient".to_string(),
+        },
+        ReasoningEffortPreset {
+            effort: ReasoningEffort::Medium,
+            description: "Balanced depth".to_string(),
+        },
+        ReasoningEffortPreset {
+            effort: ReasoningEffort::High,
+            description: "Extra thorough".to_string(),
+        },
+    ]
+}
+
+pub(super) fn clamp_chat_effort(effort: ReasoningEffort) -> ReasoningEffort {
+    match effort {
+        ReasoningEffort::None
+        | ReasoningEffort::Minimal
+        | ReasoningEffort::Low
+        | ReasoningEffort::Custom(_) => ReasoningEffort::Low,
+        ReasoningEffort::Medium => ReasoningEffort::Medium,
+        ReasoningEffort::High
+        | ReasoningEffort::XHigh
+        | ReasoningEffort::Max
+        | ReasoningEffort::Ultra
+        | ReasoningEffort::Persistent => ReasoningEffort::High,
+    }
+}
+
 /// Resolve the account and native static catalog together from Gemini's current bootstrap.
 #[tracing::instrument(skip_all)]
 pub async fn discover(config: &mut Config) -> Result<GeminiAccounts> {
+    let include_thinking = config.gemini_web.mode == Some(GeminiWebMode::Chat);
+    discover_with_thinking(config, include_thinking).await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn discover_for_picker(config: &mut Config) -> Result<GeminiAccounts> {
+    discover_with_thinking(config, true).await
+}
+
+async fn discover_with_thinking(
+    config: &mut Config,
+    include_thinking: bool,
+) -> Result<GeminiAccounts> {
     let catalog = catalog(config).await?;
     config
         .gemini_web
@@ -116,6 +166,10 @@ pub async fn discover(config: &mut Config) -> Result<GeminiAccounts> {
                 model.priority = if row.is_default { 0 } else { index as i32 + 1 };
                 model.input_modalities.push(InputModality::Audio);
                 model.supports_reasoning_summary_parameter = false;
+                if include_thinking && row.mode != GEMINI_AUTO_MODE {
+                    model.supported_reasoning_levels = gemini_thinking_levels();
+                    model.default_reasoning_level = Some(ReasoningEffort::Low);
+                }
                 model.max_context_window = Some(1_000_000);
                 model.tool_mode = Some(ToolMode::CodeModeOnly);
                 model.model_messages = None;
@@ -155,6 +209,7 @@ pub(crate) async fn prepare(
         {
             config.gemini_web.account_id = Some(binding.account_id);
             config.gemini_web.workspace_context = Some(binding.workspace_context);
+            config.gemini_web.mode = Some(GeminiWebMode::from_stored(&binding.mode));
         }
     }
     let accounts = discover(config).await?;
@@ -178,7 +233,29 @@ pub(crate) async fn prepare(
     config.include_permissions_instructions = false;
     config.service_tier = None;
     config.service_tier_choice = None;
-    config.model_reasoning_effort = None;
+    if config.gemini_web.mode == Some(GeminiWebMode::Chat) {
+        let supports_thinking = config.model_catalog.as_ref().is_some_and(|catalog| {
+            let selected = config
+                .model
+                .as_deref()
+                .and_then(|slug| catalog.models.iter().find(|row| row.slug == slug))
+                .or_else(|| catalog.models.iter().min_by_key(|row| row.priority));
+            selected.is_some_and(|row| !row.supported_reasoning_levels.is_empty())
+        });
+        config.model_reasoning_effort = if supports_thinking {
+            Some(
+                config
+                    .model_reasoning_effort
+                    .clone()
+                    .map(clamp_chat_effort)
+                    .unwrap_or(ReasoningEffort::Low),
+            )
+        } else {
+            None
+        };
+    } else {
+        config.model_reasoning_effort = None;
+    }
     config.model_verbosity = None;
     config.approvals_reviewer = ApprovalsReviewer::User;
     config.requested_approvals_reviewer = None;
