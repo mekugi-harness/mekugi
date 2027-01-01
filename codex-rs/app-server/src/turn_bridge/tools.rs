@@ -146,6 +146,13 @@ pub(super) fn parse(
     }
 }
 
+pub(super) const GEMINI_EXEC_GUIDANCE: &str = r#"Gemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed.
+Read and follow applicable instructions and the guides they reference before acting.
+Use `await tools.send_message_to_user_async("…")` to speak mid-turn. If the user asks a question or redirects you, answer or acknowledge the change immediately before continuing. For substantial work, say what you're checking early and report meaningful findings, changes of plan or blockers.
+Use `tools.request_user_input_async` only when you need the user's input.
+Before finishing, ask yourself: if the user said "keep going", what in-scope work or verification remains? Do it now. Wait for checks, inspect results, fix failures within scope and recheck. Report anything you couldn't verify.
+If authorized work remains unfinished when stopping (not waiting on the user), end with [mekugi:continue] on its own line to continue."#;
+
 pub(super) fn specs() -> Value {
     // A static connection must not reveal per-project MCP configuration.
     // The native turn supplies its effective catalog lazily via ALL_TOOLS.
@@ -174,7 +181,7 @@ pub(super) fn specs() -> Value {
         {
             "name": PUBLIC_TOOL_NAME,
             "description": format!(
-                "Run shell commands, edit files, inspect git repos, build, test and deploy in the active Mekugi turn.\n{exec}\nGemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed. If authorized work remains unfinished when stopping (not waiting on the user), end with [mekugi:continue] on its own line to continue."
+                "Run shell commands, edit files, inspect git repos, build, test and deploy in the active Mekugi turn.\n{exec}\n{GEMINI_EXEC_GUIDANCE}"
             ),
             "inputSchema": contract::schema::<Exec>(),
         },
