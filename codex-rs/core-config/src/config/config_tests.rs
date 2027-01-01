@@ -938,13 +938,11 @@ enabled = true
 reminder_interval_seconds = 0
 clock_source = "external"
 delivery_mode = "after_user_or_tool_output"
-sleep_tool = true
 "#,
             CurrentTimeReminderConfig {
                 reminder_interval_seconds: 0,
                 clock_source: CurrentTimeSource::External,
                 delivery_mode: CurrentTimeReminderDeliveryMode::AfterUserOrToolOutput,
-                sleep_tool: true,
             },
         ),
     ] {
@@ -10437,7 +10435,7 @@ enabled = true
 }
 
 #[tokio::test]
-async fn multi_agent_v2_allows_disabled_wait_agent_without_sleep_tool() -> std::io::Result<()> {
+async fn multi_agent_v2_allows_disabled_wait_agent() -> std::io::Result<()> {
     for config_toml in [
         r#"
 [features.multi_agent_v2]
@@ -10451,7 +10449,6 @@ wait_agent_enabled = false
 
 [features.current_time_reminder]
 enabled = true
-sleep_tool = false
 "#,
         r#"
 [features.multi_agent_v2]
@@ -10460,7 +10457,6 @@ wait_agent_enabled = false
 
 [features.current_time_reminder]
 enabled = false
-sleep_tool = true
 "#,
     ] {
         let codex_home = tempdir()?;

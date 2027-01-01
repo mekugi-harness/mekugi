@@ -297,7 +297,6 @@ fn code_mode_overrides_preserve_enabled_state_and_cell_overhead() {
 #[test]
 fn structured_feature_overrides_preserve_disabled_state_and_settings() {
     for (feature, key, value) in [
-        ("sleep_tool", "mode", "always_on"),
         ("runtime_agent_instances", "mode", "assertion_only"),
         (
             "guardianv3",

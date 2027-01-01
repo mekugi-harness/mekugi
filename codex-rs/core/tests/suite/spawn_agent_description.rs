@@ -943,30 +943,18 @@ async fn multi_agent_v2_resume_refreshes_changed_wait_guidance(
     Ok(())
 }
 
-#[test_case(true, false; "wait agent remains available without clock sleep")]
-#[test_case(true, true; "wait agent remains available with clock sleep")]
-#[test_case(false, false; "wait agent can be disabled without clock sleep")]
-#[test_case(false, true; "wait agent can be disabled with clock sleep")]
+#[test_case(true; "wait agent remains available")]
+#[test_case(false; "wait agent can be disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multi_agent_v2_wait_agent_tool_follows_configuration(
     wait_agent_enabled: bool,
-    sleep_tool_enabled: bool,
 ) -> Result<()> {
-    let current_time_reminder = if sleep_tool_enabled {
-        r#"
-[features.current_time_reminder]
-enabled = true
-sleep_tool = true
-"#
-    } else {
-        ""
-    };
     let config_toml = format!(
         r#"
 [features.multi_agent_v2]
 enabled = true
 wait_agent_enabled = {wait_agent_enabled}
-{current_time_reminder}"#
+"#
     );
     let server = start_mock_server().await;
     let response = mount_sse_once(
@@ -990,10 +978,6 @@ wait_agent_enabled = {wait_agent_enabled}
     assert_eq!(
         namespace_child_tool(&body, MULTI_AGENT_V2_NAMESPACE, "wait_agent").is_some(),
         wait_agent_enabled
-    );
-    assert_eq!(
-        namespace_child_tool(&body, "clock", "sleep").is_some(),
-        sleep_tool_enabled
     );
     assert_eq!(
         request

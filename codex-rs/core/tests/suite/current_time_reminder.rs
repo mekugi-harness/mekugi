@@ -72,7 +72,6 @@ enum ClockSetup {
 struct TestTimeProvider {
     current_time: AtomicI64,
     step_seconds: i64,
-    sleep_seconds: AtomicU64,
     scripted_current_time: Option<Mutex<VecDeque<Result<i64, &'static str>>>>,
 }
 
@@ -81,7 +80,6 @@ impl Default for TestTimeProvider {
         Self {
             current_time: AtomicI64::new(FIRST_TIME_UNIX_SECONDS),
             step_seconds: 60,
-            sleep_seconds: AtomicU64::new(0),
             scripted_current_time: None,
         }
     }
@@ -105,9 +103,7 @@ impl TimeProvider for TestTimeProvider {
         Ok(DateTime::<Utc>::from_timestamp(timestamp, 0).expect("test timestamp should be valid"))
     }
 
-    fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
-        self.sleep_seconds
-            .store(duration.as_secs(), Ordering::Relaxed);
+    fn sleep(&self, _thread_id: ThreadId, _duration: Duration) -> SleepFuture<'_> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -464,117 +460,6 @@ async fn system_time_source_adds_current_time_reminder(clock_setup: ClockSetup) 
         &reminders[0],
     );
 
-    Ok(())
-}
-
-#[test_case(ReasoningEffort::High, true; "model_enabled")]
-#[test_case(ReasoningEffort::High, false; "model_disabled")]
-#[test_case(ReasoningEffort::Persistent, true; "persistent_enabled")]
-#[test_case(ReasoningEffort::Persistent, false; "persistent_disabled")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn client_feature_map_can_disable_sleep_tool(
-    reasoning_effort: ReasoningEffort,
-    sleep_tool_enabled: bool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let reminders_enabled = reasoning_effort == ReasoningEffort::Persistent;
-
-    let server = start_mock_server().await;
-    let responses = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let test = test_codex()
-        .with_model_info_override("gpt-5.5", |model_info| {
-            model_info
-                .experimental_supported_tools
-                .push("clock".to_string());
-        })
-        .with_config(move |config| {
-            config.model_reasoning_effort = Some(reasoning_effort);
-            let mut features = config.features.get().clone();
-            features.apply_map(&BTreeMap::from([(
-                "sleep_tool".to_string(),
-                sleep_tool_enabled,
-            )]));
-            config
-                .features
-                .set(features)
-                .expect("test features should be allowed");
-        })
-        .build_with_auto_env(&server)
-        .await?;
-
-    test.submit_text_turn("what time is it?").await?;
-
-    let request = responses.single_request();
-    assert_eq!(
-        request.tool_by_name("clock", "sleep").is_some(),
-        sleep_tool_enabled
-    );
-    assert_eq!(
-        current_time_reminders(&request).is_empty(),
-        !reminders_enabled
-    );
-    Ok(())
-}
-
-#[test_case("[features]\nsleep_tool = true", Some(true), true; "boolean_enabled")]
-#[test_case("[features]\nsleep_tool = false", Some(true), false; "boolean_disabled")]
-#[test_case("[features.sleep_tool]\nmode = 'always_on'", None, true; "always_on_without_model_clock")]
-#[test_case("[features.sleep_tool]\nenabled = false\nmode = 'always_on'", Some(true), false; "disabled_overrides_always_on")]
-#[test_case("[features.sleep_tool]\nmode = 'model_driven'", None, false; "model_driven_without_model_clock")]
-#[test_case("[features.sleep_tool]\nmode = 'model_driven'", Some(false), false; "model_driven_preserves_legacy_disable")]
-#[test_case("[features.sleep_tool]\nmode = 'always_on'", Some(false), true; "always_on_overrides_legacy_disable")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sleep_tool_configuration_controls_registration(
-    sleep_config: &str,
-    legacy_sleep_tool: Option<bool>,
-    expected_sleep: bool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let responses = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let mut config_toml = sleep_config.to_string();
-    if let Some(sleep_tool) = legacy_sleep_tool {
-        config_toml.push_str(&format!(
-            "\n[features.current_time_reminder]\nenabled = true\nsleep_tool = {sleep_tool}\n"
-        ));
-    }
-    let test = test_codex()
-        .with_model_info_override("gpt-5.5", |model_info| {
-            model_info
-                .experimental_supported_tools
-                .retain(|tool| tool != "clock");
-        })
-        .with_pre_build_hook(move |home| {
-            std::fs::write(home.join("config.toml"), config_toml)
-                .expect("sleep tool configuration should be written");
-        })
-        .with_config(|config| {
-            config.model_reasoning_effort = Some(ReasoningEffort::High);
-        })
-        .build_with_auto_env(&server)
-        .await?;
-
-    test.submit_text_turn("check the available clock tools")
-        .await?;
-
-    let request = responses.single_request();
-    assert_eq!(
-        request.tool_by_name("clock", "sleep").is_some(),
-        expected_sleep
-    );
-    assert_eq!(
-        current_time_reminders(&request).is_empty(),
-        legacy_sleep_tool.is_none()
-    );
     Ok(())
 }
 
@@ -1102,69 +987,5 @@ async fn persistent_turn_budget_requires_unrestricted_root_persistent_effort(
             .iter()
             .any(|text| text.contains("The task deadline is "))
     );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sleep_tool_uses_configured_time_provider() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    const CALL_ID: &str = "sleep";
-    const DURATION_MS: u64 = 12 * 60 * 60 * 1000;
-
-    let server = start_mock_server().await;
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call_with_namespace(
-                    CALL_ID,
-                    "clock",
-                    "sleep",
-                    &json!({ "duration_ms": DURATION_MS }).to_string(),
-                ),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-2", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-    let time_provider = Arc::new(TestTimeProvider::default());
-    let test = test_codex()
-        .with_config(|config| {
-            enable_current_time_reminder(
-                config,
-                /*interval*/ 3_000,
-                CurrentTimeSource::External,
-            );
-            config
-                .current_time_reminder
-                .as_mut()
-                .expect("current-time reminder config should be present")
-                .sleep_tool = true;
-        })
-        .with_external_time_provider(time_provider.clone())
-        .build(&server)
-        .await?;
-
-    test.submit_turn("sleep").await?;
-
-    assert_eq!(
-        time_provider.sleep_seconds.load(Ordering::Relaxed),
-        DURATION_MS / 1_000
-    );
-    let requests = responses.requests();
-    assert_eq!(requests.len(), 2);
-    assert!(
-        requests[1]
-            .function_call_output_text(CALL_ID)
-            .is_some_and(|output| output.ends_with("Sleep completed."))
-    );
-
     Ok(())
 }
