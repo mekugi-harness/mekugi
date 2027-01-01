@@ -335,7 +335,39 @@ fn bundle_framing_partial_failure_and_complete_large_file() {
     fs::write(&large, &expected).unwrap();
     let out = execute(&s(&[&large.to_string_lossy()]));
     assert_eq!(out.exit_code, 0);
-    assert_eq!(out.stderr, "");
+    assert!(out.stderr.contains("3000 lines; use mfinspect"));
     assert_eq!(out.stdout.len(), expected.len());
     assert_eq!(out.stdout, expected);
+}
+
+#[test]
+fn large_unranged_advisory_respects_threshold_and_ranges() {
+    let dir = TempDir::new().unwrap();
+    let short = dir.path().join("short.rs");
+    let short_body: String = (1..=299).map(|i| format!("let x{i} = {i};\n")).collect();
+    fs::write(&short, &short_body).unwrap();
+    let out = execute(&s(&[&short.to_string_lossy()]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stderr, "");
+
+    let long = dir.path().join("long.rs");
+    let long_body: String = (1..=300).map(|i| format!("let x{i} = {i};\n")).collect();
+    fs::write(&long, &long_body).unwrap();
+    let long_str = long.to_string_lossy().to_string();
+
+    let out = execute(&s(&[&long_str]));
+    assert_eq!(out.exit_code, 0);
+    assert!(out.stderr.contains("300 lines; use mfinspect"));
+
+    let out = execute(&s(&["--number", &long_str]));
+    assert_eq!(out.exit_code, 0);
+    assert!(out.stderr.contains("300 lines; use mfinspect"));
+
+    let out = execute(&s(&[&long_str, "1:50"]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stderr, "");
+
+    let out = execute(&s(&["-n", "50", &long_str]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stderr, "");
 }

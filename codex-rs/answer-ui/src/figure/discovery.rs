@@ -13,6 +13,7 @@ Diagram for workflows, Steps for instructions. Short replies: Markdown.
 Layout: Stack Row Grid(columns) Card Divider Details(label)
 Content: Heading Text Markdown Math(tex,display) Code(path?,lines?) Badge Diff(before,after|changeId) Image(src,alt) Link(label,url) Sources(items) Checklist(items) Metric(label,value,unit)
 Controls: Slider Toggle Input Select/Tabs(options: scalars or {value,label}) Button(onClick)
+Visuals: Diagram(Node,Edge) Steps/Status/Metrics/Cards/Timeline(items) LineChart(labels,Series)
 Examples: text(ui.help("Controls")); topics: Controls PullRequest Diagram Timeline Cards Steps Status Metrics Ratings BarChart LineChart Table shared"#;
 const UNKNOWN: &str = "Unknown UI topic. Use text(ui.help()).";
 

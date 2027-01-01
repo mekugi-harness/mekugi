@@ -9,7 +9,7 @@ fn discovery_and_receipts_fit_reference_budgets() {
     fn guidance(fixture: &str) -> &str {
         fixture
             .lines()
-            .find(|s| s.starts_with("- `ui` tagged template"))
+            .find_map(|s| s.find("- `ui` tagged template").map(|i| &s[i..]))
             .expect("UI guidance")
     }
     let cold = guidance(include_str!(
