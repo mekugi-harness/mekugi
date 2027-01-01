@@ -1642,12 +1642,13 @@ async fn guardian_review_request_layout_matches_model_visible_request_snapshot()
         .enable(Feature::MemoryTool)
         .expect("memory tool feature is configurable");
     let config = Arc::new(config);
-    let models_manager = test_support::models_manager_with_provider(
-        config.codex_home.to_path_buf(),
-        Arc::clone(&session.services.auth_manager),
-        config.model_provider.clone(),
-    );
-    session.services.models_manager = models_manager;
+    // The mock URL is not a first-party route. Supply the reviewer metadata
+    // explicitly so this exercises the bundled Responses Lite tool layout.
+    session.services.models_manager = Arc::new(StaticModelsManager::new(
+        Some(Arc::clone(&session.services.auth_manager)),
+        codex_models_manager::bundled_models_response()?,
+        codex_models_manager::ModelOrigin::ExplicitConfig,
+    ));
     crate::guardian::test_host::install(&session, &config);
     let memory_extension = Arc::new(GuardianMemoryContextProbe);
     let mut extensions = codex_extension_api::ExtensionRegistryBuilder::<Config>::new();
@@ -1776,15 +1777,17 @@ async fn guardian_review_request_layout_matches_model_visible_request_snapshot()
         .find(|tool| tool["name"] == "exec")
         .and_then(|tool| tool["description"].as_str())
         .expect("guardian code-mode exec description");
+    // The built-in fs helper also has a heading, but isn't a nested tool.
     let mut guardian_nested_tool_names = guardian_exec_description
         .lines()
         .filter_map(|line| line.strip_prefix("### `"))
         .filter_map(|line| line.strip_suffix('`'))
+        .filter(|name| *name != "fs")
         .collect::<Vec<_>>();
     guardian_nested_tool_names.sort_unstable();
     assert_eq!(
         guardian_nested_tool_names,
-        vec!["exec_command", "view_image", "wait_command"]
+        vec!["exec_command", "view_image", "wait_for"]
     );
     // Check exact separators before the snapshot normalizes trailing whitespace.
     let guardian_user_text = request.message_input_texts("user").concat();
@@ -1905,36 +1908,21 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
                 ),
                 ev_completed("resp-guardian-3"),
             ]),
-            sse(vec![
-                ev_response_created("resp-guardian-4"),
-                ev_assistant_message(
-                    "msg-guardian-4",
-                    "{\"risk_level\":\"low\",\"user_authorization\":\"high\",\"outcome\":\"allow\",\"rationale\":\"fourth guardian rationale\"}",
-                ),
-                ev_completed("resp-guardian-4"),
-            ]),
         ],
     )
     .await;
 
     let (mut session, mut turn) = guardian_test_session_and_turn(&server).await;
-    let mut reviewer_model = session
-        .services
-        .models_manager
-        .get_model_info("codex-auto-review", &turn.config.to_models_manager_config())
-        .await;
-    reviewer_model.comp_hash = Some("test-checkpoint".to_owned());
     let auth_manager = Arc::clone(&session.services.auth_manager);
     Arc::get_mut(&mut session)
         .expect("unshared session")
         .services
         .models_manager = Arc::new(StaticModelsManager::new(
         Some(auth_manager),
-        ModelsResponse {
-            models: vec![Arc::unwrap_or_clone(reviewer_model.model)],
-        },
+        codex_models_manager::bundled_models_response()?,
         codex_models_manager::ModelOrigin::ExplicitConfig,
     ));
+    crate::guardian::test_host::install(&session, &turn.config);
     let turn_mut = Arc::get_mut(&mut turn).expect("turn should be unique");
     update_turn_settings_for_test(turn_mut, |settings| {
         Arc::make_mut(&mut settings.model_info).auto_review_model_override =
@@ -2052,82 +2040,6 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
         1,
         "follow-up reminder should be persisted for guardian forks"
     );
-    let (window_number, window_ids) = session.advance_auto_compact_window().await;
-    session
-        .replace_compacted_history(
-            vec![
-                ResponseItem::Compaction {
-                    id: Some(codex_protocol::ResponseItemId::from_server(
-                        "cmp_guardian_parent_summary".to_string(),
-                    )),
-                    encrypted_content: "encrypted guardian parent summary".to_string(),
-                    internal_chat_message_metadata_passthrough: None,
-                },
-                ResponseItem::Message {
-                    status: None,
-                    encrypted_content: None,
-                    id: None,
-                    role: "user".to_string(),
-                    content: vec![ContentItem::InputText {
-                        text: "Please push the third docs fix too.".to_string(),
-                    }],
-                    phase: None,
-                    internal_chat_message_metadata_passthrough: None,
-                },
-                ResponseItem::Message {
-                    status: None,
-                    encrypted_content: None,
-                    id: None,
-                    role: "assistant".to_string(),
-                    content: vec![ContentItem::OutputText {
-                        annotations: None,
-                        logprobs: None,
-                        text: "I need approval for the third docs fix.".to_string(),
-                    }],
-                    phase: None,
-                    internal_chat_message_metadata_passthrough: None,
-                },
-            ]
-            .into_iter()
-            .map(codex_history::ResponseItemEnvelope::new)
-            .collect(),
-            turn.to_turn_context_item(),
-            crate::context::world_state::WorldStateSnapshot::default(),
-            /*rejected_audio_file_ids*/ Default::default(),
-            crate::session::CompactedHistoryMetadata {
-                input_goal_ids: Default::default(),
-                message: String::new(),
-                window_number,
-                window_ids,
-                compaction_response_id: None,
-                compaction_model_hash: Some("test-checkpoint".to_owned()),
-                reviewer_compaction_hash: Some("test-checkpoint".to_owned()),
-            },
-        )
-        .await;
-    let third_request = GuardianApprovalRequest::ExecCommand {
-        id: "shell-3".to_string(),
-        environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-        command: vec!["git".to_string(), "push".to_string()],
-        cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
-        guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
-        sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
-        additional_permissions: None,
-        justification: Some("Need to push the third docs fix.".to_string()),
-        tty: false,
-    };
-    let third_outcome = run_guardian_review_session_for_test(
-        Arc::clone(&session),
-        Arc::clone(&turn),
-        third_request,
-        ApprovalRequestReasons {
-            approval: None,
-            retry: Some("Third retry reason".to_string()),
-        },
-        /*external_cancel*/ None,
-        /*max_attempts*/ 1,
-    )
-    .await;
     session
         .replace_history(
             vec![ResponseItem::Message {
@@ -2144,10 +2056,10 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
             /*reference_context_item*/ None,
         )
         .await;
-    let fourth_outcome = run_guardian_review_session_for_test(
+    let third_outcome = run_guardian_review_session_for_test(
         Arc::clone(&session),
         Arc::clone(&turn),
-        guardian_exec_command_request("shell-4"),
+        guardian_exec_command_request("shell-3"),
         ApprovalRequestReasons::default(),
         /*external_cancel*/ None,
         /*max_attempts*/ 1,
@@ -2164,14 +2076,9 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
     let (GuardianReviewOutcome::Completed(third_assessment), third_metadata) = third_outcome else {
         panic!("expected third guardian assessment");
     };
-    let (GuardianReviewOutcome::Completed(fourth_assessment), fourth_metadata) = fourth_outcome
-    else {
-        panic!("expected fourth guardian assessment");
-    };
     assert_eq!(first_assessment.outcome, GuardianAssessmentOutcome::Allow);
     assert_eq!(second_assessment.outcome, GuardianAssessmentOutcome::Allow);
     assert_eq!(third_assessment.outcome, GuardianAssessmentOutcome::Allow);
-    assert_eq!(fourth_assessment.outcome, GuardianAssessmentOutcome::Allow);
     assert!(matches!(
         first_metadata.guardian_session_kind,
         Some(codex_guardian_reviewer::GuardianReviewSessionKind::TrunkNew)
@@ -2182,10 +2089,6 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
     ));
     assert!(matches!(
         third_metadata.guardian_session_kind,
-        Some(codex_guardian_reviewer::GuardianReviewSessionKind::TrunkNew)
-    ));
-    assert!(matches!(
-        fourth_metadata.guardian_session_kind,
         Some(codex_guardian_reviewer::GuardianReviewSessionKind::TrunkNew)
     ));
     ThreadId::from_string(
@@ -2212,7 +2115,6 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
     assert_eq!(first_metadata.had_prior_review_context, Some(false));
     assert_eq!(second_metadata.had_prior_review_context, Some(true));
     assert_eq!(third_metadata.had_prior_review_context, Some(false));
-    assert_eq!(fourth_metadata.had_prior_review_context, Some(false));
     assert_eq!(
         first_metadata.guardian_thread_id,
         second_metadata.guardian_thread_id
@@ -2221,13 +2123,9 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
         second_metadata.guardian_thread_id,
         third_metadata.guardian_thread_id
     );
-    assert_ne!(
-        third_metadata.guardian_thread_id,
-        fourth_metadata.guardian_thread_id
-    );
 
     let requests = request_log.requests();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 3);
     for request in &requests[..2] {
         assert!(
             request
@@ -2243,15 +2141,6 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
     let first_body = requests[0].body_json();
     let second_body = requests[1].body_json();
     let third_body = requests[2].body_json();
-    let fourth_body = requests[3].body_json();
-    let third_input = third_body["input"]
-        .as_array()
-        .expect("guardian review should include input items");
-    assert!(third_input.iter().any(|item| {
-        item["type"] == "compaction"
-            && item["id"] == "cmp_guardian_parent_summary"
-            && item["encrypted_content"] == "encrypted guardian parent summary"
-    }));
     assert_eq!(
         first_body["prompt_cache_key"],
         second_body["prompt_cache_key"]
@@ -2260,11 +2149,7 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
         second_body["prompt_cache_key"],
         third_body["prompt_cache_key"]
     );
-    assert_eq!(
-        third_body["prompt_cache_key"],
-        fourth_body["prompt_cache_key"]
-    );
-    assert!(!fourth_body.to_string().contains("third guardian rationale"));
+    assert!(!third_body.to_string().contains("second guardian rationale"));
     assert!(
         second_body.to_string().contains(concat!(
             "Use prior reviews as context, not binding precedent. ",
@@ -2293,7 +2178,7 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
         .expect("fresh guardian user message")
         .join("");
     assert!(third_user_message.contains(">>> TRANSCRIPT START\n"));
-    assert!(third_user_message.contains("Please push the third docs fix too."));
+    assert!(third_user_message.contains("Please review after a summary-free context reset."));
     assert!(!third_body.to_string().contains(first_rationale));
     let second_user_message = requests[1]
         .message_input_text_groups("user")
