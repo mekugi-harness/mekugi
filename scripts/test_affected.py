@@ -159,6 +159,68 @@ class CoverageTests(unittest.TestCase):
                 self.assertIn("unclassified module: core/src/extra", errors.getvalue())
                 self.assertEqual(out.getvalue(), "")
 
+    def test_hook_checks_only_staged_native_coverage(self):
+        scripts = self.repo / "scripts"
+        (scripts / "selector.py").write_bytes(
+            (ROOT / "scripts/affected.py").read_bytes()
+        )
+        (scripts / "affected.py").write_text(
+            "import selector\nfrom selector import Contract\n"
+            f"selector.CONTRACTS = {AFFECTED.CONTRACTS!r}\n"
+            "raise SystemExit(selector.main())\n"
+        )
+        # The fixture has no UI or imported surfaces.
+        just = self.repo / "just"
+        just.write_text("#!/bin/sh\nexit 0\n")
+        just.chmod(0o755)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", *args],
+                cwd=self.repo,
+                env={
+                    **os.environ,
+                    "PATH": f"{self.repo}{os.pathsep}{os.environ['PATH']}",
+                },
+                text=True,
+                capture_output=True,
+            )
+
+        (self.workspace / "rustfmt.toml").touch()
+        git("add", "scripts", "codex-rs/rustfmt.toml").check_returncode()
+        git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ).check_returncode()
+        hook = ("-c", f"core.hooksPath={ROOT}/.githooks", "hook", "run", "pre-commit")
+        module = self.core / "src/extra.rs"
+        module.write_text("pub struct Extra;\n")
+        git("add", module).check_returncode()
+        path = self.repo / AFFECTED.COVERAGE_FILE
+        original = path.read_text()
+        inventory = json.loads(original)
+        inventory["other_modules"]["core"].append("extra")
+        path.write_text(json.dumps(inventory))
+        module.unlink()
+        result = git(*hook)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unclassified module: core/src/extra", result.stderr)
+
+        git("add", path).check_returncode()
+        path.write_text(original)
+        result = git(*hook)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        git("add", module).check_returncode()
+        result = git(*hook)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("stale module: core/src/extra", result.stderr)
+
     def test_new_workspace_member_target_and_suite(self):
         (self.workspace / "Cargo.toml").write_text(
             '[workspace]\nmembers = ["core", "protocol", "excluded-crate"]\n'
@@ -326,6 +388,7 @@ class AffectedPlanTests(unittest.TestCase):
             "app-server/src/turn_bridge/tools.rs",
             "code-mode/src/devbox.rs",
             "core/src/gemini/stream.rs",
+            "core/src/thread_capabilities.rs",
             "protocol/src/gemini.rs",
             "state/src/runtime/external_backends.rs",
         ):

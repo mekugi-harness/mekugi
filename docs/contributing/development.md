@@ -35,6 +35,9 @@ Before selection, CI and native `just affected` runs compare Cargo workspace
 members and test targets, Git paths and registered runtime suites against
 the contract map and [remaining inventory](../../scripts/native-coverage.json).
 Run `python3 scripts/affected.py --check-coverage` to check without building.
+The pre-commit hook checks the staged tree when native modules, tests,
+Cargo manifests or coverage rules change. Stage the classification with
+the code it covers. An unstaged fix does not satisfy the check.
 
 - For a new crate, add a key to `other_modules`. List its top-level `src`
   modules there unless they have their own contract. Use the module name

@@ -19,7 +19,8 @@
       "log_write_warning", "main", "managed_daemon", "mcp_refresh",
       "message_processor", "model_catalog", "models", "models_refresh_worker",
       "notification_media", "outgoing_message", "plugin_config_reload",
-      "plugin_mcp_launch", "prediction_config", "request_serialization",
+      "plugin_mcp_launch", "prediction_config", "reasoning_title",
+      "request_serialization",
       "server_request_error", "skills_watcher", "startup_warnings",
       "thread_activity", "thread_image_references", "thread_sample",
       "thread_state", "thread_status", "transcript_images", "transport",
@@ -71,16 +72,15 @@
     "codex-experimental-api-macros": ["lib"],
     "codex-home": ["instructions", "lib"],
     "codex-mcp": [
-      "agent_plugin_config", "auth", "auth_changes", "auth_elicitation",
+      "agent_plugin_config", "auth", "auth_changes",
       "binding", "binding_clients", "catalog", "client_capabilities",
-      "client_tool_catalog", "codex_apps", "connection_manager",
+      "client_tool_catalog", "connection_manager",
       "connection_pool", "elicitation", "ema_account", "ema_auth",
-      "ema_token_source", "event_stream", "executor_environment_http_client",
+      "ema_token_source", "executor_environment_http_client",
       "lib", "mcp", "openai_docs_source_attribution", "pagination",
-      "plugin_config", "resource_client", "resource_origin", "rmcp_client",
+      "plugin_config", "resource_client", "rmcp_client",
       "runtime", "sandbox_executable", "sandbox_metadata", "server", "server_key",
-      "tool_catalog_cache", "tool_request_meta", "tools", "trusted_access",
-      "user_verification_elicitation"
+      "tool_catalog_cache", "tool_request_meta", "tools", "trusted_access"
     ],
     "config": [
       "application_requirements", "application_storage_requirements",
@@ -132,7 +132,7 @@
     ],
     "core-plugin-common": ["identity", "installed", "lib", "plugin_id"],
     "core-plugins": [
-      "agent_plugin_manifest", "agent_plugin_mcp_overlay", "app_mcp_routing",
+      "agent_plugin_manifest", "agent_plugin_mcp_overlay",
       "artifact_operation", "catalog", "command_migration", "discoverable",
       "error_subtype", "executor_catalog", "executor_hooks", "executor_provider",
       "git_policy", "http_client_selector", "installed_marketplaces", "lib",
@@ -200,9 +200,8 @@
     "ext/image-generation": ["artifact", "backend", "extension", "lib", "tool"],
     "ext/items": ["image_generation", "lib", "sleep", "web_search"],
     "ext/mcp": [
-      "catalog_observability", "cloud_plugin", "lib", "plugin",
-      "plugin_contributor", "plugin_contributor_state", "plugin_providers",
-      "stream_manager"
+      "lib", "plugin",
+      "plugin_contributor", "plugin_contributor_state", "plugin_providers"
     ],
     "ext/queue": ["lib", "service"],
     "ext/skills": [
@@ -226,7 +225,7 @@
     ],
     "file-watcher": ["lib"],
     "git-utils": [
-      "apply", "branch", "environment_facts", "errors", "fsmonitor",
+      "apply", "attributes", "branch", "environment_facts", "errors", "fsmonitor",
       "git_process", "info", "lib", "operations", "status", "trust"
     ],
     "guardian-context": [
@@ -471,7 +470,6 @@
     "codex-http-client:ca_env",
     "codex-http-client:windows_proxy_auth_features",
     "codex-login:all",
-    "codex-mcp-extension:hosted_apps_mcp",
     "codex-mcp-extension:plugin_mcp",
     "codex-model-provider:runtime_catalog",
     "codex-plugin-host:process",
@@ -564,7 +562,6 @@
     "codex-app-server:all=suite::v2::executor_skills_spawn::",
     "codex-app-server:all=suite::v2::experimental_api::",
     "codex-app-server:all=suite::v2::experimental_feature_list::",
-    "codex-app-server:all=suite::v2::frozen_cloud_skills::",
     "codex-app-server:all=suite::v2::fs::",
     "codex-app-server:all=suite::v2::gateway_oauth::",
     "codex-app-server:all=suite::v2::gcp_setup::",
@@ -887,7 +884,6 @@
     "codex-core:all=suite::shell_snapshot::",
     "codex-core:all=suite::skills::",
     "codex-core:all=suite::skills_extension::",
-    "codex-core:all=suite::skills_extension::cloud_lifecycle_tests::",
     "codex-core:all=suite::skills_extension::cloud_skill_tests::",
     "codex-core:all=suite::skills_extension::discovery_grants_tests::",
     "codex-core:all=suite::spawn_agent_description::",

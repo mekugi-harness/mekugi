@@ -76,6 +76,16 @@ staged_changes() {
     fi
 }
 
+# Use the active index (including pathspec commits) for the selector's
+# git ls-files, but read Cargo and source files from checkout-index below.
+native_git_dir=""
+if staged_changes 'codex-rs/*/tests/*' 'codex-rs/*Cargo.toml' \
+    scripts/affected.py scripts/native-coverage.json || \
+    ! git diff --cached --quiet --no-renames --diff-filter=AD -- codex-rs; then
+    native_git_dir=$(git rev-parse --absolute-git-dir)
+    native_index=$(git rev-parse --path-format=absolute --git-path index)
+fi
+
 formal_changed=0
 if staged_changes formal/ codex-rs/shell-guard/ codex-rs/change-history/ \
     mekugi-tui/backends/codex/binding/conversation_questions.go \
@@ -204,6 +214,14 @@ if [ "$pruned_changed" -eq 1 ]; then
     if ! run_hook_step 'Checking for restored Codex surfaces in the staged tree...' \
         env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just check; then
         printf '%s\n' 'Commit blocked: fix the reported import and stage the corrections.' >&2
+        exit 1
+    fi
+fi
+if [ -n "$native_git_dir" ]; then
+    if ! run_hook_step 'Checking staged native test coverage...' \
+        env -u BASH_ENV GIT_DIR="$native_git_dir" GIT_INDEX_FILE="$native_index" \
+        GIT_WORK_TREE="$snapshot_tree/source" python3 scripts/affected.py --check-coverage; then
+        printf '%s\n' 'Commit blocked: classify native changes and stage the updated coverage.' >&2
         exit 1
     fi
 fi

@@ -186,7 +186,8 @@ mod tests {
         self.check(CHECKER)
 
     def test_hook_uses_the_index(self):
-        # Run the checkout's actual recipe and stand in for the unrelated Go suite.
+        # Stand in for unrelated coverage and Go checks in this partial workspace.
+        self.write("scripts/affected.py", "")
         just = self.write(
             "bin/just",
             """#!/bin/sh
