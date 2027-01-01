@@ -109,7 +109,7 @@
       "agent", "agent_communication", "agents_md", "agents_md_manager",
       "answer_ui", "attestation", "away_mode", "change_evidence", "client_common",
       "client_tool_metadata", "code_mode_host", "codex_delegate", "codex_thread",
-      "command_canonicalization", "config", "context_sources",
+      "command_canonicalization", "context_sources",
       "context_sources_directory", "context_sources_skills", "current_time",
       "cyber_access_program", "elicitation", "environment_selection",
       "event_mapping", "exec", "exec_env", "exec_policy", "feedback_config",
@@ -120,7 +120,7 @@
       "model_request", "observation_clock", "original_image_detail", "plugins",
       "prompt_debug", "realtime_context", "realtime_conversation",
       "realtime_history", "responses_headers", "responses_metadata",
-      "responses_retry", "rollout", "rollout_budget", "runtime_auth",
+      "responses_retry", "rollout", "rollout_budget",
       "sandbox_tags", "sandboxing", "session_prefix",
       "session_rollout_init_error", "shell", "shell_guard", "shell_snapshot",
       "skills", "spawn", "state", "state_db_bridge", "stream_events_utils",
@@ -128,7 +128,12 @@
       "thread_rollout_truncation", "thread_spawn", "thread_startup_metadata",
       "thread_store_builder", "turn_extension_data", "turn_metadata",
       "turn_timing", "unified_exec", "user_shell_command", "util", "utils",
-      "web_search", "windows_sandbox"
+      "web_search"
+    ],
+    "core-config": [
+      "config", "lib", "managed_developer_instructions_validation",
+      "responses_metadata_validation", "runtime_auth", "test_support",
+      "windows_sandbox"
     ],
     "core-plugin-common": ["identity", "installed", "lib", "plugin_id"],
     "core-plugins": [

@@ -1,6 +1,6 @@
-use super::canonicalize;
-use super::config_schema_json;
-use super::write_config_schema;
+use crate::config::schema::canonicalize;
+use crate::config::schema::config_schema_json;
+use crate::config::schema::write_config_schema;
 
 use pretty_assertions::assert_eq;
 use similar::TextDiff;

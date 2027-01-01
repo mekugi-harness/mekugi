@@ -17,7 +17,7 @@ use super::Config;
 
 /// Read-only snapshot of merged non-project [projects] trust entries for local cd(path) checks.
 #[derive(Clone, Debug)]
-pub(crate) struct LocalProjectTrust {
+pub struct LocalProjectTrust {
     projects: Arc<ConfigToml>,
     initial_cwd: AbsolutePathBuf,
     initial_cwd_canonical: Option<PathBuf>,
@@ -25,7 +25,7 @@ pub(crate) struct LocalProjectTrust {
 }
 
 impl LocalProjectTrust {
-    pub(crate) fn from_config(config: &Config) -> Self {
+    pub fn from_config(config: &Config) -> Self {
         let mut merged_projects = toml::Value::Table(toml::map::Map::new());
         for layer in config
             .config_layer_stack
@@ -57,12 +57,12 @@ impl LocalProjectTrust {
         }
     }
 
-    pub(crate) fn started_trusted(&self) -> bool {
+    pub fn started_trusted(&self) -> bool {
         self.initial_trust_level == Some(TrustLevel::Trusted)
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn trust_level_for(&self, cwd: &AbsolutePathBuf) -> Option<TrustLevel> {
+    pub async fn trust_level_for(&self, cwd: &AbsolutePathBuf) -> Option<TrustLevel> {
         let repo_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), cwd).await;
         if let Some(trust_level) = self
             .projects

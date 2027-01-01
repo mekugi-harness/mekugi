@@ -41,7 +41,7 @@ impl Default for ManagedFeatures {
 }
 
 impl ManagedFeatures {
-    pub(crate) fn from_configured(
+    pub fn from_configured(
         configured_features: Features,
         feature_requirements: Option<Sourced<FeatureRequirementsToml>>,
     ) -> std::io::Result<Self> {
@@ -94,7 +94,7 @@ impl ManagedFeatures {
         self.value.get()
     }
 
-    pub(crate) fn required_value(&self, feature: Feature) -> Option<bool> {
+    pub fn required_value(&self, feature: Feature) -> Option<bool> {
         self.pinned_features.get(&feature).copied()
     }
 
@@ -125,7 +125,7 @@ impl ManagedFeatures {
     }
 
     /// Refresh ordinary MCP feature values and pins without changing session-static features.
-    pub(crate) fn refresh_mcp_features(&mut self, next: &Self) -> ConstraintResult<()> {
+    pub fn refresh_mcp_features(&mut self, next: &Self) -> ConstraintResult<()> {
         let mut refreshed = self.clone();
         let mut values = self.get().clone();
         for feature in [
@@ -160,7 +160,7 @@ impl ManagedFeatures {
 
 /// Only available for tests to ensure `ManagedFeatures` is constructed with
 /// any required constraints taken into account.
-#[cfg(test)]
+#[doc(hidden)]
 impl From<Features> for ManagedFeatures {
     fn from(features: Features) -> Self {
         Self {
@@ -340,7 +340,7 @@ fn explicit_feature_settings_in_config(cfg: &ConfigToml) -> Vec<(String, Feature
     explicit_settings
 }
 
-pub(crate) fn resolve_runtime_auth_mode(
+pub fn resolve_runtime_auth_mode(
     cfg: &ConfigToml,
     requirements: Option<&Sourced<FeatureRequirementsToml>>,
 ) -> std::io::Result<RuntimeAuthMode> {
@@ -371,7 +371,7 @@ pub(crate) fn resolve_runtime_auth_mode(
     Ok(configured.unwrap_or_default())
 }
 
-pub(crate) fn validate_explicit_feature_settings_in_config_toml(
+pub fn validate_explicit_feature_settings_in_config_toml(
     cfg: &ConfigToml,
     feature_requirements: Option<&Sourced<FeatureRequirementsToml>>,
 ) -> std::io::Result<()> {
@@ -413,7 +413,7 @@ pub(crate) fn validate_explicit_feature_settings_in_config_toml(
     Ok(())
 }
 
-pub(crate) fn validate_feature_requirements_in_config_toml(
+pub fn validate_feature_requirements_in_config_toml(
     cfg: &ConfigToml,
     feature_requirements: Option<&Sourced<FeatureRequirementsToml>>,
 ) -> std::io::Result<()> {

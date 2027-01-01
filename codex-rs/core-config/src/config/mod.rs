@@ -1,9 +1,8 @@
+use crate::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
+use crate::MIN_FOREGROUND_WAIT_MS;
 use crate::config::edit::ConfigEdit;
 use crate::config::edit::ConfigEditsBuilder;
-use crate::context::world_state::validate_managed_developer_instructions;
-use crate::path_utils::normalize_for_native_workdir;
-use crate::unified_exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
-use crate::unified_exec::MIN_FOREGROUND_WAIT_MS;
+use crate::managed_developer_instructions_validation::validate_managed_developer_instructions;
 use crate::windows_sandbox::resolve_windows_sandbox_mode;
 use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
 use codex_agent_roles::load_agent_roles;
@@ -146,6 +145,7 @@ use codex_rollout_trace::TraceCaptureLimits;
 pub use codex_thread_store::ExtraConfig;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
+use codex_utils_path::normalize_for_native_workdir;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
@@ -171,7 +171,7 @@ use crate::config::permissions::BUILT_IN_READ_ONLY_PROFILE;
 use crate::config::permissions::BUILT_IN_WORKSPACE_PROFILE;
 use crate::config::permissions::default_builtin_permission_profile_name;
 use crate::config::permissions::validate_user_permission_profile_names;
-use crate::responses_metadata::validate_extra_metadata;
+use crate::responses_metadata_validation::validate_extra_metadata;
 use toml::Value as TomlValue;
 use toml_edit::DocumentMut;
 
@@ -181,7 +181,7 @@ pub use thread_family::ThreadFamily;
 pub mod edit;
 mod guardian_policy;
 mod local_project_trust;
-pub(crate) use local_project_trust::LocalProjectTrust;
+pub use local_project_trust::LocalProjectTrust;
 mod managed_features;
 mod permission_path;
 mod permission_profile_catalog;
@@ -189,12 +189,12 @@ mod permission_profile_selection;
 mod permissions;
 mod requirements;
 mod resolved_permission_profile;
-pub(crate) use guardian_policy::resolve_guardian_policy_text;
-pub(crate) use guardian_policy::resolve_guardian_reviewer;
+pub use guardian_policy::resolve_guardian_policy_text;
+pub use guardian_policy::resolve_guardian_reviewer;
 mod runtime_refresh;
-pub(crate) use runtime_refresh::RuntimeConfigRefresh;
-#[cfg(test)]
-mod schema;
+pub use runtime_refresh::RuntimeConfigRefresh;
+#[doc(hidden)]
+pub mod schema;
 mod token_budget_startup;
 mod windows_sandbox_config;
 pub use auth_keyring::bootstrap_auth_config;
@@ -216,9 +216,9 @@ pub use permission_profile_selection::resolve_permission_profile_selection;
 pub use permissions::CompiledPermissionProfile;
 pub use permissions::WorkspaceWriteSettings;
 pub use permissions::compile_permission_profile;
-pub(crate) use permissions::is_builtin_permission_profile_name;
+pub use permissions::is_builtin_permission_profile_name;
 pub use permissions::resolve_permission_profile;
-pub(crate) use resolved_permission_profile::PermissionProfileState;
+pub use resolved_permission_profile::PermissionProfileState;
 pub use token_budget_startup::TokenBudgetStartupConfig;
 pub use windows_sandbox_config::PreparedWindowsSandboxConfig;
 use windows_sandbox_config::config_allows_mxc;
@@ -255,18 +255,17 @@ impl Default for GhostSnapshotConfig {
 /// Maximum number of bytes of the documentation that will be embedded. Larger
 /// files are *silently truncated* to this size so we do not take up too much of
 /// the context window.
-pub(crate) const AGENTS_MD_MAX_BYTES: usize = DEFAULT_PROJECT_DOC_MAX_BYTES; // 32 KiB
-pub(crate) const DEFAULT_AGENT_MAX_THREADS: Option<usize> = Some(6);
-pub(crate) const DEFAULT_MULTI_AGENT_V2_MAX_CONCURRENT_THREADS_PER_SESSION: usize = 4;
-pub(crate) const DEFAULT_MULTI_AGENT_V2_MIN_WAIT_TIMEOUT_MS: i64 = 10_000;
-pub(crate) const DEFAULT_MULTI_AGENT_V2_MAX_WAIT_TIMEOUT_MS: i64 = 3600 * 1000;
-pub(crate) const DEFAULT_MULTI_AGENT_V2_DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;
+pub const AGENTS_MD_MAX_BYTES: usize = DEFAULT_PROJECT_DOC_MAX_BYTES; // 32 KiB
+pub const DEFAULT_AGENT_MAX_THREADS: Option<usize> = Some(6);
+pub const DEFAULT_MULTI_AGENT_V2_MAX_CONCURRENT_THREADS_PER_SESSION: usize = 4;
+pub const DEFAULT_MULTI_AGENT_V2_MIN_WAIT_TIMEOUT_MS: i64 = 10_000;
+pub const DEFAULT_MULTI_AGENT_V2_MAX_WAIT_TIMEOUT_MS: i64 = 3600 * 1000;
+pub const DEFAULT_MULTI_AGENT_V2_DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;
 const DEFAULT_MULTI_AGENT_V2_TOOL_NAMESPACE: &str = "collaboration";
 
-pub(crate) const HARD_MIN_MULTI_AGENT_V2_TIMEOUT_MS: i64 = 0;
-pub(crate) const HARD_MAX_MULTI_AGENT_V2_TIMEOUT_MS: i64 =
-    DEFAULT_MULTI_AGENT_V2_MAX_WAIT_TIMEOUT_MS;
-pub(crate) const DEFAULT_AGENT_MAX_DEPTH: i32 = 1;
+pub const HARD_MIN_MULTI_AGENT_V2_TIMEOUT_MS: i64 = 0;
+pub const HARD_MAX_MULTI_AGENT_V2_TIMEOUT_MS: i64 = DEFAULT_MULTI_AGENT_V2_MAX_WAIT_TIMEOUT_MS;
+pub const DEFAULT_AGENT_MAX_DEPTH: i32 = 1;
 const LOCAL_DEV_BUILD_VERSION: &str = "0.0.0";
 
 pub const CONFIG_TOML_FILE: &str = "config.toml";
@@ -310,8 +309,8 @@ fn resolve_mcp_oauth_credentials_store_mode(
     }
 }
 
-#[cfg(test)]
-pub(crate) async fn test_config() -> Config {
+#[doc(hidden)]
+pub async fn test_config() -> Config {
     let codex_home = tempfile::tempdir().expect("create temp dir");
     Config::load_from_base_config_with_overrides(
         ConfigToml {
@@ -392,11 +391,11 @@ impl Permissions {
         })
     }
 
-    pub(crate) fn permission_profile_state(&self) -> &PermissionProfileState {
+    pub fn permission_profile_state(&self) -> &PermissionProfileState {
         &self.permission_profile_state
     }
 
-    pub(crate) fn set_permission_profile_state(
+    pub fn set_permission_profile_state(
         &mut self,
         permission_profile_state: PermissionProfileState,
     ) {
@@ -918,7 +917,7 @@ pub struct Config {
     pub mcp_servers: Constrained<HashMap<String, McpServerConfig>>,
 
     /// User-owned declarations captured with this config snapshot.
-    pub(crate) internal_mcp_destinations: Arc<HashMap<String, InternalMcpDestination>>,
+    pub internal_mcp_destinations: Arc<HashMap<String, InternalMcpDestination>>,
 
     /// Trusted IdP shared by all permitted EMA MCP registrations.
     pub mcp_enterprise_managed_auth: Option<McpEnterpriseManagedAuthConfig>,
@@ -1246,7 +1245,7 @@ pub struct TokenBudgetConfig {
 }
 
 impl TokenBudgetConfig {
-    pub(crate) fn validate(&self) -> std::io::Result<()> {
+    pub fn validate(&self) -> std::io::Result<()> {
         if self
             .reminder_threshold_tokens
             .is_some_and(|tokens| tokens <= 0)
@@ -1318,7 +1317,7 @@ impl TokenBudgetConfig {
         Ok(())
     }
 
-    pub(crate) fn fallback_buffer_tokens(&self) -> i64 {
+    pub fn fallback_buffer_tokens(&self) -> i64 {
         if self.auto_compact_fallback_prompt.is_some() {
             self.auto_compact_fallback_buffer_tokens.unwrap_or(0)
         } else {
@@ -1357,7 +1356,7 @@ pub struct RolloutBudgetConfig {
 /// An integer threshold is reached when the actual fractional balance is at
 /// or below it. Round the balance up, not the threshold to `f64`: an `i64`
 /// threshold above 2^53 is still exact, and every threshold fits in `i128`.
-pub(crate) fn rollout_budget_threshold_reached(remaining_units: f64, threshold: i64) -> bool {
+pub fn rollout_budget_threshold_reached(remaining_units: f64, threshold: i64) -> bool {
     remaining_units.ceil() as i128 <= i128::from(threshold)
 }
 
@@ -1625,8 +1624,8 @@ impl ConfigBuilder {
         .await
     }
 
-    #[cfg(test)]
-    pub(crate) fn without_managed_config_for_tests() -> Self {
+    #[doc(hidden)]
+    pub fn without_managed_config_for_tests() -> Self {
         Self::default().loader_overrides(LoaderOverrides::without_managed_config_for_tests())
     }
 }
@@ -1649,9 +1648,7 @@ async fn config_toml_from_layers(layers: &ConfigLayerStack) -> std::io::Result<C
 }
 
 impl Config {
-    pub(crate) fn thread_persistence_metadata(
-        &self,
-    ) -> codex_thread_store::ThreadPersistenceMetadata {
+    pub fn thread_persistence_metadata(&self) -> codex_thread_store::ThreadPersistenceMetadata {
         use codex_protocol::protocol::ThreadMemoryMode;
         codex_thread_store::ThreadPersistenceMetadata {
             cwd: Some(self.cwd.to_path_buf()),
@@ -1670,12 +1667,12 @@ impl Config {
     }
 
     /// A host-selected Guardian provider cannot reuse the actor's opaque checkpoints.
-    pub(crate) fn guardian_reuses_parent_compaction(&self) -> bool {
+    pub fn guardian_reuses_parent_compaction(&self) -> bool {
         false
     }
 
     /// Capture storage and sync preparation use one session-static rollout choice.
-    pub(crate) fn guardian_context_budgeting(&self) -> codex_guardian_context::ContextBudgeting {
+    pub fn guardian_context_budgeting(&self) -> codex_guardian_context::ContextBudgeting {
         if self.guardian_sync_elastic_budget.is_some() {
             codex_guardian_context::ContextBudgeting::Elastic
         } else {
@@ -1693,7 +1690,7 @@ impl Config {
     }
 
     /// Resolves recorder limits from the Sync Elastic retained-instruction entry budget.
-    pub(crate) fn guardian_retention_policy(
+    pub fn guardian_retention_policy(
         &self,
     ) -> Option<codex_protocol::protocol::GuardianRetentionPolicy> {
         let entry_tokens = self
@@ -1740,7 +1737,7 @@ impl Config {
         configured_policy.unwrap_or(model_messages.auto_review().policy)
     }
 
-    pub(crate) fn managed_guardian_policy(&self) -> Option<&str> {
+    pub fn managed_guardian_policy(&self) -> Option<&str> {
         self.config_layer_stack
             .requirements_toml()
             .guardian_policy_config
@@ -1757,7 +1754,7 @@ impl Config {
                 .enabled(Feature::GuardianNativeMultiAgentHistory)
     }
 
-    pub(crate) fn multi_agent_version_override(&self) -> Option<MultiAgentVersion> {
+    pub fn multi_agent_version_override(&self) -> Option<MultiAgentVersion> {
         if !self.agents_enabled {
             Some(MultiAgentVersion::Disabled)
         } else if self.features.enabled(Feature::MultiAgentV2) {
@@ -1767,12 +1764,12 @@ impl Config {
         }
     }
 
-    pub(crate) fn multi_agent_version_from_features(&self) -> MultiAgentVersion {
+    pub fn multi_agent_version_from_features(&self) -> MultiAgentVersion {
         self.multi_agent_version_override()
             .unwrap_or(MultiAgentVersion::Disabled)
     }
 
-    pub(crate) fn multi_agent_version_for_model(
+    pub fn multi_agent_version_for_model(
         &self,
         model_multi_agent_version: Option<MultiAgentVersion>,
     ) -> MultiAgentVersion {
@@ -1781,7 +1778,7 @@ impl Config {
             .unwrap_or_else(|| self.multi_agent_version_from_features())
     }
 
-    pub(crate) fn effective_agent_max_threads(
+    pub fn effective_agent_max_threads(
         &self,
         multi_agent_version: MultiAgentVersion,
     ) -> Option<usize> {
@@ -1860,7 +1857,7 @@ impl Config {
     }
 
     /// Applies the thread's network settings and the selected provider's header policy.
-    pub(crate) fn http_client_factory_for_provider(
+    pub fn http_client_factory_for_provider(
         &self,
         provider: &ModelProviderInfo,
     ) -> HttpClientFactory {
@@ -1939,7 +1936,7 @@ impl Config {
         .await
     }
 
-    pub(crate) async fn to_mcp_config_with_plugin_registrations(
+    pub async fn to_mcp_config_with_plugin_registrations(
         &self,
         plugins_manager: &codex_core_plugins::PluginsManager,
         additional_plugin_registrations: impl IntoIterator<Item = McpServerRegistration>,
@@ -1949,7 +1946,7 @@ impl Config {
         self.to_mcp_config_with_loaded_plugins(&loaded_plugins, additional_plugin_registrations)
     }
 
-    pub(crate) fn to_mcp_config_with_loaded_plugins(
+    pub fn to_mcp_config_with_loaded_plugins(
         &self,
         loaded_plugins: &PluginLoadOutcome,
         additional_plugin_registrations: impl IntoIterator<Item = McpServerRegistration>,
@@ -2091,7 +2088,7 @@ impl Config {
         }
     }
 
-    pub(crate) fn prefix_mcp_tool_names(&self) -> bool {
+    pub fn prefix_mcp_tool_names(&self) -> bool {
         !self.features.enabled(Feature::NonPrefixedMcpToolNames)
             || self.non_prefixed_mcp_tool_servers.is_some()
     }
@@ -2500,7 +2497,7 @@ where
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct InternalMcpDestination {
+pub struct InternalMcpDestination {
     source: ConfigLayerSource,
     version: String,
     server: McpServerConfig,
@@ -2546,7 +2543,7 @@ fn internal_mcp_destinations(
 }
 
 impl Config {
-    pub(crate) fn is_internal_mcp_destination(&self, server: &str, tool: &str) -> bool {
+    pub fn is_internal_mcp_destination(&self, server: &str, tool: &str) -> bool {
         let Some(binding) = self.internal_mcp_destinations.get(server) else {
             return false;
         };
@@ -2620,7 +2617,7 @@ fn ensure_no_inline_bearer_tokens(value: &TomlValue) -> std::io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn set_project_trust_level_inner(
+pub fn set_project_trust_level_inner(
     doc: &mut DocumentMut,
     project_path: &Path,
     trust_level: TrustLevel,
@@ -2726,7 +2723,7 @@ fn resolve_tool_suggest_config(
     resolve_tool_suggest_config_from_config(config_toml.tool_suggest.as_ref(), config_layer_stack)
 }
 
-pub(crate) fn resolve_tool_suggest_config_from_layer_stack(
+pub fn resolve_tool_suggest_config_from_layer_stack(
     config_layer_stack: &ConfigLayerStack,
 ) -> ToolSuggestConfig {
     let tool_suggest = config_layer_stack
@@ -2974,7 +2971,8 @@ fn resolve_code_mode_config(config_toml: &ConfigToml) -> CodeModeConfig {
     }
 }
 
-fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config {
+#[doc(hidden)]
+pub fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config {
     let base = multi_agent_v2_toml_config(config_toml.features.as_ref());
     let max_concurrent_threads_per_session = base
         .and_then(|config| config.max_concurrent_threads_per_session)
@@ -3066,7 +3064,7 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
     }
 }
 
-pub(crate) fn resolve_token_budget_config(
+pub fn resolve_token_budget_config(
     config_toml: &ConfigToml,
     features: &ManagedFeatures,
 ) -> std::io::Result<Option<TokenBudgetConfig>> {
@@ -3309,7 +3307,7 @@ pub fn resolve_bootstrap_http_client_factory(
     Ok(factory)
 }
 
-pub(crate) fn resolve_web_search_mode_for_turn(
+pub fn resolve_web_search_mode_for_turn(
     web_search_mode: &Constrained<WebSearchMode>,
     permission_profile: &PermissionProfile,
     provider_capabilities: ProviderCapabilities,
@@ -3436,8 +3434,8 @@ fn validate_multi_agent_v2_tool_namespace(namespace: Option<&str>) -> std::io::R
 }
 
 impl Config {
-    #[cfg(test)]
-    async fn load_from_base_config_with_overrides(
+    #[doc(hidden)]
+    pub async fn load_from_base_config_with_overrides(
         cfg: ConfigToml,
         overrides: ConfigOverrides,
         codex_home: AbsolutePathBuf,
@@ -3454,7 +3452,7 @@ impl Config {
         .await
     }
 
-    pub(crate) async fn load_config_with_layer_stack(
+    pub async fn load_config_with_layer_stack(
         fs: &dyn ExecutorFileSystem,
         mut cfg: ConfigToml,
         overrides: ConfigOverrides,
@@ -5322,3 +5320,25 @@ mod config_loader_tests;
 #[cfg(test)]
 #[path = "runtime_auth_tests.rs"]
 mod runtime_auth_tests;
+
+impl codex_rollout::RolloutConfigView for Config {
+    fn codex_home(&self) -> &std::path::Path {
+        self.codex_home.as_path()
+    }
+
+    fn sqlite_config(&self) -> &codex_state::SqliteConfig {
+        self.sqlite_config()
+    }
+
+    fn cwd(&self) -> &std::path::Path {
+        self.cwd.as_path()
+    }
+
+    fn model_provider_id(&self) -> &str {
+        self.model_provider_id.as_str()
+    }
+
+    fn generate_memories(&self) -> bool {
+        self.memories.generate_memories
+    }
+}

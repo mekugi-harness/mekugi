@@ -86,7 +86,11 @@ mod attestation;
 mod code_mode_host;
 mod codex_delegate;
 mod command_canonicalization;
-pub mod config;
+pub use codex_core_config::config;
+#[cfg(test)]
+mod config_core_tests;
+#[cfg(test)]
+mod config_schema_tests;
 pub mod context;
 mod context_manager;
 mod context_sources;
@@ -146,8 +150,8 @@ mod answer_ui;
 mod stream_events_utils;
 pub mod test_support;
 mod unified_exec;
-pub mod windows_sandbox;
 pub use client::X_RESPONSESAPI_INCLUDE_TIMING_METRICS_HEADER;
+pub use codex_core_config::windows_sandbox;
 pub use codex_protocol::config_types::ModelProviderAuthInfo;
 mod event_mapping;
 pub use codex_prompts as review_prompts;
@@ -291,5 +295,5 @@ pub use session::ComposerPredictionBudgetExempt;
 pub use environment_selection::TurnEnvironmentSnapshot;
 pub use environment_selection::validate_environment_ids_and_cwds;
 
-mod runtime_auth;
-pub use runtime_auth::build_runtime_auth_manager;
+pub(crate) use codex_core_config::runtime_auth;
+pub use codex_core_config::runtime_auth::build_runtime_auth_manager;

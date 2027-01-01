@@ -5,7 +5,7 @@ use codex_config::config_toml::ConfigToml;
 use codex_config::types::WindowsSandboxModeToml;
 use codex_protocol::config_types::WindowsSandboxLevel;
 
-pub(crate) fn windows_sandbox_level_for_legacy_checks() -> WindowsSandboxLevel {
+pub fn windows_sandbox_level_for_legacy_checks() -> WindowsSandboxLevel {
     WindowsSandboxLevel::Disabled
 }
 

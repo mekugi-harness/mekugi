@@ -21,7 +21,7 @@ use std::collections::HashMap;
 mod tests;
 
 #[derive(Clone, Copy)]
-pub(crate) enum RuntimeConfigRefresh {
+pub enum RuntimeConfigRefresh {
     User,
     Mcp,
     UserFiles,
@@ -37,7 +37,7 @@ struct McpRefreshToml {
 }
 
 impl Config {
-    pub(crate) fn resolve_runtime_refresh(
+    pub fn resolve_runtime_refresh(
         &self,
         incoming: &Self,
         scope: RuntimeConfigRefresh,
@@ -230,7 +230,7 @@ impl Config {
         Ok(config)
     }
 
-    pub(crate) fn retain_guardian_policy_from(&mut self, current: &Self) {
+    pub fn retain_guardian_policy_from(&mut self, current: &Self) {
         self.config_layer_stack
             .retain_guardian_policy_from(&current.config_layer_stack);
         self.guardian_policy_config

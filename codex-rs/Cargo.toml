@@ -28,6 +28,7 @@ members = [
     "shell-command",
     "skills",
     "core",
+    "core-config",
     "core-plugin-common",
     "core-plugins",
     "diagnostics",
@@ -158,6 +159,7 @@ codex-websocket-client = { path = "websocket-client" }
 codex-config = { path = "config" }
 codex-context-fragments = { path = "context-fragments" }
 codex-core = { path = "core" }
+codex-core-config = { path = "core-config" }
 codex-core-plugin-common = { path = "core-plugin-common" }
 codex-core-plugins = { path = "core-plugins" }
 codex-diagnostics = { path = "diagnostics" }

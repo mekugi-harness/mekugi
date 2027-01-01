@@ -1,4 +1,3 @@
-use crate::path_utils::write_atomically;
 use anyhow::Context;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::ConfigWriteLock;
@@ -8,6 +7,7 @@ use codex_features::FEATURES;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::TrustLevel;
 use codex_protocol::openai_models::ReasoningEffort;
+use codex_utils_path::write_atomically;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;

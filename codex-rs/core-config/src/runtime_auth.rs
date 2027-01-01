@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 // A later thread may enable runtime auth even when harness startup left it disabled.
-pub(crate) type RuntimeAuthSlot = Arc<OnceLock<Arc<RuntimeAuthManager>>>;
+pub type RuntimeAuthSlot = Arc<OnceLock<Arc<RuntimeAuthManager>>>;
 
 /// Share this owner between thread sessions and first-party API clients.
 /// Construction does not register a runtime or generate its key.
@@ -26,7 +26,7 @@ pub fn build_runtime_auth_manager(
     )
 }
 
-pub(crate) fn runtime_for_config(
+pub fn runtime_for_config(
     slot: &RuntimeAuthSlot,
     config: &Config,
     credentials: Arc<AuthManager>,
@@ -46,7 +46,7 @@ pub(crate) fn runtime_for_config(
         })
 }
 
-pub(crate) fn is_openai_realtime_url(base_url: &str) -> CodexResult<bool> {
+pub fn is_openai_realtime_url(base_url: &str) -> CodexResult<bool> {
     let Ok(mut url) = url::Url::parse(base_url) else {
         return Ok(false);
     };

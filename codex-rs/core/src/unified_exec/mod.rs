@@ -46,11 +46,11 @@ pub(crate) use command_wait::WakeReason;
 pub(crate) use errors::UnifiedExecError;
 pub(crate) use process::UnifiedExecProcess;
 
-pub(crate) const MIN_FOREGROUND_WAIT_MS: u64 = 5_000;
+pub(crate) use codex_core_config::MIN_FOREGROUND_WAIT_MS;
 const INTERACTIVE_BATCH: tokio::time::Duration = tokio::time::Duration::from_millis(250);
 /// Quick foreground commands should not flash a wait in live activity.
 const SLOW_FOREGROUND: tokio::time::Duration = tokio::time::Duration::from_secs(5);
-pub(crate) const DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS: u64 = 300_000;
+pub(crate) use codex_core_config::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 pub(crate) const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 pub(crate) const UNIFIED_EXEC_OUTPUT_MAX_BYTES: usize = 1024 * 1024; // 1 MiB
 pub(crate) const MAX_UNIFIED_EXEC_PROCESSES: usize = 64;

@@ -15,7 +15,7 @@ pub struct ThreadFamily {
     require_custom_provider: bool,
     pub flags: Vec<(String, toml::Value)>,
     credentials: OnceCell<Arc<AuthManager>>,
-    pub(crate) runtime_auth: crate::runtime_auth::RuntimeAuthSlot,
+    pub runtime_auth: crate::runtime_auth::RuntimeAuthSlot,
 }
 
 impl ThreadFamily {
@@ -73,7 +73,7 @@ impl ThreadFamily {
         clippy::expect_used,
         reason = "admitted family credentials are initialized before thread startup"
     )]
-    pub(crate) fn credentials(&self) -> Arc<AuthManager> {
+    pub fn credentials(&self) -> Arc<AuthManager> {
         Arc::clone(
             self.credentials
                 .get()
