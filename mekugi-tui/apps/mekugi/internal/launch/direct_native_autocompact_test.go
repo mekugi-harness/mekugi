@@ -52,7 +52,7 @@ func TestParseAutoCompactTokens(t *testing.T) {
 func TestDirectNativeAutoCompactSlashCommand(t *testing.T) {
 	t.Parallel()
 
-	socket := filepath.Join(t.TempDir(), "app.sock")
+	socket := filepath.Join(shortTempDir(t), "app.sock")
 	server := startMockNativeAppServer(t, socket)
 	ctx := t.Context()
 	conn, err := openDirectNativeConnection(ctx, socket, t.TempDir(), nil, nil, "", "")
