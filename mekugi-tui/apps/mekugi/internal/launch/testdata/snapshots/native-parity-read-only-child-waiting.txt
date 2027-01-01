@@ -3,7 +3,7 @@
 
 
 
-◐ Waiting for agents 5s · 1 running agent • ↑ back to parent Main
+◐ Waiting for helper 5s · 1 running agent • ↑ back to parent Main
 ────────────────────────────────────────────────────────────────────────────────────────
 ❯ Read only
 ────────────────────────────────────────────────────────────────────────────────────────

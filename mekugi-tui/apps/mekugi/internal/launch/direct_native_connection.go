@@ -1040,7 +1040,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		label := cmp.Or(displayedMeta.activity, "Working")
 		if notice := c.retryNotices[displayed]; notice.turnID == turnID {
 			label = notice.text
-		} else if !wait.Since.IsZero() {
+		} else if !wait.Since.IsZero() && !strings.HasPrefix(label, "Waiting for ") {
 			label = "Waiting for agents"
 		}
 		composerStatus = sessionpresentation.Label{Text: label, Running: true, Started: since, Wait: wait}
