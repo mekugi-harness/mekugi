@@ -15,8 +15,8 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=9e898b4624a4b9bb):
-        - namespace/functions; hash=697c77e89e696cff
+00:additional_tools/developer (1; hash=dab199dacb6f60e5):
+        - namespace/functions; hash=eac91e76e06aedaf
           - custom/exec
           - function/wait
           - function/new_context
@@ -31,17 +31,9 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -49,6 +41,14 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user:
     Begin work.
 -- request 2 (turn) --
@@ -67,8 +67,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 01)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=9e898b4624a4b9bb):
-        - namespace/functions; hash=697c77e89e696cff
+00:additional_tools/developer (1; hash=dab199dacb6f60e5):
+        - namespace/functions; hash=eac91e76e06aedaf
           - custom/exec
           - function/wait
           - function/new_context
@@ -83,7 +83,17 @@ Settings: same as window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
+04:message/user:
+    <environment_context>
+      <cwd><CWD></cwd>
+      <shell><HOST_SHELL></shell>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+      <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
+    </environment_context>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -92,16 +102,6 @@ Settings: same as window 1
         Previous context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
-    <environment_context>
-      <cwd><CWD></cwd>
-      <shell><HOST_SHELL></shell>
-      <current_date><CURRENT_DATE></current_date>
-      <timezone><HOST_TIMEZONE></timezone>
-      <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
-    </environment_context>
 06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):

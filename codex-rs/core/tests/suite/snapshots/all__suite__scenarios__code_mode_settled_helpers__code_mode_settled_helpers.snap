@@ -6,8 +6,8 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -19,7 +19,11 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -27,10 +31,6 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Collect each completed result, including failures, using the settlement helpers.
 -- request 2 (turn) --

@@ -6,8 +6,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -19,17 +19,9 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -40,6 +32,14 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         <agent name="/root/release" />
       </subagents>
     </environment_context>
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user:
     Start planning the release.
 07:message/developer:
@@ -57,10 +57,10 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 10:message/user:
     Check the release plan.
 
-## Window 2 (after request 3: input diverged at item 03)
+## Window 2 (after request 3: input diverged at item 04)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -72,18 +72,9 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 2>
-        Previous context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -95,6 +86,15 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         <agent name="/root/testing" />
       </subagents>
     </environment_context>
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 2>
+        Previous context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):

@@ -18,8 +18,8 @@ Settings:
   tools (1; hash=16d317804b13dd3d):
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -31,7 +31,11 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -39,10 +43,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Begin work.
 -- request 2 (turn) --
@@ -53,8 +53,8 @@ Settings:
 Settings: relative to window 1
   model: "updated-tools-model"
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -66,7 +66,11 @@ Settings: relative to window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -74,18 +78,14 @@ Settings: relative to window 1
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Begin work.
 07:message/user:
     Continue with the same tools.
 08:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-09:additional_tools/developer (1; hash=509629070e9406fa):
-        - namespace/functions; hash=4c6317ab7332ad90
+09:additional_tools/developer (1; hash=2428ca77f7c82fc4):
+        - namespace/functions; hash=e3734ca91d75499a
           - custom/exec
 10:message/developer:
     <model_instructions>
@@ -103,8 +103,8 @@ Settings: relative to window 1
 ## Window 3 (after request 4: input diverged at item 00)
 Settings: same as window 2
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=dc15d9264f5413ff):
-        - namespace/functions; hash=accba0c204b9cadd
+00:additional_tools/developer (1; hash=2cafd7b1f9422175):
+        - namespace/functions; hash=f60b11febdfb12db
           - custom/exec
           - function/wait
           - function/new_context
@@ -116,7 +116,11 @@ Settings: same as window 2
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -125,10 +129,6 @@ Settings: same as window 2
         Previous context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):

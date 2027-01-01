@@ -18,8 +18,8 @@ Settings:
   tools (1; hash=f359ca6f02a419d6):
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=54abf2e634d188ce):
-        - namespace/functions; hash=2fc063a1774474c4
+00:additional_tools/developer (1; hash=82728fff53495fbc):
+        - namespace/functions; hash=628f65becdc8dfcc
           - custom/exec
           - function/wait
           - function/new_context
@@ -32,7 +32,11 @@ Settings:
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__echo_service: Echo service instructions.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -40,17 +44,13 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Begin with the echo service.
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=fd09cb29d97b0b19):
-        - namespace/functions; hash=33263b17351c0c21
+08:additional_tools/developer (1; hash=73a58a2b17070acb):
+        - namespace/functions; hash=394d4bb3c8d3ed89
           - custom/exec
 09:message/user:
     Continue after disabling the cwd tool.
@@ -60,8 +60,8 @@ Settings:
 -- request 4 (turn) --
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=4ef23e3ae43da343):
-        - namespace/functions; hash=a0397f4f0191828b
+12:additional_tools/developer (1; hash=79baeecf295d3bb3):
+        - namespace/functions; hash=d5bf41a536d9c629
           - custom/exec
 13:message/developer:
     <tools>
@@ -76,8 +76,8 @@ Settings:
 -- request 6 (turn) --
 16:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-17:additional_tools/developer (1; hash=af51447eda7a0419):
-        - namespace/functions; hash=b15a7ac760888587
+17:additional_tools/developer (1; hash=7e4c2fc6829aeedb):
+        - namespace/functions; hash=aeeebfa7800befff
           - custom/exec
 18:message/developer:
     <tools>

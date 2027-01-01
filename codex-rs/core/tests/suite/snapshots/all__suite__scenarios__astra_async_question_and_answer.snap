@@ -6,8 +6,8 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=4fc5cc8d4342c434):
-        - namespace/functions; hash=3d63217c63c3a850
+00:additional_tools/developer (1; hash=01900d4bb17ee8a4):
+        - namespace/functions; hash=abaf7dc424fe67f2
           - custom/exec
           - function/wait
           - function/new_context
@@ -19,7 +19,11 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -27,10 +31,6 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Draft a short launch update. Ask me who it is for and keep working while I answer.
 -- request 2 (request) --
@@ -58,7 +58,7 @@ Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working,
     Runs report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (f..., last?)` (1-based inclusive within returned output). [hash=5c0da75ce38f0d53]
 
     ### Session shell helpers
-    <OMITTED 42 LINES; ~658 TOKENS; hash=7e126892641a9829>
+    <OMITTED 42 LINES; ~674 TOKENS; hash=ad0b066500d36ced>
       session_id?: number;
       status: "completed" | "backgrounded" | "interactive";
       termination_reason?: "timeout" | "cancelled" | "failed";

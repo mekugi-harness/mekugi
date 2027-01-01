@@ -14,7 +14,9 @@ Scenario: An admitted prompt and an ordinary prompt with identical text reach Re
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -22,8 +24,6 @@ Scenario: An admitted prompt and an ordinary prompt with identical text reach Re
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
 04:message/user:
     Repeat this input.
 -- request 2 (turn) --

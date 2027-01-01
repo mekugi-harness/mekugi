@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=b8cb27d308fd3016):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=228d1ab2c5b9204b
+  tools (4; hash=0bbdb63103f6e714):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=406cb9cdbe90b42f
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
     - web_search; hash=e214d4db1bc49e89
@@ -30,7 +30,11 @@ Settings:
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__discovery: Use these tools to exercise the rmcp test server.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -38,17 +42,13 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
     Discover the echo tool, then call it with hello.
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
-  tools (4; hash=18d58d1215de06f0):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=a36ea447117561ed
+  tools (4; hash=e9c392ccaa52b4ca):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=28b7f3613ac6d9e9
 -- request 2 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -59,7 +59,11 @@ Settings: relative to window 1
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__discovery: Use these tools to exercise the rmcp test server.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -67,10 +71,6 @@ Settings: relative to window 1
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
     Discover the echo tool, then call it with hello.
 06:custom_tool_call/exec:text(await tools.mcp__discovery__search_tools({"message":"find echo"}));

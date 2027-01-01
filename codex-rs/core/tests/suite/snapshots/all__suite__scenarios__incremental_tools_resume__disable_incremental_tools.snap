@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=82d8c79d20a57837):
-        - namespace/functions; hash=bea9d1d19ca515c1
+00:additional_tools/developer (1; hash=3dcaaf792665f783):
+        - namespace/functions; hash=31d3f4ad5f68fd0f
           - custom/exec
           - function/wait
           - function/new_context
@@ -29,7 +29,11 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -37,17 +41,13 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Begin with all tools.
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=2176b383dfc3039f):
-        - namespace/functions; hash=bdb0cdc2c51b1189
+08:additional_tools/developer (1; hash=825123aae66c732b):
+        - namespace/functions; hash=eb02f0c29b3ef2d1
           - custom/exec
 09:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -57,8 +57,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 00)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=0c2390defc5babd8):
-        - namespace/functions; hash=4e605ba93617ff52
+00:additional_tools/developer (1; hash=0aa217d2fa563e8c):
+        - namespace/functions; hash=b8b84418887969ca
           - custom/exec
           - function/wait
           - function/new_context
@@ -70,7 +70,11 @@ Settings: same as window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -79,10 +83,6 @@ Settings: same as window 1
         Previous context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):

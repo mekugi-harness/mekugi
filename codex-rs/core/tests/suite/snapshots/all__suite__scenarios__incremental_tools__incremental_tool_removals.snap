@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=54abf2e634d188ce):
-        - namespace/functions; hash=2fc063a1774474c4
+00:additional_tools/developer (1; hash=82728fff53495fbc):
+        - namespace/functions; hash=628f65becdc8dfcc
           - custom/exec
           - function/wait
           - function/new_context
@@ -30,7 +30,11 @@ Settings:
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__echo_service: Echo service instructions.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -38,10 +42,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Begin with the echo service.
 -- request 2 (turn) --

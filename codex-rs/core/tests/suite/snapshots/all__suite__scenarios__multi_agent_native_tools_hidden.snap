@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=7d8abd2b30441d06):
-        - namespace/functions; hash=d0ce50e9bd913bb2
+00:additional_tools/developer (1; hash=d2df21959d502f4a):
+        - namespace/functions; hash=900b0fdab9ea0b6c
           - custom/exec
           - function/wait
           - function/new_context
@@ -30,7 +30,7 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
+    <OMITTED 22 LINES; ~502 TOKENS; hash=9a9856406c753901>
     ```mekugi-ui
     <Diagram title="CI">
       <Node id="a" label="Build"/>
@@ -44,15 +44,7 @@ Settings:
     Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
     Approval policy is `never`.
     </permissions instructions>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
 
     At the start of your turn, you are the active agent.
@@ -70,11 +62,11 @@ Settings:
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
+04:message/developer:
     <multi_agent_mode>
     Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.
     </multi_agent_mode>
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -82,6 +74,14 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
+06:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 07:message/user:
     Check which agents are working under /root before delegating more work.
 -- request 2 (turn) --

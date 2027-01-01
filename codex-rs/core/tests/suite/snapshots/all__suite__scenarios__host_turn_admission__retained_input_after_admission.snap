@@ -24,7 +24,11 @@ Scenario: The admitted turn receives input retained after denial and interruptio
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-06:message/developer[3]:
+06:message/developer:
+    <MULTI_AGENT_MODE>
+07:message/user:
+    <ENVIRONMENT_CONTEXT>
+08:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -32,10 +36,6 @@ Scenario: The admitted turn receives input retained after denial and interruptio
         Current context window id: <UUID 1>
 
     [03] </context_window>
-07:message/developer:
-    <MULTI_AGENT_MODE>
-08:message/user:
-    <ENVIRONMENT_CONTEXT>
 09:message/user:
     Continue the work.
 -- request 2 (turn) --

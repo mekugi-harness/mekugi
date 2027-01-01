@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=85a3b973267546d0):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=9e9ad01463d84604
+  tools (4; hash=84bd5b53de76ac70):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=0135349e8ac0b776
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Catalog context guidance.; args=[]; hash=8d300f346fb11d84
     - web_search; hash=f103e327c6870a46
@@ -29,7 +29,11 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -37,18 +41,14 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
     Begin work.
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
   model: "context-tools-updated"
-  tools (4; hash=905615b6f73c2918):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=95540c1ccb75c5d6
+  tools (4; hash=ee027b0990d03264):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=3ce4a134f5b3c4a4
     ~ function/new_context; args=[]; hash=b9263827b0adbb78
 -- request 2 (turn) --
 00:message/developer:
@@ -59,7 +59,11 @@ Settings: relative to window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -67,10 +71,6 @@ Settings: relative to window 1
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
     Begin work.
 06:message/developer:

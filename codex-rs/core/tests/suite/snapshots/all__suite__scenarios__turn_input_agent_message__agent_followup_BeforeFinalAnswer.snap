@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_turn_input_agent_message.rs
-assertion_line: 297
 expression: "context_snapshot::format_context_snapshot(\"Agent follow-ups interrupt at a reasoning boundary, preserve encrypted input, and start a new turn when not consumed before the final answer completes.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Agent follow-ups interrupt at a reasoning boundary, preserve encrypted input, and start a new turn when not consumed before the final answer completes.
@@ -13,7 +12,13 @@ Scenario: Agent follow-ups interrupt at a reasoning boundary, preserve encrypted
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
 02:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root/worker
@@ -21,12 +26,6 @@ Scenario: Agent follow-ups interrupt at a reasoning boundary, preserve encrypted
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
-    <MULTI_AGENT_MODE>
-06:message/user:
-    <ENVIRONMENT_CONTEXT>
 07:agent_message
 08:agent_message
 -- request 2 (request) --

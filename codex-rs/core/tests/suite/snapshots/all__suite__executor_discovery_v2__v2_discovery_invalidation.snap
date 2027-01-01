@@ -22,7 +22,7 @@ Scenario: Invalidation makes the new skill available; an unchanged turn reuses d
     ```
 
     - Responses render as GitHub-flavored Markdown. Do not emit ANSI escape codes or `【F:...】` citations, and include a blank line after headings and before lists.
-    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...//`, `vscode://`, or `https://` URIs for local files. [hash=169bd04cd8e68d43]
+    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...r use `vscode://` or `https://` URIs for local files. [hash=f7a145c127ae01a9]
 
 01:message/developer[3]:
     [01] <permissions instructions>
@@ -43,17 +43,9 @@ Scenario: Invalidation makes the new skill available; an unchanged turn reuses d
         ### Available skills
         - inert-sentinel: Executor skill used by the acquisition test (executor package: e0/inert-sentinel)
         </skills_instructions>
-02:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-03:message/developer:
+02:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-04:message/user:
+03:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -61,6 +53,14 @@ Scenario: Invalidation makes the new skill available; an unchanged turn reuses d
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
     </environment_context>
+04:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 05:message/user:
     Say hello.
 -- request 2 (turn) --

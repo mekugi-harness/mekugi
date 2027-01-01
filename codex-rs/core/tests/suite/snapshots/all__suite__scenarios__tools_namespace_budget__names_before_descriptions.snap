@@ -33,7 +33,9 @@ Scenario: A crowded tool catalog retains every namespace, including the final on
         - service_18: Find records & retrieve <details> from this service. Search by project, owner, date, or st...r questions with its title, summary, source link, ... [hash=ef78c2b1fa9afde2]
         - zulu_travel: Find records & retrieve <details> from this service. Search by project, owner, date, or s...r questions with its title, summary, source link, ... [hash=8f37122c26e42e38]
         </tools>
-02:message/developer[3]:
+02:message/user:
+    <ENVIRONMENT_CONTEXT>
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -41,8 +43,6 @@ Scenario: A crowded tool catalog retains every namespace, including the final on
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
 04:message/user:
     Find the record search tool for Zulu Travel.
 -- request 2 (turn) --

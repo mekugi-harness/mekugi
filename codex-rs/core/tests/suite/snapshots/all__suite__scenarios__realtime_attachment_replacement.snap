@@ -23,7 +23,11 @@ Scenario: A replacement fences an older pending connection and stale stops; only
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-01:message/developer[3]:
+01:message/developer:
+    <MULTI_AGENT_MODE>
+02:message/user:
+    <ENVIRONMENT_CONTEXT>
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -31,10 +35,6 @@ Scenario: A replacement fences an older pending connection and stale stops; only
         Current context window id: <UUID 1>
 
     [03] </context_window>
-02:message/developer:
-    <MULTI_AGENT_MODE>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
 04:message/user:
     <realtime_delegation>
       <input>selected connection handoff</input>

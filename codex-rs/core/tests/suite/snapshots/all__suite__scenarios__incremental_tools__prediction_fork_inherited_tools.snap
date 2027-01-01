@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=0a0993971e2315ce):
-        - namespace/functions; hash=403df67e87dbdb5a
+00:additional_tools/developer (1; hash=21d2d5f4854c412c):
+        - namespace/functions; hash=b0b630278cf27352
           - custom/exec
           - function/wait
           - function/new_context
@@ -30,7 +30,11 @@ Settings:
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__echo_service: Use these tools to exercise the rmcp test server.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -38,10 +42,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Start with the echo service.
 -- request 2 (turn) --
@@ -57,8 +57,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 07)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=0a0993971e2315ce):
-        - namespace/functions; hash=403df67e87dbdb5a
+00:additional_tools/developer (1; hash=21d2d5f4854c412c):
+        - namespace/functions; hash=b0b630278cf27352
           - custom/exec
           - function/wait
           - function/new_context
@@ -71,7 +71,11 @@ Settings: same as window 1
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__echo_service: Use these tools to exercise the rmcp test server.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -79,10 +83,6 @@ Settings: same as window 1
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Start with the echo service.
 07:message/user:

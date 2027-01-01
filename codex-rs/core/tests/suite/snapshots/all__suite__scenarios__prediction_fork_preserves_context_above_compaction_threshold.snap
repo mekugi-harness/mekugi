@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -30,7 +30,7 @@ Settings:
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
+    <OMITTED 22 LINES; ~502 TOKENS; hash=9a9856406c753901>
     ```mekugi-ui
     <Diagram title="CI">
       <Node id="a" label="Build"/>
@@ -48,14 +48,9 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/assistant[2]:
-    [01] Tool context: agent.thread_hint
-    [02] Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-04:message/developer:
+03:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -63,6 +58,11 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
+05:message/assistant[2]:
+    [01] Tool context: agent.thread_hint
+    [02] Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
 06:message/user:
     Prepare the release.
 -- request 2 (turn) --

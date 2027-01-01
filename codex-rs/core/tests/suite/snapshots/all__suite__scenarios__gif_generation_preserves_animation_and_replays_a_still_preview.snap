@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4e4372fd937c126d):
-        - namespace/functions; hash=e0db1698ed540811
+00:additional_tools/developer (1; hash=a77b7b82134985bd):
+        - namespace/functions; hash=33d0e573a176ea7b
           - custom/exec
           - function/wait
           - function/new_context
@@ -30,7 +30,11 @@ Settings:
         - collaboration: Tools for spawning and managing sub-agents.
         - image_gen: Tools in the image_gen namespace.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -38,10 +42,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Generate a two-frame GIF of a pixel alternating red and blue.
 -- request 2 (turn) --

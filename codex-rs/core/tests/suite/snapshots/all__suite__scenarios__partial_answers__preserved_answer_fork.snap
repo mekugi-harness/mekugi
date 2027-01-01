@@ -6,8 +6,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -20,17 +20,17 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/assistant[2]:
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/assistant[2]:
     [01] Tool context: agent.thread_hint
     [02] Agent name: /root
         First context window id: <UUID 1>
         Current context window id: <UUID 1>
-04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
-    <MULTI_AGENT_MODE>
-06:message/user:
-    <ENVIRONMENT_CONTEXT>
 07:message/user:
     Give me both results.
 -- request 2 (turn) --
@@ -48,8 +48,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=c033c54df3f1e90a):
-        - namespace/functions; hash=b4f192527b0c39b4
+00:additional_tools/developer (1; hash=c45f6a257142ab06):
+        - namespace/functions; hash=5c60b78e1cd1b86e
           - custom/exec
           - function/wait
           - function/new_context
@@ -62,17 +62,17 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/assistant[2]:
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/assistant[2]:
     [01] Tool context: agent.thread_hint
     [02] Agent name: /root
         First context window id: <UUID 1>
         Current context window id: <UUID 1>
-04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
-    <MULTI_AGENT_MODE>
-06:message/user:
-    <ENVIRONMENT_CONTEXT>
 07:message/user:
     Give me both results.
 08:message/assistant:
@@ -102,7 +102,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
     Runs report status even if silent. `[r7:2]` = link ID `r7`, second exec_command launched in that cell (f..., last?)` (1-based inclusive within returned output). [hash=5c0da75ce38f0d53]
 
     ### Session shell helpers
-    <OMITTED 44 LINES; ~678 TOKENS; hash=0d6306ed9772fa78>
+    <OMITTED 44 LINES; ~695 TOKENS; hash=7de92a5738e993ca>
       session_id?: number;
       status: "completed" | "backgrounded" | "interactive";
       termination_reason?: "timeout" | "cancelled" | "failed";

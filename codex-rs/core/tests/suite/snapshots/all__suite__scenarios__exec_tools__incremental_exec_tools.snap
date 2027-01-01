@@ -6,8 +6,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=479e4c62a98f6af5):
-        - namespace/functions; hash=36a57da761b6461f
+00:additional_tools/developer (1; hash=4cbba41c360980ed):
+        - namespace/functions; hash=f2345e03782a4865
           - custom/exec
           - function/wait
           - function/new_context
@@ -19,7 +19,11 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -27,10 +31,6 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Initial eager catalog: echo.
 -- request 2 (turn) --
@@ -161,8 +161,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 2 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=479e4c62a98f6af5):
-        - namespace/functions; hash=36a57da761b6461f
+00:additional_tools/developer (1; hash=4cbba41c360980ed):
+        - namespace/functions; hash=f2345e03782a4865
           - custom/exec
           - function/wait
           - function/new_context
@@ -174,7 +174,11 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -182,10 +186,6 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Initial eager catalog: echo.
 07:message/developer:
@@ -313,8 +313,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 3 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=479e4c62a98f6af5):
-        - namespace/functions; hash=36a57da761b6461f
+00:additional_tools/developer (1; hash=4cbba41c360980ed):
+        - namespace/functions; hash=f2345e03782a4865
           - custom/exec
           - function/wait
           - function/new_context
@@ -326,7 +326,11 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -334,10 +338,6 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Initial eager catalog: echo.
 07:message/developer:
@@ -471,8 +471,8 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 4 (after request 12: input diverged at item 00)
 -- request 13 (turn) --
-00:additional_tools/developer (1; hash=7cc5253fadc305bc):
-        - namespace/functions; hash=b4e7637e4f1c4f62
+00:additional_tools/developer (1; hash=dcd930002f4fae9a):
+        - namespace/functions; hash=6132a9215c5963b4
           - custom/exec
           - function/wait
           - function/new_context
@@ -484,7 +484,11 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -493,10 +497,6 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
         Previous context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):

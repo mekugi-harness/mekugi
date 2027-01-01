@@ -22,7 +22,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     ```
 
     - Responses render as GitHub-flavored Markdown. Do not emit ANSI escape codes or `【F:...】` citations, and include a blank line after headings and before lists.
-    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...//`, `vscode://`, or `https://` URIs for local files. [hash=169bd04cd8e68d43]
+    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...r use `vscode://` or `https://` URIs for local files. [hash=f7a145c127ae01a9]
 
 01:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
@@ -35,15 +35,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_role>You are a sub-agent in a team of agents collaborating to complete a task.
 
     Your final response is delivered back to your parent agent. All agents in the team have access to the same set of tools.
@@ -61,8 +53,16 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
+04:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user[2]:
     [01] # AGENTS.md instructions
 
@@ -102,7 +102,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 12:message/user:
     continue with the current instructions
 
-## Window 2 (after request 4: input diverged at item 03, settings changed (prompt_cache_key))
+## Window 2 (after request 4: input diverged at item 05, settings changed (prompt_cache_key))
 -- request 5 (turn) --
 00:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
@@ -120,7 +120,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     ```
 
     - Responses render as GitHub-flavored Markdown. Do not emit ANSI escape codes or `【F:...】` citations, and include a blank line after headings and before lists.
-    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...//`, `vscode://`, or `https://` URIs for local files. [hash=169bd04cd8e68d43]
+    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...r use `vscode://` or `https://` URIs for local files. [hash=f7a145c127ae01a9]
 
 01:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
@@ -133,15 +133,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 2>
-        Current context window id: <UUID 2>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_role>You are a sub-agent in a team of agents collaborating to complete a task.
 
     Your final response is delivered back to your parent agent. All agents in the team have access to the same set of tools.
@@ -159,8 +151,16 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
+04:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 2>
+        Current context window id: <UUID 2>
+
+    [03] </context_window>
 06:message/user[2]:
     [01] # AGENTS.md instructions
 
@@ -218,7 +218,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     ```
 
     - Responses render as GitHub-flavored Markdown. Do not emit ANSI escape codes or `【F:...】` citations, and include a blank line after headings and before lists.
-    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...//`, `vscode://`, or `https://` URIs for local files. [hash=169bd04cd8e68d43]
+    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...r use `vscode://` or `https://` URIs for local files. [hash=f7a145c127ae01a9]
 
 01:message/developer[2]:
     [01] <permissions instructions>
@@ -229,7 +229,9 @@ Scenario: A host updates and clears shared instructions for surviving descendant
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -237,8 +239,6 @@ Scenario: A host updates and clears shared instructions for surviving descendant
         Current context window id: <UUID 3>
 
     [03] </context_window>
-03:message/developer:
-    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 04:message/user[2]:
     [01] # AGENTS.md instructions
 

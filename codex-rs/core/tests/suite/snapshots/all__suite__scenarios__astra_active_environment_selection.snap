@@ -6,8 +6,8 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=7a088509a5cbb9e9):
-        - namespace/functions; hash=a9f85a9e7d9784d9
+00:additional_tools/developer (1; hash=00be1ce55e3b516b):
+        - namespace/functions; hash=884bf4a37979ce05
           - custom/exec
           - function/wait
           - function/new_context
@@ -20,7 +20,7 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 22 LINES; ~507 TOKENS; hash=93f932761135fc83>
+    <OMITTED 22 LINES; ~502 TOKENS; hash=9a9856406c753901>
     ```mekugi-ui
     <Diagram title="CI">
       <Node id="a" label="Build"/>
@@ -45,17 +45,9 @@ Scenario: Astra sees two environments with different permissions. Only the secon
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <environments>
         <environment id="environment-a" primary="true">
@@ -74,6 +66,14 @@ Scenario: Astra sees two environments with different permissions. Only the secon
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user:
     Ask before continuing in the other workspace.
 -- request 2 (turn) --

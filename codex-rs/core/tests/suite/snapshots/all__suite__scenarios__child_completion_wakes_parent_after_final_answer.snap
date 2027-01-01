@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=bb9fc9cb3c2b6e4c):
-        - namespace/functions; hash=187d6ea860a2f3f4
+00:additional_tools/developer (1; hash=a6f9b9616a5aa2d0):
+        - namespace/functions; hash=b93c6c5c2e5e964e
           - custom/exec
           - function/wait
           - function/new_context
@@ -29,7 +29,9 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -37,8 +39,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
 05:message/user:
     Ask a worker to check the release, then finish your turn.
 -- request 2 (turn) --
@@ -54,8 +54,8 @@ Settings: same as window 1
 -- request 4 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=9335832fd4406217):
-        - namespace/functions; hash=9b92d78b3fc03575
+01:additional_tools/developer (1; hash=d26ae974ebf05cab):
+        - namespace/functions; hash=88c81e912ca20e1d
           - custom/exec
           - function/wait
           - function/new_context
@@ -67,7 +67,11 @@ Settings: same as window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-04:message/developer[3]:
+04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root/worker
@@ -75,10 +79,6 @@ Settings: same as window 1
         Current context window id: <UUID 2>
 
     [03] </context_window>
-05:message/developer:
-    <MULTI_AGENT_ROLE>
-06:message/developer:
-    <MULTI_AGENT_MODE>
 07:agent_message
 -- request 5 (turn) --
 08:function_call/check_release:{}

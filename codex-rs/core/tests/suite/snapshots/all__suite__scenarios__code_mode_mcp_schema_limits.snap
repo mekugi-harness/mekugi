@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=e69d58171b7931bd):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=943bd3fe550de184
+  tools (4; hash=2e71af0ec9a49fb3):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=58bd538d9de11d30
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
     - web_search; hash=e214d4db1bc49e89
@@ -31,7 +31,11 @@ Settings:
         - mcp__default_schema
         - mcp__expanded_schema
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -39,10 +43,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
     inspect the search tool declarations
 -- request 2 (turn) --

@@ -14,7 +14,9 @@ Scenario: Named context changes are appended before the user; unchanged values a
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -22,8 +24,6 @@ Scenario: Named context changes are appended before the user; unchanged values a
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
 04:message/developer:
     <application>Keep the answer brief.</application>
 05:message/user:

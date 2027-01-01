@@ -6,8 +6,8 @@ Scenario: A user requests the bundled statusline skill by name.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4fc5cc8d4342c434):
-        - namespace/functions; hash=3d63217c63c3a850
+00:additional_tools/developer (1; hash=01900d4bb17ee8a4):
+        - namespace/functions; hash=abaf7dc424fe67f2
           - custom/exec
           - function/wait
           - function/new_context
@@ -20,7 +20,11 @@ Scenario: A user requests the bundled statusline skill by name.
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -28,10 +32,6 @@ Scenario: A user requests the bundled statusline skill by name.
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Use $create-statusline to make a footer showing my current model.
 07:message/assistant[2]:

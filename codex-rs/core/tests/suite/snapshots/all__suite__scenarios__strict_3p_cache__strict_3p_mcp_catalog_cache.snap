@@ -30,7 +30,11 @@ Settings:
         - collaboration: Tools for spawning and managing sub-agents.
         - mcp__baseline
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -38,10 +42,6 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     List and call the tools provided by the environment MCP server.
 -- request 2 (turn; turn 1: exec discovery and call results) --

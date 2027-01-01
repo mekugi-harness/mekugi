@@ -15,8 +15,8 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (4; hash=4cb1d3ac59ab9fdf):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=51f7d69faa5bd899
+  tools (4; hash=675406361a1b62b3):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=a707faf6c594f8d3
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
     - web_search; hash=b24567c220fd75ba
@@ -36,7 +36,11 @@ Settings: relative to window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-01:message/developer[3]:
+01:message/developer:
+    <MULTI_AGENT_MODE>
+02:message/user:
+    <ENVIRONMENT_CONTEXT>
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -44,10 +48,6 @@ Settings: relative to window 1
         Current context window id: <UUID 1>
 
     [03] </context_window>
-02:message/developer:
-    <MULTI_AGENT_MODE>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
 04:message/user:
     <input_image:detail,file_id>
 
@@ -74,7 +74,11 @@ Settings: relative to window 4
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-01:message/developer[3]:
+01:message/developer:
+    <MULTI_AGENT_MODE>
+02:message/user:
+    <ENVIRONMENT_CONTEXT>
+03:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -82,10 +86,6 @@ Settings: relative to window 4
         Current context window id: <UUID 1>
 
     [03] </context_window>
-02:message/developer:
-    <MULTI_AGENT_MODE>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
 04:message/user:
     <input_image:detail,file_id>
 05:message/assistant:

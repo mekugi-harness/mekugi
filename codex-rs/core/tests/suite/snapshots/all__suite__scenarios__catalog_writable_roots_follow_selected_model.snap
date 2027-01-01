@@ -15,8 +15,8 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=69b4e9347e93858b):
-        - namespace/functions; hash=e84c0b3f101f0cbd
+00:additional_tools/developer (1; hash=edec2b850c10b659):
+        - namespace/functions; hash=a5410622c3d391ad
           - custom/exec
           - function/wait
           - function/new_context
@@ -34,17 +34,9 @@ Settings:
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -52,6 +44,14 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><LARGE_PERMISSION_PATH_FIXTURE/></filesystem>
     </environment_context>
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user:
     Inspect the writable workspace.
 
@@ -59,8 +59,8 @@ Settings:
 Settings: relative to window 1
   model: "catalog-writable-roots-b"
 -- request 2 (request) --
-00:additional_tools/developer (1; hash=69b4e9347e93858b):
-        - namespace/functions; hash=e84c0b3f101f0cbd
+00:additional_tools/developer (1; hash=edec2b850c10b659):
+        - namespace/functions; hash=a5410622c3d391ad
           - custom/exec
           - function/wait
           - function/new_context
@@ -78,17 +78,9 @@ Settings: relative to window 1
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
-    [01] <context_window>
-    [02]
-        Agent name: /root
-        First context window id: <UUID 1>
-        Current context window id: <UUID 1>
-
-    [03] </context_window>
-04:message/developer:
+03:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -96,6 +88,14 @@ Settings: relative to window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><LARGE_PERMISSION_PATH_FIXTURE/></filesystem>
     </environment_context>
+05:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 06:message/user:
     Inspect the writable workspace.
 07:message/developer:

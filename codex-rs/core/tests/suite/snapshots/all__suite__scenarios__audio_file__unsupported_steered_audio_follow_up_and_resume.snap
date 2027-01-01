@@ -14,7 +14,11 @@ Scenario: Unsupported audio queued during an active turn is never forwarded or p
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/developer[3]:
+02:message/developer:
+    <MULTI_AGENT_MODE>
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -22,10 +26,6 @@ Scenario: Unsupported audio queued during an active turn is never forwarded or p
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
     Start working.
 -- request 2 (request) --

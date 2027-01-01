@@ -6,8 +6,8 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=2065d904db95ba51):
-        - namespace/functions; hash=5ee2812b26df0e8d
+00:additional_tools/developer (1; hash=e116e09693f2ad7f):
+        - namespace/functions; hash=d3be89d08a3c4b97
           - custom/exec
           - function/wait
           - function/new_context
@@ -19,7 +19,11 @@ Scenario: A parent with no configured environment delegates an API migration, qu
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/developer[3]:
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root
@@ -27,10 +31,6 @@ Scenario: A parent with no configured environment delegates an API migration, qu
         Current context window id: <UUID 1>
 
     [03] </context_window>
-04:message/developer:
-    <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
 06:message/user:
     Run spawn_agent for the API migration.
 -- request 2 (turn) --
@@ -54,8 +54,8 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 -- request 7 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=30f5966c25d8ed31):
-        - namespace/functions; hash=c57bebdb4e954337
+01:additional_tools/developer (1; hash=33b8b69fc0759553):
+        - namespace/functions; hash=4eef5995ae3fe427
           - custom/exec
           - function/wait
           - function/new_context
@@ -67,7 +67,13 @@ Scenario: A parent with no configured environment delegates an API migration, qu
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-04:message/developer[3]:
+04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
+    <ENVIRONMENT_CONTEXT>
+07:message/developer[3]:
     [01] <context_window>
     [02]
         Agent name: /root/worker
@@ -75,12 +81,6 @@ Scenario: A parent with no configured environment delegates an API migration, qu
         Current context window id: <UUID 2>
 
     [03] </context_window>
-05:message/developer:
-    <MULTI_AGENT_ROLE>
-06:message/developer:
-    <MULTI_AGENT_MODE>
-07:message/user:
-    <ENVIRONMENT_CONTEXT>
 08:agent_message
 -- request 8 (turn) --
 09:function_call/client_echo:{"message":"Mira owns the API migration."}
