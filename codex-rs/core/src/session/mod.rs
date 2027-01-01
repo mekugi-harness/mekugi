@@ -5226,14 +5226,16 @@ impl Session {
             }
         }
         // This is full-context metadata. Steady-state context diffs should not re-emit it.
-        if turn_context.config.features.enabled(Feature::TokenBudget)
+        // Emit it after static contextual user sections so rotating Current context window id
+        // across new_context resets preserves prompt caching for AGENTS.md and startup hooks.
+        let mut token_budget_item = if turn_context.config.features.enabled(Feature::TokenBudget)
             && step_context
                 .settings
                 .model_info
                 .resolved_context_window()
                 .is_some()
         {
-            standalone_items.push(
+            Some(
                 crate::context::TokenBudgetContext::new(
                     session_source
                         .get_agent_path()
@@ -5242,8 +5244,10 @@ impl Session {
                     step_context.token_budget.as_ref(),
                 )
                 .render_with_hints(context_window_hints),
-            );
-        }
+            )
+        } else {
+            None
+        };
         let (mut prefix, context) = split_prefix_updates(updates);
         let mut items = Vec::with_capacity(4);
         let mut context = context.into_iter();
@@ -5314,6 +5318,11 @@ impl Session {
                 ))
             {
                 items.push(contextual_user_message);
+            }
+            if next_item.is_none()
+                && let Some(item) = token_budget_item.take()
+            {
+                items.push(item);
             }
             // Emit the guardian policy prompt as a separate developer item so the guardian
             // subagent sees a distinct, easy-to-audit instruction block.

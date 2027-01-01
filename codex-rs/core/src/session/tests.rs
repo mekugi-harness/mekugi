@@ -3279,6 +3279,44 @@ async fn start_new_context_window_persists_checkpoint_state(clear_tools: bool) {
 }
 
 #[tokio::test]
+async fn build_initial_context_places_context_window_after_contextual_user_message() {
+    let (session, turn_context, _rx) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |config| {
+            let _ = config.features.enable(Feature::TokenBudget);
+        },
+    )
+    .await;
+
+    let initial_context = build_initial_context(&session, &turn_context).await;
+
+    let user_ctx_idx = initial_context
+        .iter()
+        .position(|item| matches!(item, ResponseItem::Message { role, .. } if role == "user"))
+        .expect("initial context should include contextual user message");
+    let context_window_idx = initial_context
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                ResponseItem::Message { role, content, .. }
+                    if role == "developer"
+                        && content.iter().any(|part| matches!(
+                            part,
+                            ContentItem::InputText { text } if text.contains("<context_window>")
+                        ))
+            )
+        })
+        .expect("initial context should include <context_window> developer message");
+
+    assert!(
+        user_ctx_idx < context_window_idx,
+        "expected contextual user message ({user_ctx_idx}) before <context_window> ({context_window_idx}) so new_context resets keep the static prefix cacheable"
+    );
+}
+
+#[tokio::test]
 async fn record_initial_history_assigns_and_persists_id_for_forked_response_item() {
     let (mut session, _turn_context, _rx) = make_session_and_context_with_auth_and_config_and_rx(
         CodexAuth::from_api_key("Test API Key"),

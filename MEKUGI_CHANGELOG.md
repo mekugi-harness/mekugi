@@ -45,7 +45,8 @@ git diff rust-v0.173.0 HEAD
   verification guidance after the shared catalog. Other providers and
   tool schemas are unchanged.
   Fresh Devbox context blocks also list live active cells and background
-  processes when non-empty.
+  processes when non-empty. Devbox `exec` and `wait` default
+  `yield_time_ms` to the 20s ceiling.
   An empty workspace file query lists completion candidates.
 - Code mode is streamlined into a minimal harness: `code_mode_only` and
   `code_mode_tool_search` toggles are removed (code mode is always enabled
@@ -118,6 +119,9 @@ git diff rust-v0.173.0 HEAD
   Code Mode hosts can report helper use over gRPC. Retained turns
   also write private, content-free counter snapshots under
   `$CODEX_HOME/feature-use/v1`; this adds no RPC or rollout requirements.
+  `gemini-web` turns record non-`gemini*` mode slugs as
+  `gemini-web:<slug>`, and turns without provider usage fall back to the
+  configured thread model.
 - The runtime does not load stock cloud configuration bundles or expose
   Apps connectors; `app/read`, `app/list`, `app/installed`,
   `app/list/updated`, `apps_instructions`, `include_apps_instructions`,
@@ -148,6 +152,8 @@ git diff rust-v0.173.0 HEAD
   `mcat` reports a shared file error once per path in a bundle. Each failed
   read keeps its manifest entry. Ranges past EOF keep separate errors.
   Bundle headers give the source rows shown, including for `--tail`.
+  Single-file unranged `mcat` reads over 300 lines emit a one-line stderr
+  tip recommending `mfinspect`.
   `mrun` hands off terminal foreground ownership so child processes can read
   terminal input without losing whole-group signal handling and cleanup.
 - `thread/settings/update` accepts `modelContextWindow` up to the active
@@ -444,7 +450,8 @@ git diff rust-v0.173.0 HEAD
   than advertised automatically in model context. The managed skills catalog
   uses concise base guidance. Code-mode batching lives in the exec description.
   Prompts favor a `mekugi-ui` diagram over text art for workflows.
-  `ui.help()` supplies expression limits and component examples.
+  `ui.help()` supplies expression limits, compact visual component
+  signatures, and component examples.
   Async messages compile the same fences. Questions accept an
   interactive `body_ui` above their static choices. Nested calls deliver
   views after validation, not from streamed JavaScript.
@@ -493,6 +500,10 @@ git diff rust-v0.173.0 HEAD
   snapshots.
 
 ## Context and retained sessions
+
+- Initial context emits `<context_window>` after static developer and
+  contextual user messages so rotating context window IDs across
+  `new_context` resets preserve prompt caching for the static prefix.
 
 - Forks retain inherited context occupancy but start independent provider
   spending totals, including when the source was compacted. Native response

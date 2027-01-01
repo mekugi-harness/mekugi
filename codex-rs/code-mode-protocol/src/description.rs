@@ -24,7 +24,7 @@ const EXEC_PRAGMA: &str = r#"Optional first-line pragma: `// @exec: {"yield_time
 const EXEC_INTRO: &str = r#"Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and {{ script_data }} for data.
 - Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
-- Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads or edits (`await Promise.allSettled(...)`) and chain related short shell/git commands (`&&`/`;`) in one call instead of per-item loops; give each long-running/test job its own shell call so it can be cancelled independently, and overlap background runs with other work or `wait_command` in the same cell when nothing else can proceed.
+- Locate symbols/outline (`mfinspect`) before reading bodies (`mcat`); read only needed ranges (don't dump every matched file). Batch independent reads or edits (`await Promise.allSettled(...)`) and chain related short shell/git commands (`&&`/`;`) in one call instead of per-item loops; give each long-running/test job its own shell call so it can be cancelled independently, and overlap background runs with other work or `wait_command` in the same cell when nothing else can proceed.
 - Filter large results in JS; print each result once."#;
 const NATIVE_SHELL: &str = r#"Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
 - {{ exec_pragma }}

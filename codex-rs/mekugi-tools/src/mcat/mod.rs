@@ -24,7 +24,16 @@ use crate::common::quote_json_string;
 const READ_BUNDLE_USAGE: &str =
     "mcat [-n N] [--tail] [--number] PATH [START:END ...] [PATH [START:END ...] ...]";
 const MAX_READ_BUNDLE_READS: usize = 16;
+const LARGE_UNRANGED_LINES: u64 = 300;
 const GENERATED_REMINDER: &str = "Generated file: edit the source and regenerate.";
+
+fn large_file_advisory(path: &str, lines: u64) -> String {
+    format!(
+        "mcat: {}: {lines} lines; use mfinspect {} for outline and line ranges.\n",
+        quote_json_string(path),
+        quote_bundle_path(path),
+    )
+}
 
 fn generated_marker_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -445,12 +454,15 @@ fn read_logical_line_raw<R: BufRead>(
     }
 }
 
-fn stream_utf8_pass(file: &mut fs::File, mut sink: Option<&mut dyn Write>) -> Result<(), String> {
+fn stream_utf8_pass(file: &mut fs::File, mut sink: Option<&mut dyn Write>) -> Result<u64, String> {
     const CHUNK_SIZE: usize = 64 * 1024;
     let mut carry = [0u8; 4];
     let mut carry_len = 0usize;
     let mut chunk = vec![0u8; CHUNK_SIZE];
     let mut work = Vec::with_capacity(CHUNK_SIZE + 4);
+    let mut newlines = 0u64;
+    let mut total_bytes = 0u64;
+    let mut last_byte = 0u8;
 
     loop {
         let read = file.read(&mut chunk).map_err(|err| format_io_error(&err))?;
@@ -475,24 +487,34 @@ fn stream_utf8_pass(file: &mut fs::File, mut sink: Option<&mut dyn Write>) -> Re
                 valid_up_to
             }
         };
-        if emit_len > 0
-            && let Some(out) = sink.as_deref_mut()
-        {
-            out.write_all(&work[..emit_len])
-                .map_err(|err| format_io_error(&err))?;
+        if emit_len > 0 {
+            let bytes = &work[..emit_len];
+            newlines += bytes.iter().filter(|&&b| b == b'\n').count() as u64;
+            total_bytes += emit_len as u64;
+            last_byte = bytes[emit_len - 1];
+            if let Some(out) = sink.as_deref_mut() {
+                out.write_all(bytes).map_err(|err| format_io_error(&err))?;
+            }
         }
     }
 
     if carry_len > 0 {
         return Err("not UTF-8".to_string());
     }
-    Ok(())
+    let lines = if total_bytes == 0 {
+        0
+    } else if last_byte == b'\n' {
+        newlines
+    } else {
+        newlines + 1
+    };
+    Ok(lines)
 }
 
 /// Stream a single plain file directly to `stdout` without buffering the whole file
 /// into memory or altering `\r\n`, `\r`, `\n`, or missing trailing newlines.
 fn stream_plain_file(path: &str, stdout: &mut impl Write, stderr: &mut impl Write) -> i32 {
-    let mut run = || -> Result<(), String> {
+    let mut run = || -> Result<u64, String> {
         let mut file = open_verified_regular_file(path)?;
         // Pass 1: streaming UTF-8 validation in O(1) memory.
         stream_utf8_pass(&mut file, None)?;
@@ -501,11 +523,18 @@ fn stream_plain_file(path: &str, stdout: &mut impl Write, stderr: &mut impl Writ
             .map_err(|err| format_io_error(&err))?;
         stream_utf8_pass(&mut file, Some(stdout))
     };
-    if let Err(message) = run() {
-        let _ = writeln!(stderr, "mcat: {}: {message}", quote_json_string(path));
-        return 1;
+    match run() {
+        Ok(lines) => {
+            if lines >= LARGE_UNRANGED_LINES {
+                let _ = stderr.write_all(large_file_advisory(path, lines).as_bytes());
+            }
+            0
+        }
+        Err(message) => {
+            let _ = writeln!(stderr, "mcat: {}: {message}", quote_json_string(path));
+            1
+        }
     }
-    0
 }
 
 fn compute_stop_after_line(selections: &[ReadSelection], options: &McatOptions) -> Option<u64> {
@@ -656,6 +685,15 @@ pub fn execute_to_writers(
         if generated {
             let _ =
                 stderr_writer.write_all(generated_advisory(&[specs[0].path.clone()]).as_bytes());
+        }
+        if !res.failed
+            && !specs[0].has_range
+            && options.lines.is_none()
+            && !options.tail
+            && res.row_count >= LARGE_UNRANGED_LINES
+        {
+            let _ = stderr_writer
+                .write_all(large_file_advisory(&specs[0].path, res.row_count).as_bytes());
         }
         return exit_code;
     }

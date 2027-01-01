@@ -17,6 +17,8 @@ use std::sync::Mutex;
 #[derive(Default)]
 pub(crate) struct FeatureHistory {
     destination: Option<(PathBuf, String)>,
+    provider_id: String,
+    default_model: Option<String>,
     active: Mutex<Option<(String, Turn)>>,
 }
 
@@ -70,13 +72,24 @@ fn label(value: &str) -> String {
     }
 }
 
+fn model_label(provider_id: &str, value: &str) -> String {
+    let clean = label(value);
+    if provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+        && !clean.starts_with("gemini")
+    {
+        label(&format!("gemini-web:{clean}"))
+    } else {
+        clean
+    }
+}
+
 impl Turn {
     fn count(&mut self, name: &'static str, n: u64) {
         *self.counts.entry(name.into()).or_default() += n;
     }
 
-    fn response(&mut self, event: &RawResponseCompletedEvent) {
-        let model = label(event.model.as_deref().unwrap_or("unknown"));
+    fn response(&mut self, event: &RawResponseCompletedEvent, provider_id: &str) {
+        let model = model_label(provider_id, event.model.as_deref().unwrap_or("unknown"));
         self.primary.get_or_insert_with(|| model.clone());
         let usage = self.models.entry(model).or_default();
         usage.requests += 1;
@@ -153,6 +166,13 @@ impl FeatureHistory {
         let enabled = !config.original_config_do_not_use.ephemeral
             && !config.trusted_guardian_reviewer
             && !config.session_source.is_internal();
+        let provider_id = config.original_config_do_not_use.model_provider_id.clone();
+        let default_model = config
+            .original_config_do_not_use
+            .model
+            .as_deref()
+            .filter(|m| !m.is_empty())
+            .map(|m| model_label(&provider_id, m));
         Self {
             destination: enabled.then(|| {
                 (
@@ -160,6 +180,8 @@ impl FeatureHistory {
                     label(&config.originator),
                 )
             }),
+            provider_id,
+            default_model,
             active: Mutex::default(),
         }
     }
@@ -212,7 +234,7 @@ impl FeatureHistory {
                 return None;
             }
             EventMsg::RawResponseCompleted(response) => {
-                self.update(&event.id, |turn| turn.response(response));
+                self.update(&event.id, |turn| turn.response(response, &self.provider_id));
                 return None;
             }
             EventMsg::LiveActivity(LiveActivityEvent::Started { kind, .. }) => {
@@ -227,11 +249,14 @@ impl FeatureHistory {
             }
             _ => return None,
         };
-        let (_, turn) = self
+        let (_, mut turn) = self
             .active
             .lock()
             .ok()?
             .take_if(|(id, _)| id == &event.id)?;
+        if turn.primary.is_none() {
+            turn.primary.clone_from(&self.default_model);
+        }
         Some((turn, outcome))
     }
 }
@@ -314,5 +339,63 @@ impl Snapshot {
         std::io::Write::write_all(&mut file, &serde_json::to_vec(&self)?)?;
         file.persist(directory.join(format!("{}.json", uuid::Uuid::new_v4())))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_protocol::protocol::{TurnCompleteEvent, TurnStartedEvent};
+
+    #[test]
+    fn gemini_web_numeric_model_slug_is_qualified() {
+        assert_eq!(model_label("gemini-web", "3"), "gemini-web:3");
+        assert_eq!(
+            model_label("gemini-web", "gemini-4-neon-task"),
+            "gemini-4-neon-task"
+        );
+        assert_eq!(model_label("openai", "gpt-6.3-astra"), "gpt-6.3-astra");
+    }
+
+    #[test]
+    fn zero_request_turn_falls_back_to_default_model() {
+        let history = FeatureHistory {
+            destination: None,
+            provider_id: "openai".into(),
+            default_model: Some("gpt-6.3-astra".into()),
+            active: Mutex::default(),
+        };
+        assert!(
+            history
+                .observe(&Event {
+                    id: "t1".into(),
+                    msg: EventMsg::TurnStarted(TurnStartedEvent {
+                        turn_attribution: None,
+                        turn_id: "t1".into(),
+                        root_turn_id: None,
+                        trace_id: None,
+                        started_at: None,
+                        model_context_window: None,
+                    }),
+                })
+                .is_none()
+        );
+        let (turn, outcome) = history
+            .observe(&Event {
+                id: "t1".into(),
+                msg: EventMsg::TurnComplete(TurnCompleteEvent {
+                    root_turn_id: None,
+                    turn_id: "t1".into(),
+                    last_agent_message: None,
+                    error: None,
+                    started_at: None,
+                    completed_at: None,
+                    duration_ms: None,
+                    time_to_first_token_ms: None,
+                }),
+            })
+            .expect("settled turn");
+        assert_eq!(outcome, "completed");
+        assert_eq!(turn.primary.as_deref(), Some("gpt-6.3-astra"));
     }
 }
