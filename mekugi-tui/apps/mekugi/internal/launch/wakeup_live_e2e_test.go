@@ -37,35 +37,13 @@ func TestScheduledGCWakeupLiveOpenAI(t *testing.T) {
 		return cmd
 	}, "")
 	terminal.awaitReady()
-	terminal.send("Measure actual host space reclaimed after the next scheduled GC\r")
-	terminal.awaitStatus("Completed")
 
 	// Verify a native receipt, not a promise in the answer or JS source text.
-	wire, err := dialNativeAppServer(terminal.ctx, terminal.socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer wire.Close()
-	var loaded struct {
-		Data []string `json:"data"`
-	}
-	if err := wire.Call(terminal.ctx, "thread/loaded/list", map[string]any{}, &loaded); err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded.Data) != 1 {
-		t.Fatalf("want one isolated thread, got %d", len(loaded.Data))
-	}
-	var read struct {
-		Thread directWireThread `json:"thread"`
-	}
-	params := map[string]any{"threadId": loaded.Data[0], "includeTurns": true}
-	if err := wire.Call(terminal.ctx, "thread/read", params, &read); err != nil {
-		t.Fatal(err)
-	}
-	terminal.quit()
+	thread := readScheduledWakeup(terminal, "Measure actual host space reclaimed after the next scheduled GC")
+	terminal.stopCanceled()
 
 	var alarms []time.Time
-	for _, turn := range read.Thread.Turns {
+	for _, turn := range thread.Turns {
 		for _, raw := range turn.Items {
 			var item map[string]jsontext.Value
 			if err := json.Unmarshal(raw, &item); err != nil {

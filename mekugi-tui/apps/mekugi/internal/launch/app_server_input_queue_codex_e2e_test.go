@@ -54,6 +54,11 @@ func (p *appQueueProvider) thread() string {
 // Real Codex discards uncommitted steers on interrupt, commits accepted steers
 // at the next sampling boundary, and starts queued input as its own turn.
 func TestAppServerSteerAndQueueNativeCodex(t *testing.T) {
+	t.Run("queued input", testSteerQueuedInput)
+	t.Run("waiting reminder", testSteerWaitingReminder)
+}
+
+func testSteerQueuedInput(t *testing.T) {
 	codex, err := exec.LookPath("mekugi-app-server")
 	if err != nil {
 		t.Fatal(err)

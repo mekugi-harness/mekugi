@@ -34,7 +34,7 @@ const pending = await tools.exec_command(list);
 if (pending.exit_code !== 0 || pending.output.includes("nested-yielded.txt")) throw new Error(JSON.stringify(pending));
 const released = await tools.exec_command({cmd:%s,shell,login:false});
 if (released.exit_code !== 0) throw new Error(JSON.stringify(released));
-const waited = await tools.wait_command({session_ids:[started.session_id]});
+const waited = await tools.wait_for({session_ids:[started.session_id]});
 if (waited.results.length !== 1 || waited.results[0].exit_code !== 0) throw new Error(JSON.stringify(waited));
 const seen = await tools.exec_command(list);
 if (seen.exit_code !== 0) throw new Error(JSON.stringify(seen));
