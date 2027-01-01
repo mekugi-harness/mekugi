@@ -999,9 +999,9 @@ throw new Error("after wait: " + result.results[0].output);
         matches!(
             activities.as_slice(),
             [
-                Started { activity_id: edit, kind: FsEdit },
+                Started { activity_id: edit, kind: FsEdit, .. },
                 Completed { activity_id: edit_end },
-                Started { activity_id: wait, kind: CommandWait },
+                Started { activity_id: wait, kind: CommandWait, .. },
                 Completed { activity_id: wait_end },
             ] if edit == edit_end && wait == wait_end
         ),

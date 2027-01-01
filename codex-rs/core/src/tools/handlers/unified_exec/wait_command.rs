@@ -92,6 +92,7 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                 _ => None,
             })?;
             let manager = &invocation.session.services.unified_exec_manager;
+            let commands = manager.waited_commands(selection).await;
             invocation
                 .session
                 .send_event(
@@ -99,6 +100,7 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                     EventMsg::LiveActivity(LiveActivityEvent::Started {
                         activity_id: invocation.call_id.clone(),
                         kind: LiveActivityKind::CommandWait,
+                        commands,
                     }),
                 )
                 .await;

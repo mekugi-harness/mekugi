@@ -47,19 +47,22 @@ impl ReasoningTitle {
     }
 
     /// Settles an item from its final payload, including items that never streamed.
-    pub(crate) fn complete(&mut self, item_id: &str, summary: &[String]) {
+    /// Returns whether the title changed.
+    pub(crate) fn complete(&mut self, item_id: &str, summary: &[String]) -> bool {
         let mut settled = Self::default();
         for (index, text) in summary.iter().enumerate() {
             settled.append(item_id, index as i64, text);
         }
         settled.finish_part();
-        if settled.title.is_some() {
+        let changed = settled.title.is_some() && settled.title != self.title;
+        if changed {
             self.title = settled.title;
         }
         self.part = None;
         self.line.clear();
         self.fence = None;
         self.part_titled = false;
+        changed
     }
 
     fn finish_part(&mut self) -> bool {
@@ -106,18 +109,18 @@ impl ReasoningTitle {
             return false;
         }
         self.part_titled = true;
-        let title = bound_label(title);
+        let title = bound_label(title, MAX_LABEL_BYTES);
         let changed = self.title.as_ref() != Some(&title);
         self.title = Some(title);
         changed
     }
 }
 
-fn bound_label(text: &str) -> String {
-    if text.len() <= MAX_LABEL_BYTES {
+pub(crate) fn bound_label(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
         return text.to_owned();
     }
-    let end = text.floor_char_boundary(MAX_LABEL_BYTES.saturating_sub('…'.len_utf8()));
+    let end = text.floor_char_boundary(max_bytes.saturating_sub('…'.len_utf8()));
     format!("{}…", &text[..end])
 }
 

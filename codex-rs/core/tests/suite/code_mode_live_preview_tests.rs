@@ -466,9 +466,9 @@ async fn edit_helpers_stream_live_diff_and_settle_on_dispatch(
             activities.as_slice(),
             [
                 DraftFinished { call_id },
-                Started { activity_id: read, kind: FsRead },
+                Started { activity_id: read, kind: FsRead, .. },
                 Completed { activity_id: read_end },
-                Started { activity_id: write, kind: FsEdit },
+                Started { activity_id: write, kind: FsEdit, .. },
                 Completed { activity_id: write_end },
             ] if call_id == CALL && read == read_end && write == write_end
         ),

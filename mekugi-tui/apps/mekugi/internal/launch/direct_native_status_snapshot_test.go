@@ -81,7 +81,7 @@ func TestUISnapshotNativeReadOnlyComposer(t *testing.T) {
 	f.notify("item/started", `{"threadId":"thr-worker","turnId":"child-next","item":{"type":"collabAgentToolCall",
 		"id":"wait","tool":"wait","status":"inProgress","senderThreadId":"thr-worker","receiverThreadIds":["helper"],
 		"observation":{"agentNames":["/root/worker/helper"],"wait":{"mode":"all"}},"startedAtMs":1700000097000}}`)
-	waiting := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Waiting for agents" })
+	waiting := f.await(func(ev sessionapi.NativeEvent) bool { return !ev.Frame.View.Status.Session.Wait.Since.IsZero() })
 	f.assert("read-only-child-waiting", waiting, width, height)
 
 	f.notify("thread/activity/updated", `{"rootThreadId":"thr-main","threadId":"thr-worker","activity":null}`)

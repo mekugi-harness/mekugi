@@ -216,15 +216,13 @@ impl FeatureHistory {
                 return None;
             }
             EventMsg::LiveActivity(LiveActivityEvent::Started { kind, .. }) => {
-                self.count(
-                    &event.id,
-                    match kind {
-                        LiveActivityKind::FsRead => "fsReads",
-                        LiveActivityKind::FsEdit => "fsEdits",
-                        LiveActivityKind::CommandWait => "commandWaits",
-                    },
-                    1,
-                );
+                let name = match kind {
+                    LiveActivityKind::FsRead => "fsReads",
+                    LiveActivityKind::FsEdit => "fsEdits",
+                    LiveActivityKind::CommandWait => "commandWaits",
+                    LiveActivityKind::ForegroundCommand => return None,
+                };
+                self.count(&event.id, name, 1);
                 return None;
             }
             _ => return None,

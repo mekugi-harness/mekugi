@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,11 +84,23 @@ func TestDiscoverAgySubagentsAndMainTranscriptActivity(t *testing.T) {
 	)
 
 	working, activity, tasks := inspectAgyMainTranscript(cfg, parentID, time.Time{})
-	if !working || activity != "Waiting for 1 background task" {
-		t.Fatalf("main activity = (%v, %q), want (true, Waiting for 1 background task)", working, activity)
+	if !working || activity != "Waiting for just webui-check" {
+		t.Fatalf("main activity = (%v, %q), want (true, Waiting for just webui-check)", working, activity)
 	}
 	if len(tasks) != 1 || tasks[0].ProcessID != "task-2" || tasks[0].Command != "just webui-check" || tasks[0].Stoppable {
 		t.Fatalf("tasks = %+v", tasks)
+	}
+}
+
+func TestCommandLead(t *testing.T) {
+	for command, want := range map[string]string{
+		"just test":                "just test",
+		" just fmt \n just test\n": "just fmt …",
+		strings.Repeat("é", 200):   strings.Repeat("é", 119) + "…",
+	} {
+		if got := commandLead(command); got != want {
+			t.Errorf("commandLead(%q) = %q, want %q", command, got, want)
+		}
 	}
 }
 

@@ -47,6 +47,8 @@ pub(crate) use process::UnifiedExecProcess;
 
 pub(crate) const MIN_FOREGROUND_WAIT_MS: u64 = 5_000;
 const INTERACTIVE_BATCH: tokio::time::Duration = tokio::time::Duration::from_millis(250);
+/// Quick foreground commands should not flash a wait in live activity.
+const SLOW_FOREGROUND: tokio::time::Duration = tokio::time::Duration::from_secs(5);
 pub(crate) const DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS: u64 = 300_000;
 pub(crate) const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 pub(crate) const UNIFIED_EXEC_OUTPUT_MAX_BYTES: usize = 1024 * 1024; // 1 MiB
@@ -134,6 +136,7 @@ impl From<&ProcessEntry> for TerminalSession {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum CommandSelection<'a> {
     Cell(&'a str),
     Ids(&'a [i32]),

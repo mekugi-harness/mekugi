@@ -597,10 +597,9 @@ func inspectAgyMainTranscript(cfg AgentConfig, sessionID string, notBefore time.
 	}
 	if len(tasks) > 0 && !working {
 		working = true
-		if len(tasks) == 1 {
-			activity = "Waiting for 1 background task"
-		} else {
-			activity = fmt.Sprintf("Waiting for %d background tasks", len(tasks))
+		activity = "Waiting for " + commandLead(tasks[0].Command)
+		if more := len(tasks) - 1; more > 0 {
+			activity += fmt.Sprintf(" and %d more", more)
 		}
 	}
 	return working, activity, tasks
@@ -626,6 +625,20 @@ func classifyAgyTailActivityAfter(rows []agyTranscriptTailLine, notBefore time.T
 		}
 	}
 	return true, activity
+}
+
+// commandLead shortens a command to the start of its first line.
+func commandLead(command string) string {
+	const maxRunes = 120
+	lead, _, more := strings.Cut(strings.TrimSpace(command), "\n")
+	lead = strings.TrimSpace(lead)
+	if runes := []rune(lead); len(runes) > maxRunes {
+		return string(runes[:maxRunes-1]) + "…"
+	}
+	if more {
+		lead += " …"
+	}
+	return lead
 }
 
 var agyThoughtMarkup = strings.NewReplacer("**", "", "`", "")
