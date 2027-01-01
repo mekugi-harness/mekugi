@@ -423,6 +423,7 @@ class NativeRunnerTests(unittest.TestCase):
         )
         self.assertEqual(copies, 3)
         stage, *tests = (call.args[0] for call in calls)
+        self.assertIn("core_test_support", stage)
         self.assertEqual(stage[stage.index("--features") + 1], "tokio/test-util")
         self.assertNotIn("--test", stage)
         self.assertNotIn("exec-server", stage)
@@ -579,6 +580,7 @@ class NativeRunnerTests(unittest.TestCase):
         )
         self.assertEqual(copies, 3)
         stage, = [call.args[0] for call in calls if call.args[0][1] == "build"]
+        self.assertIn("core_test_support", stage)
         self.assertEqual(stage[stage.index("--features") + 1], "tokio/test-util")
 
         lists = [call for call in calls if call.args[0][1:3] == ["nextest", "list"]]
@@ -975,6 +977,78 @@ class NativeRunnerTests(unittest.TestCase):
         with patch.object(build.shutil, "disk_usage", return_value=low_usage):
             with self.assertRaisesRegex(RuntimeError, r"insufficient free disk space for native check"):
                 self.run_action("check")
+
+
+    def test_codex_core_features_match_across_selector_groups(self):
+        def resolved_features(args, *, no_dev=False):
+            edges = "no-build,no-dev,no-proc-macro" if no_dev else "no-build,no-proc-macro"
+            out = subprocess.check_output(
+                ["cargo", "tree", "--locked", "--prefix", "none", "-e", edges, "-f", "{p}\t{f}", *args],
+                cwd=build.RUST,
+                text=True,
+            )
+            features_by_pkg = {}
+            for line in out.splitlines():
+                line = line.replace(" (*)", "").rstrip()
+                if not line:
+                    continue
+                pkg, _, raw_feats = line.partition("\t")
+                feats = ",".join(sorted(f for f in raw_feats.split(",") if f))
+                features_by_pkg.setdefault(pkg.strip(), set()).add(feats)
+            return {pkg: sorted(feats) for pkg, feats in features_by_pkg.items()}
+
+        core_deps = set(resolved_features(["-p", "codex-core"], no_dev=True))
+        groups = {
+            "staging_batches": (
+                [
+                    "-p", "codex-app-server",
+                    "-p", "codex-code-mode-host",
+                    "-p", "codex-rmcp-client",
+                    "-p", "core_test_support",
+                    "--features", "tokio/test-util",
+                ],
+                True,
+            ),
+            "batch_app_core": (["-p", "codex-app-server", "-p", "codex-core"], False),
+            "batch_core_only": (["-p", "codex-core"], False),
+            "default_fork_libs": (
+                [
+                    *(arg for pkg in build.FORK_LIB_PACKAGES for arg in ("-p", pkg)),
+                    "-p", "codex-core",
+                ],
+                False,
+            ),
+            "default_suite": (
+                [
+                    "-p", "codex-app-server",
+                    "-p", "codex-code-mode-host",
+                    "-p", "codex-app-server-subprocess-tests",
+                ],
+                False,
+            ),
+        }
+        resolved = {
+            name: {
+                pkg: feats
+                for pkg, feats in resolved_features(args, no_dev=no_dev).items()
+                if pkg in core_deps
+            }
+            for name, (args, no_dev) in groups.items()
+        }
+        baseline = resolved["batch_app_core"]
+        for name, current in resolved.items():
+            if name == "batch_app_core":
+                continue
+            diffs = {
+                pkg: (baseline.get(pkg), current.get(pkg))
+                for pkg in sorted(core_deps)
+                if baseline.get(pkg) != current.get(pkg)
+            }
+            self.assertEqual(
+                diffs,
+                {},
+                f"codex-core dependency feature drift between batch_app_core and {name}: {diffs}",
+            )
 
 
 if __name__ == "__main__":

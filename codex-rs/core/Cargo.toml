@@ -29,7 +29,7 @@ codex-change-history = { workspace = true }
 codex-async-utils = { workspace = true }
 codex-attachment-store = { workspace = true }
 codex-client = { workspace = true }
-codex-code-mode = { workspace = true, features = ["host-process"] }
+codex-code-mode = { workspace = true, features = ["host-process", "receipts"] }
 codex-context-fragments = { workspace = true }
 codex-config = { workspace = true }
 codex-core-plugins = { workspace = true }
