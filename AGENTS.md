@@ -1,7 +1,8 @@
 # Mekugi agent guidance
 
 Rank tradeoffs within scope by stock Codex cost, AX/UX, then agent
-performance.
+performance. Follow Postel's Law for tool ergonomics and fail fast on
+ambiguity ([product philosophy](docs/product.md#product-philosophy-and-rejected-stock-codex-patterns)).
 
 ## Scope
 
