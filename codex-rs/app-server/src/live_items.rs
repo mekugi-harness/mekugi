@@ -35,7 +35,10 @@ impl LiveItems {
             .observe(notification);
     }
 
-    pub(crate) fn latest_action(&self, thread: &Weak<CodexThread>) -> Option<String> {
+    pub(crate) fn latest_action(
+        &self,
+        thread: &Weak<CodexThread>,
+    ) -> Option<crate::thread_activity::Action> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

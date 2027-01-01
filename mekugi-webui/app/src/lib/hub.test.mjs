@@ -105,6 +105,8 @@ const { view, select, selectAcp } = await import("./view.svelte.ts");
 const { acp, AcpMachineState } = await import("./acp.svelte.ts");
 const { AcpConnector } = await import("./acp-transport.ts");
 const { AcpStreamAdapter } = await import("./acp-stream.svelte.ts");
+const { appendAcpUserMessage, applyAcpSessionUpdate, createAcpProjectionState } =
+  await import("./acp-projection.ts");
 const { Connector, TransportError } = await import("./transport.ts");
 const Hub = hub.constructor;
 const owners = [];
@@ -1856,6 +1858,42 @@ test("AGY live and restored follow-ups carry their reply ID only", async (t) => 
   assert.equal(stream.followUp.text, "Ready to ship.");
   await stream.sendFollowUp(query);
   assert.deepEqual(sent.at(-1), { ...plain, followUpSource: "post-hook" });
+});
+
+test("ACP activity shows the turn's latest thought instead of a generic label", () => {
+  const ask = "Check the build.";
+  const think = {
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "**Tracing the roster**\nDetails" },
+  };
+  const run = {
+    sessionUpdate: "tool_call",
+    toolCallId: "run",
+    title: "Run command",
+    status: "in_progress",
+  };
+  for (const [steps, expected, runtimeActivity, activeTurn = true] of [
+    [[ask, think, run], "Tracing the roster"],
+    [[ask, think], "Waiting for 1 background task", "Waiting for 1 background task"],
+    [[ask, think, run, { ...run, status: "completed" }], "Tracing the roster"],
+    [[ask, think], "Reading file", "Reading file", false],
+    [[ask, run], "Run command"],
+    [[ask, think, ask, run], "Run command"],
+  ]) {
+    const projection = steps.reduce(
+      (state, step) =>
+        step === ask ? appendAcpUserMessage(state, step) : applyAcpSessionUpdate(state, step),
+      createAcpProjectionState(),
+    );
+    const items = projection.items.map((item) => ({ ...item, streaming: false }));
+    const stream = new AcpStreamAdapter({ id: "m1", connection: "open" }, "agy", "chat", {
+      projection: { ...projection, items },
+      activeTurn,
+      runtimeWorking: true,
+      runtimeActivity,
+    });
+    assert.equal(stream.rootAgent.activity, expected);
+  }
 });
 
 test("AGY uses a saved WebUI name and forks the original session in its workspace", async (t) => {

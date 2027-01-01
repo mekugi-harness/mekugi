@@ -272,6 +272,20 @@ func TestClassifyAgyTailActivityCanceledAndSuppressed(t *testing.T) {
 	if working, act := classifyAgyTailActivityAfter([]agyTranscriptTailLine{newerGeneric}, now); !working || act != "Thinking" {
 		t.Fatalf("newer generic = (%v, %q), want (true, Thinking)", working, act)
 	}
+
+	// The turn's latest thought replaces the generic label until the next prompt.
+	thought := agyTranscriptTailLine{Type: "PLANNER_RESPONSE", Status: "DONE", Thinking: "\n**Tracing `activity`**\nMore detail"}
+	rows := []agyTranscriptTailLine{thought, recentGeneric}
+	if working, act := classifyAgyTailActivity(rows); !working || act != "Tracing activity" {
+		t.Fatalf("thought = (%v, %q), want (true, Tracing activity)", working, act)
+	}
+	if working, act := classifyAgyTailActivityAfter(rows, now); working || act != "" {
+		t.Fatalf("finished thought = (%v, %q), want (false, empty)", working, act)
+	}
+	prompt := agyTranscriptTailLine{Type: "USER_INPUT", Status: "DONE", CreatedAt: recentGeneric.CreatedAt}
+	if working, act := classifyAgyTailActivity([]agyTranscriptTailLine{thought, prompt}); !working || act != "Thinking" {
+		t.Fatalf("new prompt = (%v, %q), want (true, Thinking)", working, act)
+	}
 }
 
 func TestBindMCPSessionOwnerAndDedupe(t *testing.T) {

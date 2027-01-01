@@ -329,7 +329,10 @@ Copy the ID beside a patch to refer to that edit. Completed edits and
 commands also keep their own changes in Details. See
 [what gets captured](agent-tools.md#captured-changes).
 
-The line above the composer shows the current action, elapsed time and
+The line above the composer and each row in **Agents** show what the agent
+is thinking about, taken from its latest reasoning summary. Agents without
+summaries show the current action instead. Waiting for agents, retry notices
+and `Waiting for model response` temporarily replace the summary. The composer line adds elapsed time and
 connection problems. After 30 seconds without activity it shows how long
 the thread has been quiet. Hover over the ring beside the model or focus
 it with Tab to see the percentage and token count. A dashed ring means
