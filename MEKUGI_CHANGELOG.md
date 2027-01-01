@@ -675,18 +675,26 @@ git diff rust-v0.173.0 HEAD
   If the spawn descendant query fails, server diagnostics include the
   state database path and SQLite extended error code when available.
   The RPC error is unchanged.
-  Live thread metadata includes a short roster action with no transcript
-  details. Agent-to-agent actions can include bare recipient names. Clients
+  Live thread metadata includes a short roster action. It carries the latest
+  reasoning summary title (at most 160 bytes) when the turn has one, updated
+  once per complete title and held until the next title, a steering user
+  message, or the turn ends.
+  Generic action labels appear only without a title. Agent waits and
+  messages, context resets, retry notices and a silent model replace it.
+  Tool inputs, outputs and reply text are never included.
+  Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.
-  When an item finishes, the roster shows the remaining activity or
-  clears the action. After three quiet seconds between response items with
-  a dispatched tool, `Waiting for model response` fills an otherwise empty
-  action until the stream advances or ends. Provider deadlines are unchanged.
+  When an item finishes, the roster shows the remaining activity, the held
+  title or nothing. With no open operation, `Waiting for model response`
+  replaces them after three quiet seconds between response items with a
+  dispatched tool, or 30 quiet seconds before the first item or between
+  items otherwise, until the stream advances or ends. Provider deadlines
+  are unchanged.
   Active thread status also exposes `waitingOnCommand` during command
   waits and `waitingOnRetry` during provider backoff and usage pauses.
   List and status clients with closed flag enums must accept both values.
-  Command waits show `Waiting for a command`. Reported retry and usage-reset
+  Command waits without a title show `Waiting for a command`. Reported retry and usage-reset
   waits retain their current retry message in live thread activity and replay
   the active retryable error notification on warm `thread/resume`, refreshing
   any countdown when present. Code
