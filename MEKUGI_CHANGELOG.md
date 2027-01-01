@@ -681,8 +681,9 @@ git diff rust-v0.173.0 HEAD
   once per complete title and held until the next title, a steering user
   message, or the turn ends.
   Generic action labels appear only without a title. Agent waits and
-  messages, context resets, retry notices and a silent model replace it.
-  Tool inputs, outputs and reply text are never included.
+  messages, command waits, context resets, retry notices and a silent model
+  replace it. Except for the command in a command wait, tool inputs,
+  outputs and reply text are never included.
   Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.
@@ -695,10 +696,13 @@ git diff rust-v0.173.0 HEAD
   Active thread status also exposes `waitingOnCommand` during command
   waits and `waitingOnRetry` during provider backoff and usage pauses.
   List and status clients with closed flag enums must accept both values.
-  Command waits without a title show `Waiting for a command`. Reported retry and usage-reset
-  waits retain their current retry message in live thread activity and replay
-  the active retryable error notification on warm `thread/resume`, refreshing
-  any countdown when present. Code
+  Waits on background commands, and foreground commands running longer than
+  five seconds, show `Waiting for` and the command until it ends or a newer
+  title arrives. The command is redacted, limited to its first line and
+  counted within the 160 bytes; further commands show as `and 2 more`.
+  Reported retry and usage-reset waits retain their current retry message in
+  live thread activity and replay the active retryable error notification on
+  warm `thread/resume`, refreshing any countdown when present. Code
   Mode reports reads and edits from `fs.*`, `utils.replaceFile` and
   `utils.updateJson`. While input streams, the roster names recognized
   tool actions and uses `Preparing a tool call` for unknown calls.
