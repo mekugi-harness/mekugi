@@ -336,7 +336,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                 ev_response_created("resp-3"),
                 ev_function_call(
                     "poll-cwd",
-                    "wait_command",
+                    "wait_for",
                     &json!({"session_ids":[1000]}).to_string(),
                 ),
                 ev_completed("resp-3"),
@@ -414,7 +414,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
             )
             .await?;
         // Unattended background completion runs PostToolUse under the
-        // originating turn before Turn 2 rereads the result via wait_command.
+        // originating turn before Turn 2 rereads the result via wait_for.
         wait_for_event(&test.codex, |event| {
                 matches!(
                     event,

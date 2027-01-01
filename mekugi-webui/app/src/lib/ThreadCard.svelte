@@ -163,11 +163,6 @@
             thread.status.alert ? "text-negative" : "text-working-ink",
           ]}
         />
-      {:else if href && thread.status.running}
-        <LoaderCircle
-          aria-hidden="true"
-          class={[!thread.branch && "ml-auto", "text-positive motion-safe:animate-spin"]}
-        />
       {:else if sleeping != null}
         <span
           class={[
@@ -178,6 +173,11 @@
           <MoonStar aria-hidden="true" />
           {countdown}
         </span>
+      {:else if href && thread.status.running}
+        <LoaderCircle
+          aria-hidden="true"
+          class={[!thread.branch && "ml-auto", "text-positive motion-safe:animate-spin"]}
+        />
       {/if}
     </span>
   </a>

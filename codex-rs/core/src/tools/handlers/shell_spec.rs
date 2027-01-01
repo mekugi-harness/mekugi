@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use codex_protocol::models::LegacyReadWriteRoots;
 use codex_protocol::models::SandboxPermissions;
 use codex_tools::ResponsesApiTool;
+use codex_tools::ToolOutputSchema;
 use codex_tools::ToolSpec;
 use codex_tools::code_mode_mcp_contract::schema;
 use codex_tools::code_mode_mcp_contract::typed_parameters;
@@ -14,7 +15,8 @@ use serde_json::json;
 
 use super::unified_exec::ExecCommandArgs;
 use super::unified_exec::ExecCommandHandlerOptions;
-use super::unified_exec::WaitArgs;
+use super::unified_exec::WaitForArgs;
+use super::unified_exec::WaitForHandler;
 use super::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::context::CommandOutput;
 use crate::tools::context::CompletedCommand;
@@ -27,7 +29,7 @@ pub(crate) fn create_exec_command_tool(
     static BASE: LazyLock<ResponsesApiTool> = LazyLock::new(|| {
         let mut tool = typed_tool::<ExecCommandArgs, CommandOutput>(
             "exec_command",
-            "Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.",
+            "Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use the session ID to wait or reread.",
         );
         // Advertise the supported read/write roots, not internal policy entries.
         if let Some(fields) = tool
@@ -84,19 +86,42 @@ pub(crate) fn create_exec_command_tool(
     ToolSpec::Function(tool)
 }
 
-pub(crate) fn create_wait_command_tool(steering: bool) -> ToolSpec {
+// Command-only catalogs have no alarm receipts.
+static COMMAND_WAIT_RESULT: LazyLock<ToolOutputSchema> = LazyLock::new(|| {
+    let mut result = schema::<WaitCommandsOutput>();
+    result["properties"]
+        .as_object_mut()
+        .expect("wait result fields")
+        .retain(|name, _| !matches!(name.as_str(), "id" | "at"));
+    result.into()
+});
+
+pub(crate) fn create_wait_for_tool(handler: WaitForHandler) -> ToolSpec {
     static BASE: LazyLock<ResponsesApiTool> = LazyLock::new(|| {
-        typed_tool::<WaitArgs, WaitCommandsOutput>(
-            "wait_command",
-            "Wait for all or reread results. May wake on idle, PTY output",
+        typed_tool::<WaitForArgs, WaitCommandsOutput>(
+            "wait_for",
+            "Wait for all or reread. May wake on nonzero exit, idle, PTY output, steer or 5 min. Rewait on pending IDs. With IDs and a time, wait for all, steer or deadline only.",
         )
     });
     let mut tool = BASE.clone();
-    if steering {
-        tool.description.push_str(", steer");
+    match handler {
+        WaitForHandler::Commands => {
+            tool.description.push_str(" Times require session_ids.");
+            tool.output_schema = Some(COMMAND_WAIT_RESULT.clone());
+        }
+        WaitForHandler::Both => tool
+            .description
+            .push_str(" A time without IDs sets an independent one-shot reminder."),
+        WaitForHandler::Reminders => {
+            tool.description =
+                "Wait for a one-shot reminder. Steering interrupts the wait, not the reminder."
+                    .into();
+            tool.parameters
+                .properties
+                .get_or_insert_default()
+                .retain(|name, _| matches!(name.as_str(), "after" | "at" | "reason"));
+        }
     }
-    tool.description
-        .push_str(" or after 5 min. Rewait on pending IDs.");
     ToolSpec::Function(tool)
 }
 

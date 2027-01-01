@@ -126,6 +126,49 @@ test("thread cards expose tridot quick actions outside the link and render unrea
   expect(links[0]).not.toContain('aria-label="Thread actions for Recover VM 102 from I/O error"');
 });
 
+test("thread cards show sleeping countdown for active reminder waits and spinner when actively working", () => {
+  const wakeAt = Math.floor(Date.now() / 1000) + 1800;
+  const base = {
+    project: "mekugi",
+    machine: "arch-dev",
+    current: false,
+    href: "#thread=sleep",
+    now,
+    wakeAt,
+    onnavigate() {},
+  };
+  const sleepingHtml = render(ThreadCard, {
+    props: {
+      ...base,
+      thread: {
+        id: "sleep",
+        title: "Wait one hour",
+        workspace: "/repo",
+        updated: now,
+        status: { running: true, activeFlags: ["waitingOnReminder"], text: "Sleeping" },
+      },
+    },
+  }).body;
+  expect(sleepingHtml).toContain("Sleeping · Wake-up in ");
+  expect(sleepingHtml).toContain("lucide-moon-star");
+  expect(sleepingHtml).not.toContain("lucide-loader-circle");
+
+  const workingHtml = render(ThreadCard, {
+    props: {
+      ...base,
+      thread: {
+        id: "sleep",
+        title: "Wait one hour",
+        workspace: "/repo",
+        updated: now,
+        status: { running: true, text: "Working" },
+      },
+    },
+  }).body;
+  expect(workingHtml).toContain("lucide-loader-circle");
+  expect(workingHtml).not.toContain("lucide-moon-star");
+});
+
 test("parseWorktree extracts parent workspace and relative worktree name", () => {
   expect(parseWorktree("/home/yusing/projects/mekugi/.worktrees/plane-1023")).toEqual({
     parent: "/home/yusing/projects/mekugi",

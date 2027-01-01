@@ -977,7 +977,7 @@ async fn waiting_for_an_existing_command_keeps_fs_edits_rollback_eligible() -> R
         &format!(
             r#"
 await fs.writeFile("pending", "edit");
-const result = await tools.wait_command({{session_ids: [{id}]}});
+const result = await tools.wait_for({{session_ids: [{id}]}});
 throw new Error("after wait: " + result.results[0].output);
 "#
         ),

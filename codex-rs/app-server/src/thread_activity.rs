@@ -26,7 +26,7 @@ const MAX_CODE_MODE_SCAN_BYTES: usize = 16 * 1024;
 struct ActiveLiveActivity {
     id: String,
     kind: LiveActivityKind,
-    /// Names the command a wait is blocked on.
+    /// The next action or, by default, the command being awaited.
     wait_label: Option<String>,
 }
 
@@ -56,6 +56,7 @@ impl ActivityState {
             Some(LiveActivityKind::CommandWait | LiveActivityKind::ForegroundCommand) => {
                 Some(ThreadActiveFlag::WaitingOnCommand)
             }
+            Some(LiveActivityKind::ReminderWait) => Some(ThreadActiveFlag::WaitingOnReminder),
             Some(LiveActivityKind::FsRead | LiveActivityKind::FsEdit) => None,
             None if self.waiting_for_retry => Some(ThreadActiveFlag::WaitingOnRetry),
             None => None,
@@ -229,11 +230,21 @@ impl FamilyActivity {
                     activity_id,
                     kind,
                     commands,
+                    label,
                 } => {
                     state.live_activities.push(ActiveLiveActivity {
                         id: activity_id.clone(),
                         kind: *kind,
-                        wait_label: command_wait_label(commands),
+                        wait_label: label
+                            .as_ref()
+                            .map(|label| {
+                                let text = codex_secrets::redact_secrets(label.clone());
+                                bound_label(
+                                    &text.split_whitespace().collect::<Vec<_>>().join(" "),
+                                    MAX_LABEL_BYTES,
+                                )
+                            })
+                            .or_else(|| command_wait_label(commands)),
                     });
                 }
                 LiveActivityEvent::Completed { activity_id } => {
@@ -342,6 +353,7 @@ fn live_activity_action(kind: LiveActivityKind) -> &'static str {
         LiveActivityKind::CommandWait | LiveActivityKind::ForegroundCommand => {
             "Waiting for a command"
         }
+        LiveActivityKind::ReminderWait => "Waiting for a reminder",
         LiveActivityKind::FsRead => "Reading files",
         LiveActivityKind::FsEdit => "Editing files",
     }
@@ -524,8 +536,7 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
         }
         ("utils", "replaceFile" | "updateJson") => Some("Preparing edits"),
         ("ui", "help") => Some("Checking visualization capabilities"),
-        ("tools", "schedule_wakeup") => Some("Scheduling a wake-up"),
-        ("tools", "wait_command") => Some("Waiting for a command"),
+        ("tools", "wait_for") => Some("Preparing to wait"),
         ("tools", "exec_command") => Some("Preparing a command"),
         ("tools", "spawn_agent") => Some("Spawning an agent"),
         ("tools", "wait_agent") => Some("Waiting for agents"),

@@ -23,12 +23,14 @@ const COMMAND_IDLE_WAKE: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum WakeReason {
+pub(crate) enum WakeReason {
     Completed,
+    CommandFailed,
     WaitElapsed,
     OutputIdle,
     InteractiveOutput,
     Steered,
+    Scheduled,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -75,6 +77,28 @@ pub(crate) struct WaitCommandsOutput<'a> {
     waited_ms: u128,
     results: Vec<WaitResult<'a>>,
     pending: Vec<PendingCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+}
+
+impl<'a> WaitCommandsOutput<'a> {
+    pub(crate) fn reminder(
+        id: &'a str,
+        at: String,
+        started: Instant,
+        wake_reason: WakeReason,
+    ) -> Self {
+        Self {
+            wake_reason,
+            waited_ms: started.elapsed().as_millis(),
+            results: Vec::new(),
+            pending: Vec::new(),
+            id: Some(id),
+            at: Some(at),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -322,33 +346,52 @@ pub(super) async fn observe(
     max_tokens: Option<usize>,
     steer: &CancellationToken,
     started: Instant,
+    deadline: Option<Instant>,
 ) -> ClaimedOutput<JsonToolOutput> {
     let claims = selected
         .iter()
         .map(TerminalSession::claim_delivery)
         .collect::<Vec<_>>();
-    let mut subscriptions = selected
+    let wake_on_failure = deadline.is_none() && selected.len() > 1;
+    let completions = selected
         .iter()
-        .map(|t| t.process.finished.subscribe())
-        .collect::<Vec<_>>();
-    let completed = futures::future::join_all(subscriptions.iter_mut().map(|rx| async move {
-        let _ = rx.wait_for(|done| *done).await;
-    }));
-    let mut diagnostics = selected
-        .iter()
-        .map(|t| t.process.activity.diagnostic(&t.process, started))
+        .map(|t| async move {
+            let mut rx = t.process.finished.subscribe();
+            let _ = rx.wait_for(|done| *done).await;
+            // Only disclose a failure once the same result can be delivered.
+            wake_on_failure
+                && matches!(t.completion_review().get(), Some(Ok(())))
+                && t.completion_for_review()
+                    .await
+                    .exit_code
+                    .is_some_and(|code| code != 0)
+        })
         .collect::<futures::stream::FuturesUnordered<_>>();
+    let mut diagnostics = futures::stream::FuturesUnordered::new();
+    if deadline.is_none() {
+        for session in &selected {
+            diagnostics.push(
+                session
+                    .process
+                    .activity
+                    .diagnostic(&session.process, started),
+            );
+        }
+    }
     let mut reason = tokio::select! {
         biased;
-        _ = completed => WakeReason::Completed,
+        failed = completions.any(futures::future::ready) => if failed {
+            WakeReason::CommandFailed
+        } else {
+            WakeReason::Completed
+        },
         _ = steer.cancelled() => WakeReason::Steered,
-        _ = tokio::time::sleep_until(started + COMMAND_WAIT_MAX) => WakeReason::WaitElapsed,
-        Some(reason) = diagnostics.next() => reason,
+        _ = tokio::time::sleep_until(deadline.unwrap_or(started + COMMAND_WAIT_MAX)) => WakeReason::WaitElapsed,
+        Some(reason) = diagnostics.next(), if deadline.is_none() => reason,
     };
     // Stop accepting signals before selecting results. Later completions
     // must still deliver their own output while this batch is rendered.
     drop(diagnostics);
-    drop(subscriptions);
     let (completed, pending): (Vec<_>, Vec<_>) = selected
         .into_iter()
         .zip(claims)
@@ -379,6 +422,8 @@ pub(super) async fn observe(
         waited_ms,
         results,
         pending,
+        id: None,
+        at: None,
     }));
     ClaimedOutput {
         output,

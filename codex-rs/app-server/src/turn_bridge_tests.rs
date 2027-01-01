@@ -76,7 +76,7 @@ async fn private_routes_authenticate_and_require_live_tickets() -> Result<()> {
                         .iter()
                         .map(|t| t["name"].as_str().unwrap())
                         .collect::<Vec<_>>(),
-                    vec!["exec", "wait", "schedule_wakeup"]
+                    vec!["exec", "wait"]
                 );
                 assert_eq!(tools[0]["inputSchema"]["required"], json!(["code"]));
                 let exec = tools[0]["description"].as_str().unwrap();
@@ -95,7 +95,7 @@ async fn private_routes_authenticate_and_require_live_tickets() -> Result<()> {
                     tools[1]["inputSchema"]["required"],
                     json!(["cell_id", "ticket"])
                 );
-                assert_eq!(tools[2]["inputSchema"]["required"], json!(["ticket"]));
+                assert!(exec.contains("### `wait_for`"));
             }
         }
         let unknown = Uuid::new_v4().simple().to_string();
@@ -107,8 +107,6 @@ async fn private_routes_authenticate_and_require_live_tickets() -> Result<()> {
             ),
             ("/exec", json!({"code":"text(1)", "box":"default"})),
             ("/wait", json!({"cell_id":"1","ticket":unknown})),
-            ("/schedule_wakeup", json!({"after":"5m"})),
-            ("/schedule_wakeup", json!({"ticket":unknown, "after":"0s"})),
         ] {
             let response = gateway.post(route, args).send().await?;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -125,7 +123,10 @@ async fn private_routes_authenticate_and_require_live_tickets() -> Result<()> {
         );
         let expired = TurnSocket::bind()?.ticket().simple().to_string();
         let response = gateway
-            .post("/schedule_wakeup", json!({"ticket":expired, "after":"5m"}))
+            .post(
+                "/exec",
+                json!({"code":format!("// @exec: {{\"receipt\":\"{expired}\"}}\ntext(1)")}),
+            )
             .send()
             .await?;
         assert_eq!(response.status(), StatusCode::GONE);
@@ -248,10 +249,12 @@ async fn slow_upload_cannot_extend_the_turn_deadline() -> Result<()> {
 
     with_bridge(async |gateway| {
         let turn = TurnSocket::bind()?;
-        let body = json!({"ticket":turn.ticket().simple().to_string(),"after":"1h"}).to_string();
+        let ticket = turn.ticket().simple();
+        let body =
+            json!({"code":format!("// @exec: {{\"receipt\":\"{ticket}\"}}\ntext(1)")}).to_string();
         let mut stream = TcpStream::connect(gateway.url.strip_prefix("http://").unwrap()).await?;
         let headers = format!(
-            "POST /schedule_wakeup HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+            "POST /exec HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
              Authorization: Bearer {}\r\nIdempotency-Key: {}\r\n\
              Expect: 100-continue\r\nContent-Length: {}\r\n\r\n",
             gateway.token,
@@ -288,15 +291,16 @@ async fn interruption_releases_the_http_caller_and_stalled_calls_hit_the_deadlin
     with_bridge(async |gateway| {
         for interrupted in [true, false] {
             let turn = TurnSocket::bind()?;
-            let request = gateway.post("/schedule_wakeup", json!({
-                "after":"5m","reason":"check progress","ticket":turn.ticket().simple().to_string(),
-            }));
+            let ticket = turn.ticket().simple();
+            let request = gateway.post(
+                "/exec",
+                json!({
+                    "code":format!("// @exec: {{\"receipt\":\"{ticket}\"}}\ntext(1)")
+                }),
+            );
             let (result, observed) = tokio::join!(request.send(), async {
                 let (call, responder) = turn.accept().await?;
-                let Call::ScheduleWakeup { reason, .. } = call else {
-                    panic!("expected a timer")
-                };
-                assert_eq!(reason.as_deref(), Some("check progress"));
+                assert!(matches!(call, Call::Exec { .. }));
                 if !interrupted {
                     tokio::time::pause();
                     tokio::time::advance(Duration::from_secs(25)).await;

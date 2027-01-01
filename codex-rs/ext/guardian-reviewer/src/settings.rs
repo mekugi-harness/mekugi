@@ -41,7 +41,7 @@ pub fn guardian_cyber_access_program(
 pub fn reviewer_tool_policy() -> ToolPolicy {
     ToolPolicy {
         allowed_tools: Some(
-            ["exec_command", "wait_command", "view_image", "exec", "wait"]
+            ["exec_command", "wait_for", "view_image", "exec", "wait"]
                 .into_iter()
                 .map(ToolName::plain)
                 .collect(),

@@ -19,9 +19,10 @@ use std::sync::Arc;
 
 mod exec_command;
 pub(crate) mod preparation;
-mod wait_command;
-pub(crate) use wait_command::WaitArgs;
-pub use wait_command::WaitCommandHandler;
+mod wait_for;
+pub(crate) use wait_for::WaitForArgs;
+pub(crate) use wait_for::WaitForHandler;
+pub(crate) use wait_for::WaitTarget;
 
 pub use exec_command::ExecCommandHandler;
 pub(crate) use exec_command::ExecCommandHandlerOptions;

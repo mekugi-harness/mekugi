@@ -291,6 +291,7 @@ async fn report_slow_foreground<T>(
         activity_id: context.call_id.clone(),
         kind: LiveActivityKind::ForegroundCommand,
         commands: vec![command.to_owned()],
+        label: None,
     })
     .await;
     let output = collect.await;
@@ -1558,10 +1559,11 @@ impl UnifiedExecProcessManager {
         selection: super::CommandSelection<'_>,
         max_tokens: Option<usize>,
         steer: &CancellationToken,
+        deadline: Option<Instant>,
     ) -> Result<super::ClaimedOutput<codex_tools::JsonToolOutput>, UnifiedExecError> {
         let started = Instant::now();
         let selected = self.select_commands(selection).await?;
-        Ok(super::command_wait::observe(selected, max_tokens, steer, started).await)
+        Ok(super::command_wait::observe(selected, max_tokens, steer, started, deadline).await)
     }
 
     /// Source of the selected commands that are still running. An invalid

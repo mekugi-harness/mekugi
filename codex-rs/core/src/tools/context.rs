@@ -476,7 +476,6 @@ pub(crate) struct CommandOutput<'a> {
     status: CommandStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     handoff_reason: Option<HandoffReason>,
-    /// Session ID for wait_command.
     #[serde(skip_serializing_if = "Option::is_none")]
     session_id: Option<i32>,
 }

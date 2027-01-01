@@ -219,7 +219,7 @@ impl CodeModeDispatchBroker {
                             let invocation = {
                                 let dispatch_gate = (track_completeness
                                     || shell
-                                    || invocation.tool_name.name == "wait_command"
+                                    || invocation.tool_name.name == "wait_for"
                                     || invocation.fs_operation().is_some())
                                 .then(|| {
                                     dispatch_gates

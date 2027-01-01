@@ -59,6 +59,116 @@ fn resolve_yield_timeout_applies_grace_before_session_limits() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_timed_waits_outlive_the_shell_observation_limit() {
+    let _time_guard = hold_virtual_time();
+    for (args, timed) in [
+        (r#"{session_ids:[1]}"#, false),
+        (r#"{session_ids:[1],after:"1h"}"#, true),
+        (r#"{at:"2099-05-01T12:00:00Z"}"#, true),
+    ] {
+        let delegate = Arc::new(ReleasableToolDelegate::default());
+        let service = InProcessCodeModeSession::new();
+        let started = service
+            .execute(
+                ExecuteRequest {
+                    enabled_tools: ["exec_command", "wait_for"]
+                        .into_iter()
+                        .map(|name| ToolDefinition {
+                            name: name.into(),
+                            tool_name: ToolName::plain(name),
+                            pauses_cell_deadline: true,
+                            ..echo_tool()
+                        })
+                        .collect(),
+                    yield_time_ms: Some(30_000),
+                    ..execute_request(&format!(
+                        r#"await tools.exec_command({{cmd:"run"}}); await tools.wait_for({args}); text("done");"#
+                    ))
+                },
+                delegate.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let response = tokio::spawn(started.initial_response());
+        wait_until_tool_started(&delegate).await.unwrap();
+        tokio::time::advance(Duration::from_secs(200)).await;
+        delegate.release_tool();
+        wait_until_tool_started(&delegate).await.unwrap();
+        tokio::time::advance(Duration::from_secs(if timed { 600 } else { 140 })).await;
+        tokio::task::yield_now().await;
+        delegate.release_tool();
+        let result = response.await.unwrap().unwrap();
+        if timed {
+            assert!(
+                matches!(
+                    result,
+                    RuntimeResponse::Result {
+                        error_text: None,
+                        ..
+                    }
+                ),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, RuntimeResponse::Yielded { .. }),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn steer_flushes_native_wait_but_does_not_block_on_a_stalled_callback() {
+    let _time_guard = hold_virtual_time();
+    for stalled in [false, true] {
+        let delegate = Arc::new(ReleasableToolDelegate::default());
+        let service = InProcessCodeModeSession::new();
+        let signal = CancellationToken::new();
+        let started = service
+            .execute(
+                ExecuteRequest {
+                    enabled_tools: vec![ToolDefinition {
+                        name: "wait_for".into(),
+                        tool_name: ToolName::plain("wait_for"),
+                        pauses_cell_deadline: true,
+                        ..echo_tool()
+                    }],
+                    yield_time_ms: Some(30_000),
+                    ..execute_request(r#"await tools.wait_for({after:"1d"}); text("steered");"#)
+                },
+                delegate.clone(),
+                Some(signal.clone()),
+            )
+            .await
+            .unwrap();
+        let response = tokio::spawn(started.initial_response());
+        wait_until_tool_started(&delegate).await.unwrap();
+        signal.cancel();
+        tokio::task::yield_now().await;
+        assert!(!response.is_finished());
+        if stalled {
+            tokio::time::advance(Duration::from_secs(2)).await;
+            assert!(matches!(
+                response.await.unwrap().unwrap(),
+                RuntimeResponse::Yielded { .. }
+            ));
+            delegate.release_tool();
+        } else {
+            delegate.release_tool();
+            assert!(matches!(
+                response.await.unwrap().unwrap(),
+                RuntimeResponse::Result {
+                    error_text: None,
+                    ..
+                }
+            ));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn interrupt_yields_execute_and_wait_without_stopping_the_cell() {
     let _time_guard = hold_virtual_time();
     let delegate = Arc::new(ReleasableToolDelegate::default());

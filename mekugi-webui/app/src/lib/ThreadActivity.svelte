@@ -47,6 +47,17 @@
     asking || agent?.state === "waiting" || stream.status.text?.startsWith("Waiting"),
   );
   const running = $derived(!!stream.activeTurnId || !!stream.status.running);
+  const waitingOnReminder = $derived(!!stream.status.activeFlags?.includes("waitingOnReminder"));
+  const sleeping = $derived(
+    wakeAt != null &&
+      !offline &&
+      !stream.error &&
+      !connecting &&
+      !stream.status.alert &&
+      !stream.retryNotice &&
+      !waiting &&
+      (!running || waitingOnReminder),
+  );
   const started = $derived(stream.turnStartedAt ?? agent?.workSince);
   const elapsed = $derived(started != null ? Math.max(0, now - started) : undefined);
   const quiet = $derived(stream.lastActivityAt != null ? now - stream.lastActivityAt : 0);
@@ -59,10 +70,10 @@
     if (stream.retryNotice) return stream.retryNotice;
     if (waiting)
       return stream.status.text?.startsWith("Waiting") ? stream.status.text : "Waiting for input";
-    if (!running) {
-      if (wakeAt == null) return;
+    if (sleeping && wakeAt != null) {
       return wakeAt * 1000 > now ? `Sleeping until ${wakeTime(wakeAt * 1000)}` : "Wake-up due";
     }
+    if (!running) return;
     const entries = stream.transcriptEntries;
     // Hooks can finish out of order, so the last row alone isn't decisive.
     if (stream.activeTurnId) {
@@ -85,7 +96,7 @@
 
 {#if label}
   <div class="mb-2 flex min-w-0 items-center gap-2 text-small text-muted" data-thread-activity>
-    {#if wakeAt != null && !running && !connecting && !failed && !waiting && !stream.retryNotice}
+    {#if sleeping}
       <MoonStar class="size-3.5 shrink-0 text-working-ink" aria-hidden="true" />
     {:else if connecting || (!failed && !waiting && !stream.retryNotice)}
       <Spinner
@@ -100,7 +111,7 @@
     >
     {#if connecting && connectingSince != null}
       <span class="shrink-0 tabular-nums">{liveDuration(Math.max(0, now - connectingSince))}</span>
-    {:else if running && !offline && !failed}
+    {:else if running && !sleeping && !offline && !failed}
       {#if elapsed != null}<span class="shrink-0 tabular-nums">{liveDuration(elapsed)}</span>{/if}
       {#if quiet >= 30000 && !waiting && !stream.retryNotice}
         <span class="ml-auto shrink-0 tabular-nums">No update for {liveDuration(quiet)}</span>

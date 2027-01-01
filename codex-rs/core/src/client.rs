@@ -758,6 +758,10 @@ impl ModelClient {
         }
     }
 
+    pub(crate) fn is_side_fork(&self) -> bool {
+        self.side_fork.is_some()
+    }
+
     pub(crate) fn answer_only(&self) -> bool {
         matches!(self.side_fork, Some(SideFork::Question | SideFork::Btw))
     }
@@ -1329,7 +1333,7 @@ impl ModelClient {
         let request_ids = match self
             .session_id_override
             .as_deref()
-            .filter(|_| self.side_fork.is_some())
+            .filter(|_| self.is_side_fork())
         {
             Some(identity) => self.state.context_ids.request_ids_for_identity(identity),
             None => self.state.context_ids.request_ids(self.state.thread_id),

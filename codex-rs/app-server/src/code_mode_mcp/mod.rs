@@ -5,7 +5,6 @@
 //! Used by `mekugi connector --acp-agy` so ACP agents get Mekugi's full Code
 //! Mode runtime and figure support without any external `mekugi-mcp` service.
 
-mod async_user;
 mod receipts;
 
 use std::collections::HashMap;
@@ -64,7 +63,6 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
 use crate::code_mode_mcp::receipts::load_receipt;
 use crate::code_mode_mcp::receipts::receipt_key;
@@ -116,7 +114,6 @@ struct McpSessionState {
     shell: Arc<McpShell>,
     sse_tx: Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
     next_server_req_id: AtomicU64,
-    next_wakeup_id: AtomicU64,
     last_used: Mutex<Instant>,
 }
 
@@ -135,7 +132,6 @@ impl McpSessionState {
             shell: Arc::new(McpShell::new(foreground_wait)),
             sse_tx: Mutex::new(None),
             next_server_req_id: AtomicU64::new(1),
-            next_wakeup_id: AtomicU64::new(1),
             last_used: Mutex::new(Instant::now()),
         }
     }
@@ -236,10 +232,19 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                     record_exec_command(recorder, &input, &result);
                     Ok(CodeModeToolResult::Json(result))
                 }
-                "wait_command" => {
+                "wait_for" => {
                     let result = shell
-                        .wait_command(&invocation.cell_id, &input, cancellation_token)
+                        .wait_for(&invocation.cell_id, &input, cancellation_token)
                         .await?;
+                    if let Some(id) = result["id"].as_str() {
+                        recorder.record_reminder(
+                            id,
+                            json!({
+                                "id": id, "at": result["at"], "reason": input["reason"],
+                            })
+                            .to_string(),
+                        )?;
+                    }
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "view_image" => {
@@ -417,7 +422,6 @@ fn code_mode_mcp_catalog(
     let tools = vec![
         exec_mcp,
         tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
-        tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
         tool_spec_to_mcp_json(&code_mode_mcp_contract::title_tool_spec()),
     ];
     (tools, nested_tool_definitions(shell_guidance))
@@ -944,10 +948,6 @@ async fn handle_mcp_post(
                     let receipt = json!({"mekugiTitle": title}).to_string();
                     (vec![json!({ "type": "text", "text": receipt })], false)
                 }),
-                "schedule_wakeup" => handle_schedule_wakeup(&arguments, &session.next_wakeup_id)
-                    .map(|(text, is_error)| {
-                        (vec![json!({ "type": "text", "text": text })], is_error)
-                    }),
                 other => Err(format!("unknown tool: {other}")),
             };
 
@@ -1355,8 +1355,24 @@ async fn format_runtime_response(
         None
     });
     if let Some((raw_code, cell_workdir, recorder)) = receipt_ctx {
-        let before_cd = out.len();
         let mut receipt_items = recorder.build_items(cell_workdir, script_error.as_deref());
+        // The connector must not depend on a second HTTP request to register
+        // an alarm. Only this header precedes the server's wall-time line.
+        let reminders: Vec<_> = receipt_items
+            .iter()
+            .filter_map(|item| match item {
+                codex_app_server_protocol::ThreadItemPayload::FunctionCallOutput {
+                    name,
+                    output: codex_protocol::models::FunctionCallOutputBody::Text(body),
+                    ..
+                } if name == "schedule_wakeup" => Some(body.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !reminders.is_empty() {
+            out.insert_str(0, &format!("Reminders: [{}]\n", reminders.join(",")));
+        }
+        let before_cd = out.len();
         if let Some((from, to)) = &change {
             use codex_utils_path_uri::LegacyAppPathString;
             out.push_str(&format!("\ncwd: {}", to.display()));

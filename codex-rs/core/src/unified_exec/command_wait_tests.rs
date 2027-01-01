@@ -31,16 +31,24 @@ async fn append(t: &TerminalSession, bytes: &[u8]) {
 }
 
 async fn wait(selected: Vec<TerminalSession>) -> Value {
-    let output = observe(selected, None, &CancellationToken::new(), Instant::now())
-        .await
-        .code_mode_result(&ToolPayload::Function {
-            arguments: "{}".into(),
-        })
-        .into_json();
+    let output = observe(
+        selected,
+        None,
+        &CancellationToken::new(),
+        Instant::now(),
+        None,
+    )
+    .await
+    .code_mode_result(&ToolPayload::Function {
+        arguments: "{}".into(),
+    })
+    .into_json();
     let codex_tools::ToolSpec::Function(wait) =
-        crate::tools::handlers::shell_spec::create_wait_command_tool(/*steering*/ true)
+        crate::tools::handlers::shell_spec::create_wait_for_tool(
+            crate::tools::handlers::WaitForHandler::Commands,
+        )
     else {
-        panic!("wait_command must be a function")
+        panic!("wait_for must be a function")
     };
     core_test_support::validate_tool_schema(&wait.output_schema.unwrap().into_value(), &output)
         .unwrap();
@@ -114,6 +122,37 @@ async fn foreground_silence_is_observed_and_pty_batches_wake_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn explicit_wait_ignores_silence_and_returns_partial_results_at_deadline() {
+    let done = terminal(1, false).await;
+    let running = terminal(2, false).await;
+    let start = Instant::now();
+    let steer = CancellationToken::new();
+    let observed = observe(
+        vec![done.clone(), running],
+        None,
+        &steer,
+        start,
+        Some(start + Duration::from_secs(3600)),
+    );
+    tokio::pin!(observed);
+    assert!(futures::poll!(&mut observed).is_pending());
+    tokio::time::advance(Duration::from_secs(600)).await;
+    done.process.mark_timed_out();
+    complete(&done, Ok(())).await;
+    assert!(futures::poll!(&mut observed).is_pending());
+    let reply = observed
+        .await
+        .code_mode_result(&ToolPayload::Function {
+            arguments: "{}".into(),
+        })
+        .into_json();
+    assert_eq!(reply["wake_reason"], "wait_elapsed");
+    assert_eq!(reply["waited_ms"], 3600000);
+    assert_eq!(reply["results"][0]["session_id"], 1);
+    assert_eq!(reply["pending"][0]["session_id"], 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn all_keeps_absolute_deadline_and_partitions_partial_results_in_order() {
     let running = terminal(3, false).await;
     let blocked = terminal(2, false).await;
@@ -137,6 +176,7 @@ async fn all_keeps_absolute_deadline_and_partitions_partial_results_in_order() {
         if i == 1 {
             complete(&done, Ok(())).await;
         } else if i == 2 {
+            blocked.process.mark_timed_out();
             complete(&blocked, Err("hook".into())).await;
         }
         assert!(futures::poll!(&mut all).is_pending());
@@ -177,7 +217,7 @@ async fn wider_wait_uses_reviewed_snapshot_without_reopening_output() {
 async fn ready_result_wins_watchdog_and_cancelled_delivery_releases_claim() {
     let t = terminal(1, true).await;
     let steer = CancellationToken::new();
-    let observation = observe(vec![t.clone()], None, &steer, Instant::now());
+    let observation = observe(vec![t.clone()], None, &steer, Instant::now(), None);
     tokio::pin!(observation);
     assert!(futures::poll!(&mut observation).is_pending());
     tokio::time::advance(Duration::from_secs(300)).await;
@@ -213,7 +253,7 @@ async fn steer_skips_tails_and_combined_preview_is_bounded() {
     }
     let steer = CancellationToken::new();
     let start = Instant::now();
-    let observed = observe(sessions.clone(), None, &steer, start);
+    let observed = observe(sessions.clone(), None, &steer, start, None);
     tokio::pin!(observed);
     assert!(futures::poll!(&mut observed).is_pending());
     steer.cancel();

@@ -823,7 +823,7 @@ async fn cd_retargets_active_step_listing_and_resume(edit: &str) -> Result<()> {
                     "exec",
                     r#"
             await tools.exec_command({cmd:"echo ok > gate"});
-            text(await tools.wait_command({session_ids:[load("running")]}));
+            text(await tools.wait_for({session_ids:[load("running")]}));
         "#,
                 ),
             ),

@@ -47,6 +47,7 @@ type updateSideEffect struct {
 	receiptToolCallID   string
 	receiptCode         string
 	receiptOutput       string
+	reminders           []SessionWakeup
 	reconcileModes      jsontext.Value
 	reconcileConfigOpts jsontext.Value
 	startedByBridge     bool
@@ -55,7 +56,6 @@ type updateSideEffect struct {
 	title               string
 	titleItem           *sessionItem
 	providerTitle       bool
-	scheduleWakeup      *SessionWakeup
 	switchProjectCwd    string
 }
 
@@ -383,29 +383,22 @@ func (s *sessionState) applyUpdateLocked(
 		if len(u.Meta) > 0 && u.Meta.Kind() != 'n' {
 			it.Meta = bytes.Clone(u.Meta)
 		}
-		var scheduleWakeup *SessionWakeup
 		var switchProjectCwd string
 		if it.Status == "completed" {
 			_, seen := s.handledSessionTools[u.ToolCallID]
 			if !seen || s.loading {
-				name, args := extractMcpToolCall(it)
-				var title string
-				switch {
-				case name == "schedule_wakeup" && !s.loading:
-					scheduleWakeup = extractScheduledWakeupEffect(it, args)
-				case name == "title" && cfg.Kind == "agy":
-					title = extractTitleEffect(it)
+				name, _ := extractMcpToolCall(it)
+				if name == "title" && cfg.Kind == "agy" {
+					title := extractTitleEffect(it)
 					if s.loading && s.staging != nil && title != "" && len(it.MekugiItems) == 0 {
 						it.recordTitleChange(s.staging.lastToolTitle, title)
 						s.staging.lastToolTitle = title
 					}
-				}
-				if !s.loading && (scheduleWakeup != nil || title != "") {
-					if s.handledSessionTools == nil {
-						s.handledSessionTools = make(map[string]struct{})
-					}
-					s.handledSessionTools[u.ToolCallID] = struct{}{}
-					if title != "" {
+					if !s.loading && title != "" {
+						if s.handledSessionTools == nil {
+							s.handledSessionTools = make(map[string]struct{})
+						}
+						s.handledSessionTools[u.ToolCallID] = struct{}{}
 						return nil, &updateSideEffect{title: title, titleItem: it}
 					}
 				}
@@ -420,17 +413,16 @@ func (s *sessionState) applyUpdateLocked(
 						receiptToolCallID: u.ToolCallID,
 						receiptCode:       code,
 						receiptOutput:     outText,
+						reminders:         s.takeRemindersLocked(it, outText),
 						refreshRuntime:    shouldRefreshRuntime,
-						scheduleWakeup:    scheduleWakeup,
 						switchProjectCwd:  switchProjectCwd,
 					}
 				}
 			}
 		}
-		if shouldRefreshRuntime || scheduleWakeup != nil || switchProjectCwd != "" {
+		if shouldRefreshRuntime || switchProjectCwd != "" {
 			return nil, &updateSideEffect{
 				refreshRuntime:   shouldRefreshRuntime,
-				scheduleWakeup:   scheduleWakeup,
 				switchProjectCwd: switchProjectCwd,
 			}
 		}

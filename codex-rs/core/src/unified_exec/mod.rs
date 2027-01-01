@@ -42,6 +42,7 @@ pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
 pub(crate) use command_sessions::command_sessions_state;
 pub(crate) use command_wait::ClaimedOutput;
 pub(crate) use command_wait::WaitCommandsOutput;
+pub(crate) use command_wait::WakeReason;
 pub(crate) use errors::UnifiedExecError;
 pub(crate) use process::UnifiedExecProcess;
 

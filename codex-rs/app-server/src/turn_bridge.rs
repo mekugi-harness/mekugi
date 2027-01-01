@@ -134,7 +134,6 @@ fn router(token: String) -> anyhow::Result<Router> {
         .route("/tool-specs", get(|| async { Json(tools::specs()) }))
         .route("/exec", post(forward))
         .route("/wait", post(forward))
-        .route("/schedule_wakeup", post(forward))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(from_fn_with_state(Arc::clone(&bridge), admit))
         .with_state(bridge))

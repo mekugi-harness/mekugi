@@ -5608,6 +5608,51 @@ async fn post_tool_use_spills_large_feedback_message() -> Result<()> {
 }
 
 #[tokio::test]
+async fn pre_tool_use_preserves_wait_lifetime() -> Result<()> {
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            write_updating_pre_tool_use_hook(home, "^wait_for$", &json!({"max_output_tokens": 32}))
+                .expect("write wait hook");
+        })
+        .with_config(|config| trust_discovered_hooks(config))
+        .build(&server)
+        .await?;
+    let requests = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                core_test_support::responses::ev_custom_tool_call(
+                    "waits",
+                    "exec",
+                    r#"
+const job = await tools.exec_command("printf done", {background:true});
+const [timed] = await Promise.allSettled([
+  tools.wait_for({session_ids:[job.session_id], after:"1h"})
+]);
+const ordinary = await tools.wait_for({});
+text([timed.status, ordinary.wake_reason, ordinary.results[0].output]);"#,
+                ),
+                ev_completed("waits"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    test.submit_turn("check wait policy").await?;
+    let output = super::code_mode::custom_tool_output_last_non_empty_text(
+        &requests.last_request().context("wait request")?,
+        "waits",
+    )
+    .context("wait result")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&output)?,
+        json!(["rejected", "completed", "done"])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn post_tool_use_blocks_repeated_command_waits_once() -> Result<()> {
     let server = start_mock_server().await;
     let mut builder = test_codex()
@@ -5651,7 +5696,7 @@ async fn post_tool_use_blocks_repeated_command_waits_once() -> Result<()> {
                     "exec",
                     &format!(
                         r#"
-const wait = () => tools.wait_command({{session_ids:[{id}]}});
+const wait = () => tools.wait_for({{session_ids:[{id}]}});
 text((await Promise.all([wait(), wait()])).map(r=>r.results[0]));
 "#
                     ),

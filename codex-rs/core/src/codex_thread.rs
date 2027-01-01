@@ -682,6 +682,24 @@ impl CodexThread {
         Self::idle_submission(result)
     }
 
+    /// Route the daemon's claim to the exact call still waiting for it.
+    /// Losing the receiver never consumes the SQLite alarm.
+    #[tracing::instrument(skip_all)]
+    pub async fn resume_waiting_wakeup(&self, alarm: &codex_state::ThreadWakeup) -> bool {
+        if alarm.thread_id != self.session.thread_id {
+            return false;
+        }
+        let state = {
+            let active = self.session.active_turn.lock().await;
+            let Some(turn) = active.as_ref().filter(|turn| turn.finishing.is_none()) else {
+                return false;
+            };
+            Arc::clone(&turn.turn_state)
+        };
+        let waiter = state.lock().await.pending_wakeups.remove(&alarm.id);
+        waiter.is_some_and(|tx| tx.send(alarm.clone()).is_ok())
+    }
+
     /// An alarm never steers a busy turn or supplies user input.
     pub async fn start_scheduled_wakeup(
         &self,

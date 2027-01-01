@@ -194,7 +194,7 @@ impl CodeModeService {
                     );
                 Some(ShellCall::Launch(id))
             }
-            "wait_command" => {
+            "wait_for" => {
                 self.lock_cell_receipts()
                     .entry(cell_id.clone())
                     .or_default();

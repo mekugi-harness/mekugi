@@ -62,7 +62,8 @@ enum RecordedEvent {
     Image {
         path: String,
     },
-    Figure {
+    FunctionOutput {
+        name: &'static str,
         id: String,
         raw_json: String,
     },
@@ -94,11 +95,7 @@ impl ReceiptRecorder {
     }
 
     fn push(&self, event: RecordedEvent) {
-        if let Ok(mut guard) = self.events.lock()
-            && guard.len() < MAX_EVENTS_PER_RECEIPT
-        {
-            guard.push(event);
-        }
+        let _ = self.push_required(event);
     }
 
     pub fn record_message(
@@ -106,16 +103,32 @@ impl ReceiptRecorder {
         text: String,
         questions: Option<Vec<AsyncUserInputQuestion>>,
     ) -> Result<(), String> {
+        self.push_required(RecordedEvent::Message { text, questions })
+    }
+
+    pub fn record_reminder(&self, id: &str, raw_json: String) -> Result<(), String> {
+        self.push_required(RecordedEvent::FunctionOutput {
+            name: "schedule_wakeup",
+            id: format!("wakeup:schedule_wakeup:{id}"),
+            raw_json,
+        })
+    }
+
+    fn push_required(&self, event: RecordedEvent) -> Result<(), String> {
         let mut events = self.events.lock().map_err(|_| "receipt unavailable")?;
         if events.len() >= MAX_EVENTS_PER_RECEIPT {
             return Err("cell receipt full".into());
         }
-        events.push(RecordedEvent::Message { text, questions });
+        events.push(event);
         Ok(())
     }
 
     pub fn record_figure(&self, id: String, raw_json: String) {
-        self.push(RecordedEvent::Figure { id, raw_json });
+        self.push(RecordedEvent::FunctionOutput {
+            name: "figure",
+            id: format!("code-mode-figure:{id}"),
+            raw_json,
+        });
     }
 
     /// Records a file addition, update, move, or deletion with a compact unified diff.
@@ -293,7 +306,7 @@ impl ReceiptRecorder {
                         path: LegacyAppPathString::from_string(path),
                     });
                 }
-                RecordedEvent::Figure { id, raw_json } => {
+                RecordedEvent::FunctionOutput { name, id, raw_json } => {
                     flush_reads(
                         &mut pending_reads,
                         &mut pending_read_norms,
@@ -301,8 +314,8 @@ impl ReceiptRecorder {
                         &mut items,
                     );
                     items.push(ThreadItemPayload::FunctionCallOutput {
-                        id: format!("code-mode-figure:{id}"),
-                        name: "figure".to_string(),
+                        id,
+                        name: name.to_string(),
                         namespace: Some("functions".to_string()),
                         output: FunctionCallOutputBody::Text(raw_json),
                         source_receipts: Vec::new(),

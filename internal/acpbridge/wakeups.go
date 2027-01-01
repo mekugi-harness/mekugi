@@ -20,7 +20,7 @@ const (
 )
 
 // SessionWakeup is a durable one-shot alarm scheduled by an ACP session via
-// the schedule_wakeup MCP tool.
+// a wait_for receipt.
 type SessionWakeup struct {
 	ID        string `json:"id"`
 	AgentID   string `json:"agentId"`
@@ -578,44 +578,37 @@ func extractMcpToolCall(item *sessionItem) (string, jsontext.Value) {
 	return fromTitle, item.RawInput
 }
 
-func extractScheduledWakeupEffect(item *sessionItem, args jsontext.Value) *SessionWakeup {
-	outText := strings.TrimSpace(extractToolOutputText(item.RawOutput, item.Content))
-	if outText == "" {
+// Only the server can prepend this line to an exec/wait result. Never
+// scan the cell output: it can print arbitrary text, including this prefix.
+func (s *sessionState) takeRemindersLocked(item *sessionItem, result string) []SessionWakeup {
+	if _, seen := s.handledSessionTools[item.ToolCallID]; s.loading || seen {
 		return nil
 	}
-	var out struct {
-		ID string `json:"id"`
-		At string `json:"at"`
-	}
-	if json.Unmarshal([]byte(outText), &out) != nil || strings.TrimSpace(out.At) == "" {
+	raw, ok := strings.CutPrefix(result, "Reminders: ")
+	if !ok {
 		return nil
 	}
-	parsedAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(out.At))
-	if err != nil {
-		parsedAt, err = time.Parse(time.RFC3339, strings.TrimSpace(out.At))
-		if err != nil {
-			return nil
-		}
-	}
-	dueMs := parsedAt.UnixMilli()
-	if dueMs <= time.Now().UnixMilli() {
+	line, rest, ok := strings.Cut(raw, "\n")
+	if !ok || !strings.HasPrefix(rest, "Wall time: ") {
 		return nil
 	}
-	var inputArgs struct {
-		Reason string `json:"reason"`
+	var records []struct {
+		ID     string    `json:"id"`
+		At     time.Time `json:"at"`
+		Reason string    `json:"reason"`
 	}
-	if len(args) > 0 {
-		_ = json.Unmarshal(args, &inputArgs)
+	if json.Unmarshal([]byte(line), &records) != nil || len(records) == 0 {
+		return nil
 	}
-	id := strings.TrimSpace(out.ID)
-	if id == "" {
-		id = item.ToolCallID
+	if s.handledSessionTools == nil {
+		s.handledSessionTools = make(map[string]struct{})
 	}
-	return &SessionWakeup{
-		ID:      id,
-		DueAtMs: dueMs,
-		Reason:  strings.TrimSpace(inputArgs.Reason),
+	s.handledSessionTools[item.ToolCallID] = struct{}{}
+	alarms := make([]SessionWakeup, 0, len(records))
+	for _, record := range records {
+		alarms = append(alarms, SessionWakeup{ID: record.ID, DueAtMs: record.At.UnixMilli(), Reason: record.Reason})
 	}
+	return alarms
 }
 
 func extractSwitchProjectCwdEffect(item *sessionItem) string {

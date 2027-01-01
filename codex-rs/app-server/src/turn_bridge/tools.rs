@@ -53,13 +53,6 @@ struct Wait {
     terminate: bool,
 }
 
-#[derive(Deserialize)]
-struct Wakeup {
-    ticket: String,
-    #[serde(flatten)]
-    args: Value,
-}
-
 fn ticket(value: &str) -> Result<Uuid, &'static str> {
     Uuid::try_parse(value)
         .ok()
@@ -121,22 +114,6 @@ pub(super) fn parse(
                 },
             ))
         }
-        "/schedule_wakeup" => {
-            let args: Wakeup =
-                serde_json::from_slice(body).map_err(|_| "Invalid wake-up arguments.")?;
-            let ticket = ticket(&args.ticket)?;
-            let (at, reason) = contract::validate_schedule_wakeup_args(args.args).map_err(
-                |_| "Expected a future 'at' or a positive 'after' and an optional reason.",
-            )?;
-            Ok((
-                ticket,
-                Call::ScheduleWakeup {
-                    request,
-                    at: at.to_rfc3339(),
-                    reason,
-                },
-            ))
-        }
         _ => Err("Unknown turn action."),
     }
 }
@@ -151,10 +128,10 @@ If authorized work remains unfinished when stopping (not waiting on the user), e
 pub(super) fn specs() -> Value {
     // A static connection must not reveal per-project MCP configuration.
     // The native turn supplies its effective catalog lazily via ALL_TOOLS.
-    let [exec_command, wait_command] = native_shell_tool_specs();
+    let [exec_command, wait_for] = native_shell_tool_specs();
     let nested = [
         exec_command,
-        wait_command,
+        wait_for,
         contract::default_request_user_input_async_tool_spec(),
         contract::send_message_to_user_async_tool_spec(),
         contract::title_tool_spec(),
@@ -165,13 +142,7 @@ pub(super) fn specs() -> Value {
     let ToolSpec::Function(wait) = contract::wait_tool_spec() else {
         unreachable!()
     };
-    let ToolSpec::Function(wakeup) = contract::schedule_wakeup_tool_spec() else {
-        unreachable!()
-    };
-    let mut alarm = json!(wakeup.parameters);
     let wait_schema = contract::schema::<Wait>();
-    alarm["properties"]["ticket"] = wait_schema["properties"]["ticket"].clone();
-    alarm["required"] = json!(["ticket"]);
     json!({"tools":[
         {
             "name": PUBLIC_TOOL_NAME,
@@ -184,11 +155,6 @@ pub(super) fn specs() -> Value {
             "name": WAIT_TOOL_NAME,
             "description": format!("Resume a shell, build, test or other running JavaScript cell.\n{}", wait.description),
             "inputSchema": wait_schema,
-        },
-        {
-            "name": wakeup.name,
-            "description": wakeup.description,
-            "inputSchema": alarm,
         },
     ]})
 }

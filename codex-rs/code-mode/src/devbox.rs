@@ -56,11 +56,6 @@ pub enum Call {
         max_tokens: Option<usize>,
         terminate: bool,
     },
-    ScheduleWakeup {
-        request: Request,
-        at: String,
-        reason: Option<String>,
-    },
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -169,9 +164,7 @@ impl TurnSocket {
                 continue;
             };
             let request = match &call {
-                Call::Exec { request, .. }
-                | Call::Wait { request, .. }
-                | Call::ScheduleWakeup { request, .. } => *request,
+                Call::Exec { request, .. } | Call::Wait { request, .. } => *request,
             };
             let replay = self
                 .admissions

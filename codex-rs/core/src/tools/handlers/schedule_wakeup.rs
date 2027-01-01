@@ -1,72 +1,23 @@
 use super::multi_agents_common::agent_tool_output;
-use super::parse_arguments;
 use crate::ThreadConfigSnapshot;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
-use crate::tools::registry::CoreToolRuntime;
-use crate::tools::registry::ToolExecutor;
+use crate::unified_exec::WaitCommandsOutput;
+use crate::unified_exec::WakeReason;
 use chrono::DateTime;
-use chrono::TimeDelta;
 use chrono::Utc;
 use codex_protocol::items::FunctionCallOutputItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_tools::ToolName;
-use codex_tools::ToolSpec;
-use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 const NAME: &str = "schedule_wakeup";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Alarm {
-    after: Option<String>,
-    at: Option<DateTime<Utc>>,
-    reason: Option<String>,
-}
-
-impl Alarm {
-    fn deadline(&self, now: DateTime<Utc>) -> Result<DateTime<Utc>, &'static str> {
-        if self
-            .reason
-            .as_ref()
-            .is_some_and(|s| s.trim().is_empty() || s.len() > 512)
-        {
-            return Err("reason must be 1-512 bytes of nonblank text");
-        }
-        let due = match (self.after.as_deref(), self.at) {
-            (None, Some(at)) => at,
-            (Some(delay), None) => {
-                let invalid = "use a positive integer followed by s, m, h or d";
-                let unit = match delay.as_bytes().last() {
-                    Some(b's') => 1,
-                    Some(b'm') => 60,
-                    Some(b'h') => 3600,
-                    Some(b'd') => 86400,
-                    _ => return Err(invalid),
-                };
-                delay[..delay.len() - 1]
-                    .parse::<i64>()
-                    .ok()
-                    .and_then(|n| n.checked_mul(unit))
-                    .and_then(TimeDelta::try_seconds)
-                    .and_then(|delta| now.checked_add_signed(delta))
-                    .ok_or(invalid)?
-            }
-            _ => return Err("provide exactly one of after or at"),
-        };
-        if due.timestamp_millis() <= now.timestamp_millis() {
-            return Err("wake-up must be in the future");
-        }
-        Ok(due)
-    }
-}
 
 impl ThreadConfigSnapshot {
     /// A timer must not silently move work to another executor or permission scope.
@@ -120,66 +71,98 @@ impl Session {
     }
 }
 
-pub(crate) struct ScheduleWakeup;
-
-impl ToolExecutor<ToolInvocation> for ScheduleWakeup {
-    fn tool_name(&self) -> ToolName {
-        ToolName::plain(NAME)
-    }
-
-    fn supports_parallel_tool_calls(&self) -> bool {
-        false
-    }
-
-    fn spec(&self) -> ToolSpec {
-        codex_tools::code_mode_mcp_contract::schedule_wakeup_tool_spec()
-    }
-
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
-        Box::pin(async move {
-            invocation.session.record_invocations(
-                NAME,
-                &invocation.call_id,
-                [("tool.schedule_wakeup".into(), 1)].into(),
-            );
-            let ToolPayload::Function { arguments } = &invocation.payload else {
-                return Err(FunctionCallError::RespondToModel(
-                    "expected a function call".into(),
-                ));
-            };
-            let alarm: Alarm = parse_arguments(arguments)?;
-            let at = alarm
-                .deadline(Utc::now())
-                .map_err(|e| FunctionCallError::RespondToModel(e.into()))?;
-            let db = invocation.session.state_db().ok_or_else(|| {
-                FunctionCallError::RespondToModel("requires a persistent thread".into())
-            })?;
-            let config = invocation.session.thread_config_snapshot().await;
-            let id = db
-                .schedule_wakeup(
-                    invocation.session.thread_id,
-                    at.timestamp_millis(),
-                    alarm.reason.as_deref(),
-                    &config.wakeup_scope(),
-                )
-                .await
-                .map_err(|err| {
-                    FunctionCallError::RespondToModel(format!("could not schedule wake-up: {err}"))
-                })?;
-            invocation
-                .session
-                .emit_wakeup_receipt(&invocation.turn, &id, at, alarm.reason.as_deref(), NAME)
-                .await;
-            Ok(agent_tool_output(NAME, json!({"id": id, "at": at})))
-        })
-    }
+#[tracing::instrument(skip_all)]
+async fn schedule(
+    invocation: &ToolInvocation,
+    at: DateTime<Utc>,
+    reason: Option<&str>,
+) -> Result<String, FunctionCallError> {
+    let session = &invocation.session;
+    session.record_invocations(
+        NAME,
+        &invocation.call_id,
+        [("tool.schedule_wakeup".into(), 1)].into(),
+    );
+    let db = session
+        .state_db()
+        .ok_or_else(|| FunctionCallError::RespondToModel("requires a persistent thread".into()))?;
+    let config = session.thread_config_snapshot().await;
+    let id = db
+        .schedule_wakeup(
+            session.thread_id,
+            at.timestamp_millis(),
+            reason,
+            &config.wakeup_scope(),
+        )
+        .await
+        .map_err(|err| {
+            FunctionCallError::RespondToModel(format!("could not schedule wake-up: {err}"))
+        })?;
+    Ok(id)
 }
 
-impl CoreToolRuntime for ScheduleWakeup {}
-
-#[cfg(test)]
-#[path = "schedule_wakeup_tests.rs"]
-mod tests;
+/// The daemon is the sole clock. Dropping the receiver on steering or
+/// shutdown leaves the commitment available for normal idle admission.
+#[tracing::instrument(skip_all)]
+pub(crate) async fn wait_for_reminder(
+    invocation: &ToolInvocation,
+    at: DateTime<Utc>,
+    reason: Option<&str>,
+    steer: &CancellationToken,
+) -> Result<Box<dyn codex_tools::ToolOutput>, FunctionCallError> {
+    let session = &invocation.session;
+    let state = session
+        .input_queue
+        .turn_state_for_sub_id(&session.active_turn, &invocation.turn.sub_id)
+        .await
+        .ok_or_else(|| FunctionCallError::RespondToModel("wait requires an active turn".into()))?;
+    let started = tokio::time::Instant::now();
+    let id = schedule(invocation, at, reason).await?;
+    let (tx, rx) = oneshot::channel();
+    state.lock().await.pending_wakeups.insert(id.clone(), tx);
+    session
+        .emit_wakeup_receipt(&invocation.turn, &id, at, reason, NAME)
+        .await;
+    let claim = tokio::select! {
+        biased;
+        _ = invocation.cancellation_token.cancelled() => None,
+        claim = rx => Some(claim.map_err(|_| FunctionCallError::RespondToModel("wait interrupted".into()))?),
+        _ = steer.cancelled() => None,
+    };
+    let steered = claim.is_none();
+    if let Some(alarm) = claim {
+        let db = session.state_db().expect("scheduled with state");
+        if session.thread_config_snapshot().await.wakeup_scope() != alarm.scope
+            || !db
+                .admit_wakeup(&alarm)
+                .await
+                .map_err(|err| FunctionCallError::RespondToModel(err.to_string()))?
+        {
+            return Err(FunctionCallError::RespondToModel(
+                "wake-up scope or ownership changed".into(),
+            ));
+        }
+        session
+            .emit_wakeup_receipt(
+                &invocation.turn,
+                &id,
+                Utc::now(),
+                reason,
+                "scheduled_wakeup",
+            )
+            .await;
+    } else {
+        state.lock().await.pending_wakeups.remove(&id);
+    }
+    let result = WaitCommandsOutput::reminder(
+        &id,
+        at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+        started,
+        if steered {
+            WakeReason::Steered
+        } else {
+            WakeReason::WaitElapsed
+        },
+    );
+    Ok(agent_tool_output("wait_for", json!(result)))
+}

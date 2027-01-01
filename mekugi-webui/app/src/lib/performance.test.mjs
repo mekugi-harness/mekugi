@@ -151,6 +151,49 @@ test("live activity tracks overlapping stop hooks after the final reply", async 
   assert.equal(activity().trim(), "");
 });
 
+test("live activity renders sleeping moon and local wake time during active reminder wait", async () => {
+  const { default: ThreadActivity } = await load("$lib/ThreadActivity.svelte");
+  const wakeAt = Math.floor(Date.now() / 1000) + 3600;
+  const thread = {
+    id: "sleep-thread",
+    cwd: "/repo",
+    status: { type: "active", activeFlags: ["waitingOnReminder"] },
+  };
+  const turn = {
+    id: "turn",
+    status: "inProgress",
+    startedAt: Math.floor(Date.now() / 1000) - 45,
+    items: [],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread, model: "fixture", initialTurnsPage: { data: [turn] } }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  machine.emitNotification({
+    method: "thread/activity/updated",
+    params: { rootThreadId: thread.id, threadId: thread.id, activity: "Wait one hour for UI test" },
+  });
+  const renderBar = () =>
+    render(ThreadActivity, { props: { stream, machine, asking: false, now: Date.now(), wakeAt } })
+      .body;
+
+  const sleepingHtml = renderBar();
+  assert.match(text(sleepingHtml), /Sleeping until /);
+  assert.doesNotMatch(text(sleepingHtml), /Wait one hour for UI test/);
+  assert.doesNotMatch(text(sleepingHtml), /45s/);
+  assert.match(sleepingHtml, /lucide-moon-star/);
+
+  machine.emitNotification({
+    method: "thread/status/changed",
+    params: { threadId: thread.id, status: { type: "active", activeFlags: [] } },
+  });
+  const activeHtml = renderBar();
+  assert.match(text(activeHtml), /Wait one hour for UI test/);
+  assert.doesNotMatch(activeHtml, /lucide-moon-star/);
+});
+
 test("streaming deltas notify only the live row, not settled rows or structural grouping", async () => {
   const settledItems = Array.from({ length: 40 }, (_, i) => ({
     id: `msg-${i}`,
