@@ -15,6 +15,7 @@ import {
   type AcpFigureLookup,
   type AcpProjectedTranscript,
   type AcpProjectionState,
+  extractThoughtFirstLine,
 } from "./acp-projection";
 import type {
   AcpContentBlock,
@@ -453,6 +454,18 @@ export class AcpStreamAdapter extends AcpThreadActions {
     return out;
   }
 
+  // The current turn's latest thought, held while later tools run. A turn
+  // started elsewhere reports through the runtime before its items arrive.
+  get #latestThought(): string | undefined {
+    if (!this.activeTurn && !this.#inProgressActivity) return undefined;
+    const items = this.projection?.items ?? [];
+    for (let i = items.length - 1; i >= 0 && items[i].kind !== "user"; i--) {
+      const item = items[i];
+      if (item.kind === "thought" && item.text.trim()) return extractThoughtFirstLine(item.text);
+    }
+    return undefined;
+  }
+
   get #effectiveWorking(): boolean {
     if (this.activeTurn) return true;
     if (this.#fixture?.runtimeWorking ?? this.liveSession?.runtimeWorking) return true;
@@ -462,10 +475,13 @@ export class AcpStreamAdapter extends AcpThreadActions {
   }
 
   get #effectiveActivity(): string | undefined {
-    const inProg = this.#inProgressActivity;
-    if (inProg) return inProg;
-    const runtimeAct = this.#fixture?.runtimeActivity ?? this.liveSession?.runtimeActivity;
-    if (runtimeAct) return runtimeAct;
+    const operation =
+      this.#inProgressActivity ||
+      (this.#fixture?.runtimeActivity ?? this.liveSession?.runtimeActivity);
+    // Waits explain the thread better than its last thought.
+    if (operation?.startsWith("Waiting")) return operation;
+    const thought = this.#latestThought;
+    if (operation) return thought ?? operation;
     const workingSubs = this.subagentRoster.filter((a) => a.state === "working");
     if (workingSubs.length === 1) {
       const sub = workingSubs[0];
@@ -474,6 +490,7 @@ export class AcpStreamAdapter extends AcpThreadActions {
     if (workingSubs.length > 1) {
       return `Waiting for ${workingSubs.length} subagents`;
     }
+    if (thought) return thought;
     if (this.processes.length === 1) {
       return `Running ${this.processes[0].command}`;
     }

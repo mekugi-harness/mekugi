@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,6 +81,7 @@ type agyTranscriptTailLine struct {
 	CacheReadTokens int64  `json:"cache_read_tokens"`
 	OutputTokens    int64  `json:"output_tokens"`
 	Content         string `json:"content"`
+	Thinking        string `json:"thinking"`
 	ToolCalls       []struct {
 		Name string         `json:"name"`
 		Args jsontext.Value `json:"args"`
@@ -608,7 +610,43 @@ func classifyAgyTailActivity(rows []agyTranscriptTailLine) (bool, string) {
 	return classifyAgyTailActivityAfter(rows, time.Time{})
 }
 
+// classifyAgyTailActivityAfter reports whether the tail is still working and the
+// current turn's latest thought, or a generic action when it has none.
 func classifyAgyTailActivityAfter(rows []agyTranscriptTailLine, notBefore time.Time) (bool, string) {
+	working, activity := classifyAgyTailOperation(rows, notBefore)
+	if !working {
+		return false, activity
+	}
+	for _, row := range slices.Backward(rows) {
+		if row.Type == "USER_INPUT" {
+			break
+		}
+		if title := agyThoughtTitle(row.Thinking); title != "" {
+			return true, title
+		}
+	}
+	return true, activity
+}
+
+var agyThoughtMarkup = strings.NewReplacer("**", "", "`", "")
+
+func agyThoughtTitle(thinking string) string {
+	const maxRunes = 160
+	for line := range strings.Lines(thinking) {
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+		line = agyThoughtMarkup.Replace(line)
+		if line == "" {
+			continue
+		}
+		if runes := []rune(line); len(runes) > maxRunes {
+			return string(runes[:maxRunes-1]) + "…"
+		}
+		return line
+	}
+	return ""
+}
+
+func classifyAgyTailOperation(rows []agyTranscriptTailLine, notBefore time.Time) (bool, string) {
 	if len(rows) == 0 {
 		return false, ""
 	}

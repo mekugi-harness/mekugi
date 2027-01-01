@@ -1337,7 +1337,7 @@ export function applyAcpPermissionResolved(
 }
 
 export function extractThoughtFirstLine(text: string): string {
-  for (const rawLine of text.split(/\r?\n/)) {
+  for (const [rawLine] of text.matchAll(/[^\r\n]+/g)) {
     const line = rawLine.trim();
     if (!line) continue;
     const cleaned = line
