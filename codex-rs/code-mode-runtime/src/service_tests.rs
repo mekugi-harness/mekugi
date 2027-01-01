@@ -2150,6 +2150,9 @@ assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { start: 3, end:
 assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { start: 2, end: 4 }), "foo\nbar\nFOO\nbaz\nfoo\n", "multi-line range");
 assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { start: 3, expected: 2 }), "foo\nbar\nFOO\nbaz\nFOO\n", "start-only range defaults end to last line");
 assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { end: 2 }), "FOO\nbar\nfoo\nbaz\nfoo\n", "end-only range defaults start to line 1");
+assertEq(replaceText("a\nb\n", "a", "A", { start: 1, end: 3 }), "A\nb\n", "end past trailing-newline EOF clamps to EOF");
+assertEq(replaceText("a\nb\n", "b", "B", { start: 2, end: 99 }), "a\nB\n", "start at last line with end past EOF clamps to EOF");
+assertEq(replaceText("a\nb", "b", "B", { end: 99 }), "a\nB", "end-only past EOF without trailing newline clamps to EOF");
 assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\nbar\nFOO", "last line without trailing newline");
 assertEq(replaceText("foo\nbar\nfoo\n", "bar\n", "", { start: 2, end: 2 }), "foo\nfoo\n", "delete full line including newline inside single-line range");
 assertEq(replaceText("a\r\nb\r\na\r\n", "a", "A", { start: 3, end: 3 }), "a\r\nb\r\nA\r\n", "CRLF line counting");
@@ -2257,9 +2260,10 @@ for (const bad of [0, -1, 1.5, NaN, Infinity]) {
 }
 assertEq(replaceText("a\nb\nc\n", "a", "A", { start: 3, end: 2 }), "a\nb\nc\n", "start greater than end");
 assertEq(replaceText("a\nb\n", "a", "A", { start: 3 }), "a\nb\n", "start past trailing-newline EOF");
-assertEq(replaceText("a\nb\n", "a", "A", { start: 1, end: 3 }), "a\nb\n", "end past trailing-newline EOF");
+assertEq(replaceText("a\nb\n", "missing", "A", { start: 1, end: 99 }), "a\nb\n", "miss with end past EOF clamps range label");
+assertEq(replaceText("a\nb\n", "missing", "A", { start: 2, end: 99 }), "a\nb\n", "miss at last line with end past EOF clamps to single line");
 assertEq(replaceText("", "a", "A", { start: 1 }), "", "start on empty file");
-assertEq(replaceText("", "a", "A", { end: 1 }), "", "end on empty file");
+assertEq(replaceText("", "a", "A", { end: 1 }), "", "end on empty file clamps to empty window");
 
 text(doc);
 "#
@@ -2324,9 +2328,10 @@ text(doc);
             "replaceText: end must be a positive safe integer",
             "replaceText: start must be <= end (2)",
             "replaceText: start must be within file line count (2)",
-            "replaceText: end must be within file line count (2)",
+            r#"replaceText: oldText not found in lines 1-2 (expected 1 match): "missing""#,
+            r#"replaceText: oldText not found in line 2 (expected 1 match): "missing""#,
             "replaceText: start must be within file line count (0)",
-            "replaceText: end must be within file line count (0)",
+            r#"replaceText: oldText not found (expected 1 match): "a""#,
         ]
         .join("\n")
     );

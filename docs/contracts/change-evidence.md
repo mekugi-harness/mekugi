@@ -42,7 +42,8 @@ There is no `fs.edit` method; `fs` stays aligned with Node's
 For literal edits, cells also expose the pure helper
 `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)`. It
 performs literal non-overlapping replacement (no regex or `$` replacement
-patterns), optionally scoped to 1-based inclusive `start`/`end` line bounds.
+patterns), optionally scoped to 1-based inclusive `start`/`end` line bounds
+(`end` beyond EOF clamps to the file's last line, like `mcat`).
 In live cells, only a non-string `content` throws `TypeError`;
 unless `oldText` matches `expected` times (default `1`) or if `oldText`,
 `newText`, or `options` is invalid, it records a cell error (with a bounded

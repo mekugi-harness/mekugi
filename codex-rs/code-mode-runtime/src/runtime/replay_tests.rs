@@ -365,7 +365,7 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "", "x"));"#,
         r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { all: true }));"#,
         r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { start: 2, end: 1 }));"#,
-        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { end: 99 }));"#,
+        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { start: 99 }));"#,
     ] {
         let calls = replay(&format!(
             r#"
@@ -380,6 +380,21 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
             "{bad}"
         );
     }
+
+    // Clamped end past EOF streams provisional writes like a normal in-range edit.
+    let clamped = replay(
+        r#"
+        const old = await fs.readFile("baseline", "utf8");
+        await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "mode=ma", { end: 99 }));
+    "#,
+    );
+    assert_eq!(
+        clamped,
+        vec![
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=ma\nworkers=2\n","partial":true}),
+        ]
+    );
 
     // Completed non-matching replaceText returns content unchanged without throwing so later edits still replay.
     let continued = replay(

@@ -150,16 +150,15 @@
       failArg("start", `within file line count (${lineCount})`, "ERR_OUT_OF_RANGE");
       return null;
     }
-    if (endOpt !== undefined && endOpt > lineCount) {
-      failArg("end", `within file line count (${lineCount})`, "ERR_OUT_OF_RANGE");
-      return null;
-    }
 
-    const endLine = endOpt === undefined ? lineCount : endOpt;
+    const endLine =
+      endOpt === undefined || endOpt > lineCount ? lineCount : endOpt;
     const rangeLabel =
-      startLine === endLine
-        ? ` in line ${startLine}`
-        : ` in lines ${startLine}-${endLine}`;
+      lineCount === 0
+        ? ""
+        : startLine === endLine
+          ? ` in line ${startLine}`
+          : ` in lines ${startLine}-${endLine}`;
     return { __proto__: null, windowStart, windowEnd, rangeLabel };
   }
 
