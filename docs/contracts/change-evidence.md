@@ -285,9 +285,17 @@ words only to select metadata checks. For worktree add, move or removal
 and HEAD updates (including cherry-pick, rebase, merge, pull, checkout,
 switch, reset and revert), omit a path only when both its raw modes and
 blob IDs match the Git transition for that checkout. Treat a newly
-registered or removed checkout as empty on its absent side. Keep residual
+registered or removed checkout as empty on its absent side. Check for
+overlapping worktree cleanup during `git branch -d`, `-D` or `--delete`
+as well. Branch deletion alone explains no file changes. Keep residual
 writes, including changes in the very same checkout and shell invocation.
 Never exclude a directory by name or suppress an entire shell script.
+
+A literal rebase subcommand still selects HEAD checks when an editor is
+set inline or the revision comes from a variable. For example, after
+`GIT_EDITOR=true git rebase "$base" && echo note > local`, keep the edit
+to `local` but omit files that exactly match the rebase. Do not guess a
+subcommand from a variable or skip unknown arguments to reach one.
 
 For standalone restores, clean and stash operations without HEAD movement,
 check the relevant index or stash instead. If metadata is unavailable or

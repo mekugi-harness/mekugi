@@ -397,8 +397,8 @@ pub(crate) fn parse_shell_lc_literal_commands(command: &[String]) -> Option<Vec<
 }
 
 /// Candidate Git arguments across compound commands and recognized wrappers.
-/// Unlike the lossy literal scanner, abandon hints on dynamic arguments:
-/// omitting a value in `git -C "$dir" commit` would hide the commit.
+/// Never skip dynamic arguments: omitting a value in `git -C "$dir" commit`
+/// would hide the commit. A known rebase needs no operands for HEAD checks.
 pub fn git_command_hints(script: &str) -> Vec<Vec<String>> {
     if !script.contains("git") {
         return Vec::new();
@@ -408,16 +408,46 @@ pub fn git_command_hints(script: &str) -> Vec<Vec<String>> {
     };
     let mut hints = Vec::new();
     for node in command_nodes(&tree).unwrap_or_default() {
-        let Some(words) = parse_plain_command_from_node(node, script) else {
+        if let Some(words) = parse_plain_command_from_node(node, script) {
+            if let Some(args) = git_args(&words) {
+                hints.push(args.to_vec());
+            }
+        } else if is_rebase_command(node, script) {
+            hints.push(vec!["rebase".to_owned()]);
+        } else {
             return Vec::new();
-        };
-        if let Some((exe, args)) = unwrap_exec_wrappers(&words).and_then(<[_]>::split_first)
-            && Path::new(exe).ends_with("git")
-        {
-            hints.push(args.to_vec());
         }
     }
     hints
+}
+
+fn git_args(words: &[String]) -> Option<&[String]> {
+    let words = unwrap_exec_wrappers(words)?;
+    let words = match words {
+        [wrapper, rest @ ..] if Path::new(wrapper).ends_with("rtk") => rest,
+        _ => words,
+    };
+    let (exe, args) = words.split_first()?;
+    Path::new(exe).ends_with("git").then_some(args)
+}
+
+fn is_rebase_command(cmd: Node<'_>, src: &str) -> bool {
+    // GIT_EDITOR=... is not argv. Quoted scalar variables occupy one
+    // argument (e.g. -C "$repo"); stop at any uncertain word boundary.
+    let mut cursor = cmd.walk();
+    let prefix: Vec<_> = cmd
+        .named_children(&mut cursor)
+        .skip_while(|node| node.kind() == "variable_assignment")
+        .map_while(|node| {
+            if node.kind() == "command_name" {
+                return parse_literal_shell_word(node.named_child(0)?, src);
+            }
+            parse_display_shell_word(node, src, || node.kind() == "string")
+        })
+        .collect();
+    git_args(&prefix)
+        .and_then(|args| crate::git_argv::scan_git_invocation(args, &[]))
+        .is_some_and(|inv| inv.command == "rebase")
 }
 
 fn command_nodes(tree: &Tree) -> Option<Vec<Node<'_>>> {
@@ -1028,6 +1058,25 @@ mod tests {
 
     fn parse_seq(src: &str) -> Option<Vec<Vec<String>>> {
         parse_shell_script_into_commands(src)
+    }
+
+    #[test]
+    fn rebase_hints_need_a_known_subcommand_but_not_literal_revisions() {
+        for script in [
+            r#"GIT_EDITOR=true git rebase --continue"#,
+            r#"git -C "$repo" rebase --onto main "$old""#,
+            "rtk git rebase $base",
+        ] {
+            assert_eq!(git_command_hints(script), [vec!["rebase"]], "{script}");
+        }
+        for script in [
+            "git -C $repo rebase main",
+            r#"git "$action" rebase main"#,
+            r#"git rebase "$base" && git "$action" -am edit"#,
+            "echo git rebase main",
+        ] {
+            assert!(git_command_hints(script).is_empty(), "{script}");
+        }
     }
 
     #[test]

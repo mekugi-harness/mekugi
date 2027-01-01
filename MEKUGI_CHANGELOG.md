@@ -246,9 +246,10 @@ git diff rust-v0.173.0 HEAD
   The retained record format is unchanged. Undo checks the recorded
   directory and checkout identities before writing to the original paths.
   Older records without checkout evidence remain readable but cannot
-  authorize writes. Verified Git transitions, such
-  as adding a linked worktree or rebasing, do not create edit receipts
-  or enter rewind. Other changes in the same command remain eligible.
+  authorize writes. Verified Git transitions, such as rebasing or removing
+  a linked worktree during branch cleanup, do not create edit receipts
+  or enter rewind. Rebase checks also recognize inline editor settings
+  and variable revisions. Other changes in the same command remain eligible.
   Comparisons skip sockets, named
   pipes and devices. Replacing a file or symlink with one of these entries
   or vice versa leaves shell evidence incomplete. Interactive user shell is
