@@ -1874,7 +1874,7 @@ test("ACP activity shows the turn's latest thought instead of a generic label", 
   };
   for (const [steps, expected, runtimeActivity, activeTurn = true] of [
     [[ask, think, run], "Tracing the roster"],
-    [[ask, think], "Waiting for 1 background task", "Waiting for 1 background task"],
+    [[ask, think], "Waiting for just test", "Waiting for just test"],
     [[ask, think, run, { ...run, status: "completed" }], "Tracing the roster"],
     [[ask, think], "Reading file", "Reading file", false],
     [[ask, run], "Run command"],
