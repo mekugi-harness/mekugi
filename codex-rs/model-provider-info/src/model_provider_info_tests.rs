@@ -28,6 +28,7 @@ fn gemini_web_cannot_fall_back_to_an_openai_endpoint() {
     for mode in [None, Some(AuthMode::Chatgpt), Some(AuthMode::ApiKey)] {
         assert!(gemini.to_api_provider(mode).is_err());
     }
+    assert_eq!(gemini.stream_max_retries(), DEFAULT_STREAM_MAX_RETRIES);
 }
 
 #[test]

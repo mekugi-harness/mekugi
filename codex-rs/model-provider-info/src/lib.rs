@@ -597,7 +597,7 @@ pub fn built_in_model_providers(
                 name: "Gemini Web".into(),
                 wire_api: WireApi::GeminiWeb,
                 request_max_retries: Some(0),
-                stream_max_retries: Some(0),
+                stream_max_retries: None,
                 ..Default::default()
             },
         ),

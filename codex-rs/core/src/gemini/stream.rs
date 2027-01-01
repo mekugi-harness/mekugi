@@ -22,6 +22,7 @@ use codex_code_mode::devbox::Responder;
 use codex_code_mode::devbox::TurnSocket;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ContentItem;
@@ -273,8 +274,13 @@ impl Transport {
                 biased;
                 () = tx.closed() => (),
                 result = stream.run(worker, socket, resumed) => if let Err(err) = result {
-                    // Retrying after a connector call would replay side effects.
-                    let _ = tx.send(Err(ApiError::InvalidRequest { message: err.to_string() })).await;
+                    let api_err = match err.details() {
+                        CodexErrorDetails::Stream(message) => ApiError::Stream(message.clone()),
+                        _ => ApiError::InvalidRequest {
+                            message: err.to_string(),
+                        },
+                    };
+                    let _ = tx.send(Err(api_err)).await;
                 }
             }
         });
@@ -401,10 +407,15 @@ impl Step {
             }
         };
         tokio::pin!(accept);
+        let mut pending_cursor: Option<String> = None;
+        let mut cursor_committed = false;
         let end_turn = loop {
             let frame = tokio::select! {
                 request = &mut accept, if ready => {
                     let (call, responder) = request?;
+                    if let Some(cursor) = pending_cursor.take() {
+                        self.persist_cursor(cursor).await?;
+                    }
                     worker.notify(json!({"tool": true})).await?;
                     self.finish_item(MessagePhase::Commentary).await?;
                     let call_id = format!("call_{}", Uuid::new_v4().simple());
@@ -421,19 +432,25 @@ impl Step {
             match frame {
                 Frame::Ready => ready = true,
                 Frame::Cursor { cursor } => {
-                    self.db
-                        .update_external_cursor(
-                            self.session.thread_id,
-                            &self.binding,
-                            Some(&cursor),
-                        )
-                        .await
-                        .map_err(state_error)?;
-                    self.binding.cursor = Some(cursor);
+                    if cursor_committed {
+                        self.persist_cursor(cursor).await?;
+                    } else {
+                        pending_cursor = Some(cursor);
+                    }
                 }
                 Frame::Thought { text } => self.delta(text, /*thought*/ true).await?,
-                Frame::Text { text } => self.delta(text, /*thought*/ false).await?,
+                Frame::Text { text } => {
+                    cursor_committed = true;
+                    if let Some(cursor) = pending_cursor.take() {
+                        self.persist_cursor(cursor).await?;
+                    }
+                    self.delta(text, /*thought*/ false).await?;
+                }
                 Frame::Revision { previous, text } => {
+                    cursor_committed = true;
+                    if let Some(cursor) = pending_cursor.take() {
+                        self.persist_cursor(cursor).await?;
+                    }
                     if let Some(ResponseItem::Message { content, .. }) = &mut self.active
                         && let Some(ContentItem::OutputText { text: current, .. }) =
                             content.first_mut()
@@ -452,10 +469,17 @@ impl Step {
                         .await
                 }
                 Frame::Confirm { title, options } => {
+                    cursor_committed = true;
+                    if let Some(cursor) = pending_cursor.take() {
+                        self.persist_cursor(cursor).await?;
+                    }
                     let choice = self.confirm(title, options).await;
                     worker.notify(json!({"choice": choice})).await?;
                 }
                 Frame::Done => {
+                    if let Some(cursor) = pending_cursor.take() {
+                        self.persist_cursor(cursor).await?;
+                    }
                     self.finish_item(MessagePhase::FinalAnswer).await?;
                     break true;
                 }
@@ -469,6 +493,15 @@ impl Step {
             end_turn: Some(end_turn),
         })
         .await
+    }
+
+    async fn persist_cursor(&mut self, cursor: String) -> Result<()> {
+        self.db
+            .update_external_cursor(self.session.thread_id, &self.binding, Some(&cursor))
+            .await
+            .map_err(state_error)?;
+        self.binding.cursor = Some(cursor);
+        Ok(())
     }
 
     async fn delta(&mut self, delta: String, thought: bool) -> Result<()> {

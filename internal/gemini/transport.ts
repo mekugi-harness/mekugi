@@ -1,6 +1,7 @@
 import type { ResponseItem } from "../../codex-rs/app-server-protocol/schema/typescript/ResponseItem";
 import {
   AUTO_CONTINUE_PROMPT,
+  GeminiUpstreamError,
   GeminiWebClient,
   isAutoContinueTailPrefix,
   stripAutoContinueMarker,
@@ -66,6 +67,15 @@ async function encode(client: GeminiWebClient, request: StreamRequest, signal: A
     }
   }
   for (const [name, url] of request.files) await upload(url, name);
+  // A native retry after mid-turn tool calls or auto-continue only carries the
+  // fresh Devbox receipt because prior items are already sampled.
+  if (
+    request.cursor &&
+    attachments.length === 0 &&
+    text.every((part) => DEVBOX_CONTEXT_RE.test(part))
+  ) {
+    text.push(AUTO_CONTINUE_PROMPT);
+  }
   return { prompt: text.join("\n\n"), attachments };
 }
 
@@ -139,6 +149,7 @@ export async function stream(
   const continuePrompt = autoContinuePrompt(request.input);
   let cursor = request.cursor;
   let continues = 0;
+  const maxContinues = request.mode === "chat" ? 10 : 3;
   let confirmations = 0;
   let emitted = false;
   for (;;) {
@@ -192,7 +203,7 @@ export async function stream(
       }
     }
     signal.throwIfAborted();
-    if (!finished) throw new Error("Gemini Web stream ended early.");
+    if (!finished) throw new GeminiUpstreamError("Gemini Web stream ended early.");
     const tail = usedTools ? stripAutoContinueMarker(answer) : { text: answer, continued: false };
     publish(tail.text, true);
     attachments = [];
@@ -207,7 +218,7 @@ export async function stream(
       const selected = choice ? options[choice - 1] : options.find((o) => o.kind === "reject_once");
       if (!selected) throw new Error("Gemini action was not confirmed.");
       prompt = selected.replyText;
-    } else if (tail.continued && continues++ < 3) {
+    } else if (tail.continued && continues++ < maxContinues) {
       prompt = continuePrompt;
     } else {
       send({ type: "done" });

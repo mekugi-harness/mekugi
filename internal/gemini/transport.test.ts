@@ -6,7 +6,7 @@ import { accountClient, catalog, ensureDevboxPermissions, syncAccounts } from ".
 import { MultiAccountCookieStore } from "./gemini-cookies";
 import { record } from "./gemini-speech";
 import {
-  AUTO_CONTINUE_MARKER, decodeProcessSessionFrame, parseProtoFields,
+  AUTO_CONTINUE_MARKER, GeminiUpstreamError, decodeProcessSessionFrame, parseProtoFields,
 } from "./gemini-web";
 import { resolveDevboxMcp } from "./devbox-mcp";
 import { stream, type Frame, type StreamRequest } from "./transport";
@@ -650,11 +650,21 @@ try {
   frames.length = 0;
   await run();
   assert.equal(visible(), "OK");
-  for (const response of [[tool, wrong], [wrong], [expected, psFrameThought, lowerHash]]) {
-    ps.replies.push(response);
+  for (const [response, acceptedTool, retryable] of [
+    [[tool, wrong], false, false],
+    [[wrong], true, false],
+    [[wrong], false, true],
+    [[expected, psFrameThought, lowerHash], false, true],
+  ] as const) {
+    ps.replies.push([...response]);
     const count = ps.terminates;
     frames.length = 0;
-    await assert.rejects(run(request, response.length === 1), /substituted/);
+    await assert.rejects(
+      run(request, acceptedTool),
+      (err: unknown) => err instanceof Error
+        && /substituted/.test(err.message)
+        && (err instanceof GeminiUpstreamError) === retryable,
+    );
     assert.equal(ps.terminates, count + 1);
     assert.equal(ps.disconnects, ps.terminates);
     assert(!frames.some((frame) => frame.type === "done"));
@@ -1020,6 +1030,63 @@ try {
     } finally {
       ps.pollHook = undefined;
     }
+  }
+
+  // Upstream rejection after a thought or tool call throws retryable GeminiUpstreamError
+  // without publishing the rejection text as an answer.
+  {
+    frames.length = 0;
+    ps.replies.push([
+      psFrameThought,
+      answer("I'm having a hard time fulfilling your request. Can I help you with something else instead?"),
+    ]);
+    const runFresh = (req: StreamRequest = request) =>
+      stream(client, req, AbortSignal.timeout(5000), send, async () => null, () => false);
+    await assert.rejects(
+      runFresh(),
+      (err: unknown) => err instanceof GeminiUpstreamError && err.retryable === true && /rejected/i.test(err.message),
+    );
+    assert.equal(visible(), "");
+
+    frames.length = 0;
+    ps.replies.push([
+      psFrameThought,
+      tool,
+      answer("I seem to be encountering an error. Can I try something else for you?"),
+    ]);
+    await assert.rejects(
+      runFresh(),
+      (err: unknown) => err instanceof GeminiUpstreamError && err.retryable === true && /rejected/i.test(err.message),
+    );
+    assert.equal(visible(), "");
+
+    // Native retry after prior tool calls sends only devbox context with an existing cursor;
+    // transport appends Continue. so Gemini resumes cleanly.
+    frames.length = 0;
+    ps.replies.push([psFrameThought, answer("Resumed")]);
+    await runFresh({
+      ...request,
+      cursor: JSON.stringify({ cid: "c_ps00000000000001", rid: "r_ps00000000000001", rcid: "rc_ps00000000000001", token: "tok", turns: 1, modelMode: 3 }),
+      input: [{
+        type: "message",
+        role: "user",
+        content: [{
+          type: "input_text",
+          text: '<codex_internal_context source="devbox">\nStart every Mekugi Devbox exec this turn with:\n// @exec: {"receipt":"cafebabe"}\nFor wait pass ticket "cafebabe".\n</codex_internal_context>',
+        }],
+      }],
+    });
+    assert.equal(visible(), "Resumed");
+    assert.ok(ps.text(-1).endsWith("\n\nContinue."), "expected Continue. on devbox-only retry");
+
+    // Chat mode allows more than 3 auto-continues (up to 10) for lower per-turn tool budgets.
+    frames.length = 0;
+    for (let i = 0; i < 5; i++) {
+      ps.replies.push([psFrameThought, tool, answer(AUTO_CONTINUE_MARKER)]);
+    }
+    ps.replies.push([psFrameThought, answer("Done after 5 continues")]);
+    await runFresh({ ...request, mode: "chat" });
+    assert.equal(visible(), "Done after 5 continues");
   }
 
   console.log("PASS: catalog, Task uploads, summaries, confirmations, continuation, cancellation, quota, speech, watchdog");

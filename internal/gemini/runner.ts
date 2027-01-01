@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { accountClient, catalog, cookieStore, ensureDevboxPermissions, syncAccounts, type SyncOptions } from "./accounts";
 import { record } from "./gemini-speech";
+import { GeminiUpstreamError } from "./gemini-web";
 import { stream, type StreamRequest } from "./transport";
 
 type Request =
@@ -85,6 +86,7 @@ if (import.meta.main) {
   } catch (error) {
     process.stdout.write(JSON.stringify({
       error: error instanceof Error ? error.message : "Gemini Web failed.",
+      ...(error instanceof GeminiUpstreamError ? { retryable: true } : {}),
     }) + "\n");
   }
 }
