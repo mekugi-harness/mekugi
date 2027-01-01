@@ -20,7 +20,12 @@ pub use codex_tools::code_mode_mcp_contract::wait_tool_spec;
 /// The static bridge advertises native defaults. Each active turn applies
 /// its own policy to the same handlers and publishes its effective catalog.
 pub fn native_shell_tool_specs() -> [ToolSpec; 2] {
-    shell_specs(ExecCommandHandler::default()).map(|(spec, _)| spec)
+    native_shell_tool_specs_with_guidance("")
+}
+
+pub fn native_shell_tool_specs_with_guidance(helper_guidance: &str) -> [ToolSpec; 2] {
+    shell_specs(ExecCommandHandler::default().with_helper_guidance(helper_guidance.to_owned()))
+        .map(|(spec, _)| spec)
 }
 
 pub fn mcp_shell_tool_specs(helper_guidance: &str) -> [(ToolSpec, bool); 2] {

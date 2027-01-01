@@ -2780,6 +2780,9 @@ impl ModelClientSession {
                 })?;
                 let request_started = Instant::now();
                 let mut input = prompt.input.iter().collect::<Vec<_>>();
+                let first_request = transport
+                    .first_request_guidance()
+                    .map(|text| ContextualUserFragment::into(BaseInstructionsFragment(text)));
                 let guidance = self
                     .client
                     .reply_guidance(
@@ -2789,9 +2792,14 @@ impl ModelClientSession {
                     )
                     .filter(|_| !transport.is_suspended())
                     .map(reply_instruction);
-                if let Some(item) = &guidance {
-                    input.insert(0, item);
+                let mut prefix = Vec::with_capacity(2);
+                if let Some(item) = &first_request {
+                    prefix.push(item);
                 }
+                if let Some(item) = &guidance {
+                    prefix.push(item);
+                }
+                input.splice(0..0, prefix);
                 let stream = transport.open(input, &model_info.slug).await?;
                 Ok(OpenedModelResponse {
                     stream,

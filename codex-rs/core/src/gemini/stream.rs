@@ -282,6 +282,42 @@ impl Transport {
             .is_some()
     }
 
+    pub(crate) fn first_request_guidance(&self) -> Option<String> {
+        if self.is_suspended() || !self.binding.workspace_context || self.binding.cursor.is_some() {
+            return None;
+        }
+        let mut helper_guidance = self
+            .turn
+            .initial_environments
+            .primary()
+            .filter(|environment| !environment.environment().is_remote())
+            .and_then(|environment| {
+                crate::exec_env::create_env(
+                    environment.shell_environment_policy(),
+                    /*thread_id*/ None,
+                )
+                .remove("PATH")
+            })
+            .map_or_else(String::new, |path| {
+                crate::mekugi_guidance::shell_guidance(path.as_ref())
+            });
+        if self
+            .turn
+            .initial_environments
+            .primary()
+            .is_some_and(|environment| {
+                crate::shell_guard::active(&self.turn, environment.environment().is_remote())
+            })
+        {
+            helper_guidance.push_str(
+                "\n\nUse `sudo` without `-n` or `--non-interactive` when authentication may be needed.",
+            );
+        }
+        Some(super::guidance::render_first_request_guidance(
+            &helper_guidance,
+        ))
+    }
+
     /// Capture the native result before the detached prompt can replace
     /// repeated output with a reference to an earlier item.
     pub(crate) fn capture_result(&self, item: &ResponseItem) {

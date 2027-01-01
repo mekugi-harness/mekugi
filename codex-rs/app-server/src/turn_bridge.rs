@@ -95,6 +95,10 @@ fn private_address(ip: IpAddr) -> bool {
 
 /// Run only the private bridge, not an app-server RPC or MCP listener.
 #[tracing::instrument(skip_all)]
+pub fn devbox_tool_specs() -> serde_json::Value {
+    tools::specs()
+}
+
 pub async fn run_turn_bridge(listen: SocketAddr) -> anyhow::Result<()> {
     ensure!(
         private_address(listen.ip()),

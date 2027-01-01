@@ -168,6 +168,7 @@ pub use crate::transport::protected_socket_path;
 pub use crate::transport::take_remote_control_disabled_env;
 pub use crate::transport::verified_local_daemon_socket;
 #[cfg(unix)]
+pub use crate::turn_bridge::devbox_tool_specs;
 pub use crate::turn_bridge::run_turn_bridge;
 
 const LOG_FORMAT_ENV_VAR: &str = "LOG_FORMAT";

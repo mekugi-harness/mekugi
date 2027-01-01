@@ -27,21 +27,14 @@ fn render_agent(template: &str) -> String {
         .map(|(_, doc)| format!("- {doc}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let (base, output) = STRIPPED_BASE_INSTRUCTIONS
-        .split_once("# Output\n")
-        .expect("shared output guidance");
-    let interaction = base
-        .lines()
-        .find(|line| line.starts_with("- Use `send_message_to_user_async`"))
-        .expect("shared mid-turn guidance");
+    let base_instructions = STRIPPED_BASE_INSTRUCTIONS.trim();
     let mut rendered = String::new();
     for line in template.lines() {
         let section = match line {
-            "{{ interaction }}" => interaction,
+            "{{ base_instructions }}" => base_instructions,
             "{{ mcp_tools }}" => &mcp_tools,
             "{{ code_mode }}" => &acp_exec_description(&nested),
             "{{ shell_helpers }}" => &helpers,
-            "{{ output }}" => output.trim(),
             "{{ follow_up_actions }}" => codex_core::FOLLOW_UP_ACTIONS,
             "{{ environment_context }}" => line,
             _ if line.starts_with("{{") => panic!("unknown agy template slot {line}"),
@@ -72,4 +65,17 @@ fn agy_agent_matches_mcp_catalog() {
         expected,
         "run just write-agy-agent"
     );
+}
+
+#[test]
+fn agy_first_request_guidance_snapshot() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/acpbridge");
+    let template = std::fs::read_to_string(dir.join("agy_agent.md.tmpl")).unwrap();
+    let rendered = render_agent(&template);
+    let (mcp_tools, _) = agy_code_mode_mcp_catalog();
+    let snapshot = format!(
+        "# agy_agent.md\n{rendered}\n# mcp_tools\n{}",
+        serde_json::to_string_pretty(&mcp_tools).unwrap()
+    );
+    insta::assert_snapshot!("agy_first_request_guidance", snapshot);
 }

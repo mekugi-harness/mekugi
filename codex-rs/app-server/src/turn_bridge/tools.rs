@@ -3,15 +3,14 @@
 
 use codex_code_mode::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
 use codex_code_mode::PUBLIC_TOOL_NAME;
-use codex_code_mode::ToolCatalogFormat;
 use codex_code_mode::WAIT_TOOL_NAME;
 use codex_code_mode::devbox::Call;
 use codex_code_mode::devbox::Request;
 use codex_code_mode::parse_exec_source_with_receipt;
-use codex_core::code_mode_mcp_contract::native_shell_tool_specs;
-use codex_tools::ToolSpec;
+use codex_core::gemini::DEVBOX_EXEC_MCP_DESCRIPTION;
+use codex_core::gemini::DEVBOX_MAX_YIELD_MS;
+use codex_core::gemini::DEVBOX_WAIT_MCP_DESCRIPTION;
 use codex_tools::code_mode_mcp_contract as contract;
-use codex_tools::collect_code_mode_tool_definitions;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -20,8 +19,6 @@ use uuid::Uuid;
 
 use super::Bridge;
 
-// Leave room for dispatch, model sampling, serialization and the tailnet.
-const MAX_YIELD_MS: u64 = 20_000;
 const INVALID_TICKET: &str = "Requires a live Mekugi turn with workspace context enabled.";
 
 #[derive(Deserialize, JsonSchema)]
@@ -84,8 +81,8 @@ pub(super) fn parse(
                 source
                     .yield_time_ms
                     .or(args.yield_time_ms)
-                    .unwrap_or(MAX_YIELD_MS)
-                    .min(MAX_YIELD_MS),
+                    .unwrap_or(DEVBOX_MAX_YIELD_MS)
+                    .min(DEVBOX_MAX_YIELD_MS),
             );
             source.max_output_tokens =
                 Some(budget(source.max_output_tokens.or(args.max_output_tokens))?);
@@ -108,7 +105,10 @@ pub(super) fn parse(
                 Call::Wait {
                     request,
                     cell_id,
-                    yield_time_ms: args.yield_time_ms.unwrap_or(MAX_YIELD_MS).min(MAX_YIELD_MS),
+                    yield_time_ms: args
+                        .yield_time_ms
+                        .unwrap_or(DEVBOX_MAX_YIELD_MS)
+                        .min(DEVBOX_MAX_YIELD_MS),
                     max_tokens: Some(budget(args.max_output_tokens)?),
                     terminate: args.terminate,
                 },
@@ -118,43 +118,20 @@ pub(super) fn parse(
     }
 }
 
-pub(super) const GEMINI_EXEC_GUIDANCE: &str = r#"Gemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed.
-Read and follow applicable instructions and the guides they reference before acting.
-Use `await tools.send_message_to_user_async("…")` to speak mid-turn. If the user asks a question or redirects you, answer or acknowledge the change immediately before continuing. For substantial work, say what you're checking early and report meaningful findings, changes of plan or blockers.
-Use `tools.request_user_input_async` only when you need the user's input.
-Before finishing, ask yourself: if the user said "keep going", what in-scope work or verification remains? Do it now. Wait for checks, inspect results, fix failures within scope and recheck. Report anything you couldn't verify.
-If authorized work remains unfinished when stopping (not waiting on the user), end with [mekugi:continue] on its own line to continue."#;
-
 pub(super) fn specs() -> Value {
-    // A static connection must not reveal per-project MCP configuration.
-    // The native turn supplies its effective catalog lazily via ALL_TOOLS.
-    let [exec_command, wait_for] = native_shell_tool_specs();
-    let nested = [
-        exec_command,
-        wait_for,
-        contract::default_request_user_input_async_tool_spec(),
-        contract::send_message_to_user_async_tool_spec(),
-        contract::title_tool_spec(),
-    ];
-    let definitions =
-        collect_code_mode_tool_definitions(&nested, None, ToolCatalogFormat::Structured);
-    let exec = contract::build_mcp_exec_tool_description(&definitions, MAX_YIELD_MS);
-    let ToolSpec::Function(wait) = contract::wait_tool_spec() else {
-        unreachable!()
-    };
-    let wait_schema = contract::schema::<Wait>();
+    // Keep MCP tool descriptions thin: external clients defer MCP declarations,
+    // so Code Mode instructions, nested tool signatures, and shell helpers are
+    // delivered in the first request instead.
     json!({"tools":[
         {
             "name": PUBLIC_TOOL_NAME,
-            "description": format!(
-                "Run shell commands, edit files, inspect git repos, build, test and deploy in the active Mekugi turn.\n{exec}\n{GEMINI_EXEC_GUIDANCE}"
-            ),
+            "description": DEVBOX_EXEC_MCP_DESCRIPTION,
             "inputSchema": contract::schema::<Exec>(),
         },
         {
             "name": WAIT_TOOL_NAME,
-            "description": format!("Resume a shell, build, test or other running JavaScript cell.\n{}", wait.description),
-            "inputSchema": wait_schema,
+            "description": DEVBOX_WAIT_MCP_DESCRIPTION,
+            "inputSchema": contract::schema::<Wait>(),
         },
     ]})
 }

@@ -1,6 +1,7 @@
 //! Gemini Web adapts the native provider input and response stream. Session,
 //! history, hooks, tool execution and all presentation stay with their owners.
 mod adapter;
+mod guidance;
 mod stream;
 
 use crate::config::Config;
@@ -22,6 +23,11 @@ use codex_protocol::openai_models::ToolMode;
 use codex_state::ExternalBackend;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::ThreadStore;
+pub use guidance::DEVBOX_EXEC_MCP_DESCRIPTION;
+pub use guidance::DEVBOX_MAX_YIELD_MS;
+pub use guidance::DEVBOX_WAIT_MCP_DESCRIPTION;
+pub use guidance::GEMINI_EXEC_GUIDANCE;
+pub use guidance::render_first_request_guidance;
 use serde::Deserialize;
 use serde_json::json;
 pub(crate) use stream::Transport;
