@@ -22,13 +22,28 @@ export type SyncOptions = {
   accountId?: string;
 };
 
-async function requireDevbox(client: GeminiWebClient) {
-  if (!resolveDevboxMcp(await client.listMcpServers(), {
+function devboxMatchOptions() {
+  return {
     mcpId: process.env.GEMINI_DEVBOX_MCP_ID,
     mcpName: process.env.GEMINI_DEVBOX_MCP_NAME,
-  })) {
+  };
+}
+
+export async function ensureDevboxPermissions(
+  client: GeminiWebClient,
+  signal?: AbortSignal,
+): Promise<number> {
+  const devbox = resolveDevboxMcp(await client.listMcpServers(signal), devboxMatchOptions());
+  if (!devbox) return 0;
+  return client.allowCustomMcpPermissions(devbox.id, signal).catch(() => 0);
+}
+
+async function requireDevbox(client: GeminiWebClient) {
+  const devbox = resolveDevboxMcp(await client.listMcpServers(), devboxMatchOptions());
+  if (!devbox) {
     throw new Error("Connect Mekugi Devbox in Gemini Web settings first.");
   }
+  await client.allowCustomMcpPermissions(devbox.id).catch(() => 0);
 }
 
 // Only the connector writes the cookie file. A running turn or recording

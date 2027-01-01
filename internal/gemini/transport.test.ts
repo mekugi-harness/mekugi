@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accountClient, catalog, syncAccounts } from "./accounts";
+import { accountClient, catalog, ensureDevboxPermissions, syncAccounts } from "./accounts";
 import { MultiAccountCookieStore } from "./gemini-cookies";
 import { record } from "./gemini-speech";
 import {
@@ -268,6 +268,9 @@ let modes = [1, 3];
 let connected = false;
 let missingDevbox = -1;
 let speechCount = 0;
+let devboxPermState = ["STATE_ALWAYS_ASK", "STATE_ALWAYS_ASK", "STATE_ALWAYS_ASK"];
+let devboxPermWrites = 0;
+let failDevboxPerms = false;
 const audio = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
 const utterances = ["First.", "Second.", "Partial."];
 const server = Bun.serve({
@@ -311,12 +314,41 @@ const server = Bun.serve({
         return new Response(batchRpcBody(rpc, [connected && slot !== missingDevbox ? [["box", null, "Mekugi Devbox"]] : []]));
       }
     }
-    if (url.pathname.endsWith("/executeQuery") && !ps.quota) {
-      const [five, weekly] = quota[slot]!;
-      return Response.json({ getUsageInfo: { pools: [
-        { poolType: "GXU_FIVE_HOURLY", percentageUsed: five },
-        { poolType: "GXU_WEEKLY", percentageUsed: weekly },
-      ] } });
+    if (url.pathname.endsWith("/executeQuery")) {
+      if (req.method === "POST") {
+        if (failDevboxPerms) return new Response("bad request", { status: 400 });
+        assert.equal(req.headers.get("x-framework-xsrf-token"), "xsrf123");
+        devboxPermWrites++;
+        devboxPermState[slot] = "STATE_ALWAYS_ALLOW";
+        return Response.json([{ data: { batchWriteToolPermissions: { permissions: [] } } }]);
+      }
+      if (url.searchParams.get("query_signature") === "2/53cVIMkyGYM8hiccnWyzGRQM3wTlOqB7ovrKWGSB/Rg=") {
+        if (failDevboxPerms) return new Response("bad request", { status: 400 });
+        return Response.json([{
+          data: {
+            viewer: {
+              rpcs: {
+                getCustomMcpServer: {
+                  clientPermissions: [{
+                    state: devboxPermState[slot],
+                    permissionId: {
+                      functionCallId: { agent: "custom_mcp__box", functionName: "exec" },
+                      attributes: [{ key: "operation_schema_hash", value: "hash-exec" }],
+                    },
+                  }],
+                },
+              },
+            },
+          },
+        }]);
+      }
+      if (!ps.quota) {
+        const [five, weekly] = quota[slot]!;
+        return Response.json({ getUsageInfo: { pools: [
+          { poolType: "GXU_FIVE_HOURLY", percentageUsed: five },
+          { poolType: "GXU_WEEKLY", percentageUsed: weekly },
+        ] } });
+      }
     }
     if (url.pathname === "/speech") {
       assert.equal(req.headers.get("x-goog-authuser"), "2");
@@ -366,8 +398,21 @@ try {
   assert.equal(one.accounts.length, 3);
   assert.deepEqual(one.synced, [slots[0]]);
   missingDevbox = -1;
+  assert.equal(devboxPermWrites, 3);
+  assert.deepEqual(devboxPermState, ["STATE_ALWAYS_ALLOW", "STATE_ALWAYS_ALLOW", "STATE_ALWAYS_ALLOW"]);
+  // Simulate schema hash rotation resetting slot 2 to STATE_ALWAYS_ASK
+  devboxPermState[2] = "STATE_ALWAYS_ASK";
   const initial = await catalog(store, null, endpoints);
   assert.equal(initial.gemini.selectedId, slots[2]);
+  assert.equal(devboxPermWrites, 4);
+  assert.equal(devboxPermState[2], "STATE_ALWAYS_ALLOW");
+  // Best-effort: GraphQL permission failure does not break sync/catalog or ensureDevboxPermissions
+  devboxPermState[2] = "STATE_ALWAYS_ASK";
+  failDevboxPerms = true;
+  assert.equal(await ensureDevboxPermissions(await accountClient(store, slots[2], endpoints)), 0);
+  failDevboxPerms = false;
+  assert.equal(await ensureDevboxPermissions(await accountClient(store, slots[2], endpoints)), 1);
+  assert.equal(devboxPermState[2], "STATE_ALWAYS_ALLOW");
   assert.deepEqual(initial.gemini.accounts.map((row) => row.id), [slots[2], slots[0], slots[1]]);
   assert.deepEqual(initial.models.map((row) => row.mode), modes);
   quota = [[0.60, 0], [0.01, 1], [0.80, 0.05]];

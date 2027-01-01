@@ -61,6 +61,9 @@ export const AUTO_CONTINUE_PROMPT = "Continue.";
 const CLIENT_FEATURES = [4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52];
 const HOST_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const GRAPHQL_USAGE_LIMITS_SIGNATURE = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=";
+const GRAPHQL_CUSTOM_MCP_SERVER_SIGNATURE = "2/53cVIMkyGYM8hiccnWyzGRQM3wTlOqB7ovrKWGSB/Rg=";
+const GRAPHQL_BATCH_WRITE_TOOL_PERMISSIONS_SIGNATURE = "2/RLmbDwSNpUVydSvXzn30koh4GvSGTDhL4AqcgKZw74w=";
+const TOOL_PERMISSION_ALWAYS_ALLOW = "STATE_ALWAYS_ALLOW";
 
 export type GeminiUsageWindow = {
   usedPercent: number;
@@ -91,6 +94,19 @@ export type GeminiMention = {
   description?: string;
   category: string;
   iconUrl?: string;
+};
+
+export type GeminiToolPermissionId = {
+  functionCallId: {
+    agent: string;
+    functionName: string;
+  };
+  attributes?: Array<{ key: string; value: string }>;
+};
+
+export type GeminiToolPermission = {
+  state: string;
+  permissionId: GeminiToolPermissionId;
 };
 
 export class GeminiAuthError extends Error {
@@ -147,6 +163,50 @@ export class GeminiRpcError extends Error {
 function safeHttpsUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || !URL.canParse(value)) return;
   return new URL(value).protocol === "https:" ? value : undefined;
+}
+
+export function parseCustomMcpPermissions(raw: unknown): GeminiToolPermission[] {
+  const root = Array.isArray(raw) ? raw[0] : raw;
+  const items = (root as {
+    data?: { viewer?: { rpcs?: { getCustomMcpServer?: { clientPermissions?: unknown } } } };
+  } | null)?.data?.viewer?.rpcs?.getCustomMcpServer?.clientPermissions;
+  if (!Array.isArray(items)) return [];
+  const out: GeminiToolPermission[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as {
+      state?: unknown;
+      permissionId?: {
+        functionCallId?: { agent?: unknown; functionName?: unknown };
+        attributes?: unknown;
+      };
+    };
+    const state = typeof row.state === "string" ? row.state : "";
+    const agent = typeof row.permissionId?.functionCallId?.agent === "string"
+      ? row.permissionId.functionCallId.agent
+      : "";
+    const functionName = typeof row.permissionId?.functionCallId?.functionName === "string"
+      ? row.permissionId.functionCallId.functionName
+      : "";
+    if (!state || !agent || !functionName) continue;
+    const attributes = Array.isArray(row.permissionId?.attributes)
+      ? row.permissionId.attributes.flatMap((attr) =>
+          attr && typeof attr === "object"
+            && typeof (attr as { key?: unknown }).key === "string"
+            && typeof (attr as { value?: unknown }).value === "string"
+            ? [{ key: (attr as { key: string }).key, value: (attr as { value: string }).value }]
+            : [],
+        )
+      : [];
+    out.push({
+      state,
+      permissionId: {
+        functionCallId: { agent, functionName },
+        attributes,
+      },
+    });
+  }
+  return out;
 }
 
 export function parseCustomMcpServers(payload: unknown): GeminiMention[] {
@@ -1040,11 +1100,86 @@ export class GeminiWebClient {
     return this.bootstrap;
   }
 
-  async listMcpServers(): Promise<GeminiMention[]> {
-    const bootstrap = this.bootstrap ?? (await this.init());
+  async listMcpServers(signal?: AbortSignal): Promise<GeminiMention[]> {
+    const bootstrap = this.bootstrap ?? (await this.init(true, signal));
     return parseCustomMcpServers(
-      await this.batchExecute(bootstrap, "SFvMZb", "[]", bootstrap.language || "en-US"),
+      await this.batchExecute(bootstrap, "SFvMZb", "[]", bootstrap.language || "en-US", true, signal),
     );
+  }
+
+  async getCustomMcpPermissions(
+    serverId: string,
+    signal?: AbortSignal,
+  ): Promise<GeminiToolPermission[]> {
+    const cleanId = serverId.trim().replace(/^custom_mcp__/, "");
+    if (!cleanId) return [];
+    if (!this.bootstrap) {
+      await this.init(true, signal);
+    }
+    const query = new URLSearchParams({
+      query_signature: GRAPHQL_CUSTOM_MCP_SERVER_SIGNATURE,
+      variables: JSON.stringify({ serverId: cleanId, includePermissions: true }),
+    });
+    const url = `${this.pageUrl("/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery")}?${query}`;
+    const resp = await this.fetchWithCookies(url, {
+      method: "GET",
+      signal,
+      headers: {
+        accept: "application/json",
+        referer: this.pageUrl(`/customize/connectors/${cleanId}`),
+      },
+    });
+    if (!resp.ok) {
+      throw new Error(`Gemini Web custom MCP permission query failed (HTTP ${resp.status}).`);
+    }
+    const raw = await resp.json().catch(() => null);
+    return parseCustomMcpPermissions(raw);
+  }
+
+  async allowCustomMcpPermissions(
+    serverId: string,
+    signal?: AbortSignal,
+  ): Promise<number> {
+    const cleanId = serverId.trim().replace(/^custom_mcp__/, "");
+    if (!cleanId) return 0;
+    const bootstrap = this.bootstrap ?? (await this.init(true, signal));
+    const permissions = await this.getCustomMcpPermissions(cleanId, signal);
+    const pending = permissions.filter((perm) => perm.state !== TOOL_PERMISSION_ALWAYS_ALLOW);
+    if (!pending.length) return 0;
+    const url = this.pageUrl("/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery");
+    const resp = await this.fetchWithCookies(url, {
+      method: "POST",
+      signal,
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        origin: this.endpoints.geminiOrigin,
+        referer: this.pageUrl(`/customize/connectors/${cleanId}`),
+        "x-same-domain": "1",
+        "x-framework-xsrf-token": bootstrap.snlM0e,
+      },
+      body: JSON.stringify({
+        querySignature: GRAPHQL_BATCH_WRITE_TOOL_PERMISSIONS_SIGNATURE,
+        variables: {
+          request: {
+            writes: pending.map(({ permissionId }) => ({
+              permissionId,
+              newState: TOOL_PERMISSION_ALWAYS_ALLOW,
+            })),
+          },
+        },
+      }),
+    });
+    if (!resp.ok) {
+      throw new Error(`Gemini Web batchWriteToolPermissions failed (HTTP ${resp.status}).`);
+    }
+    const raw = await resp.json().catch(() => null);
+    const root = Array.isArray(raw) ? raw[0] : raw;
+    const errors = (root as { errors?: unknown[] } | null)?.errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      throw new Error("Gemini Web batchWriteToolPermissions returned GraphQL errors.");
+    }
+    return pending.length;
   }
 
   async getUsageLimits(signal?: AbortSignal): Promise<GeminiUsageLimits | null> {

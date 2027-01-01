@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { accountClient, catalog, cookieStore, syncAccounts, type SyncOptions } from "./accounts";
+import { accountClient, catalog, cookieStore, ensureDevboxPermissions, syncAccounts, type SyncOptions } from "./accounts";
 import { record } from "./gemini-speech";
 import { stream, type StreamRequest } from "./transport";
 
@@ -56,6 +56,7 @@ async function run() {
           }
         });
         const client = await accountClient(store, req.accountId);
+        await ensureDevboxPermissions(client, abort.signal).catch(() => 0);
         return await stream(client, req, abort.signal, send, (question) => {
           abort.signal.throwIfAborted();
           return new Promise((resolve) => {

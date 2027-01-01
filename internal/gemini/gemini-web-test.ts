@@ -17,6 +17,7 @@ import {
   GeminiAuthError,
   GeminiWebClient,
   parseBootstrapHtml,
+  parseCustomMcpPermissions,
   parseCustomMcpServers,
   parseUsageLimitsPayload,
 } from "./gemini-web";
@@ -87,6 +88,12 @@ import {
 let lastRotateBody = "";
 let savedCookieUpdates = 0;
 let mentionAuthExpired = false;
+let permissionWriteBodies: Array<{ xsrf: string | null; body: unknown }> = [];
+let mcpPermissionStates: Record<string, string> = {
+  exec: "STATE_ALWAYS_ASK",
+  wait: "STATE_ALWAYS_ALLOW",
+  schedule_wakeup: "STATE_ALWAYS_ASK",
+};
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -119,6 +126,59 @@ const server = Bun.serve({
       cat[17] = [19];
       const frame = JSON.stringify([["wrb.fr", "otAQ7b", JSON.stringify(cat)]]);
       return new Response(")]}'\n\n" + frame + "\n");
+    }
+    if (url.pathname === "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery") {
+      if (req.method === "GET") {
+        assert.equal(url.searchParams.get("query_signature"), "2/53cVIMkyGYM8hiccnWyzGRQM3wTlOqB7ovrKWGSB/Rg=");
+        const vars = JSON.parse(url.searchParams.get("variables") ?? "{}");
+        assert.equal(vars.serverId, "mcp-1");
+        assert.equal(vars.includePermissions, true);
+        return Response.json([{
+          data: {
+            viewer: {
+              rpcs: {
+                getCustomMcpServer: {
+                  clientPermissions: [
+                    {
+                      state: mcpPermissionStates.exec,
+                      permissionId: {
+                        functionCallId: { agent: "custom_mcp__mcp-1", functionName: "exec" },
+                        attributes: [{ key: "operation_schema_hash", value: "hash-exec" }],
+                      },
+                    },
+                    {
+                      state: mcpPermissionStates.wait,
+                      permissionId: {
+                        functionCallId: { agent: "custom_mcp__mcp-1", functionName: "wait" },
+                        attributes: [{ key: "operation_schema_hash", value: "hash-wait" }],
+                      },
+                    },
+                    {
+                      state: mcpPermissionStates.schedule_wakeup,
+                      permissionId: {
+                        functionCallId: { agent: "custom_mcp__mcp-1", functionName: "schedule_wakeup" },
+                        attributes: [{ key: "operation_schema_hash", value: "hash-wakeup" }],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }]);
+      }
+      if (req.method === "POST") {
+        const body = await req.json() as {
+          querySignature?: string;
+          variables?: { request?: { writes?: Array<{ permissionId?: { functionCallId?: { functionName?: string } }; newState?: string }> } };
+        };
+        permissionWriteBodies.push({ xsrf: req.headers.get("x-framework-xsrf-token"), body });
+        for (const write of body.variables?.request?.writes ?? []) {
+          const fn = write.permissionId?.functionCallId?.functionName;
+          if (fn && write.newState) mcpPermissionStates[fn] = write.newState;
+        }
+        return Response.json([{ data: { batchWriteToolPermissions: { permissions: [] } } }]);
+      }
     }
     if (url.pathname === "/RotateCookiesPage") {
       return new Response("<script>init('12345', 658, 0, 0, 600)</script>");
@@ -188,6 +248,46 @@ try {
 
   const servers = await client.listMcpServers();
   assert.deepEqual(servers.map((server) => server.name), ["Mekugi Devbox"]);
+
+  assert.deepEqual(parseCustomMcpPermissions(null), []);
+  const perms = await client.getCustomMcpPermissions("custom_mcp__mcp-1");
+  assert.equal(perms.length, 3);
+  assert.deepEqual(perms.map((p) => [p.permissionId.functionCallId.functionName, p.state]), [
+    ["exec", "STATE_ALWAYS_ASK"],
+    ["wait", "STATE_ALWAYS_ALLOW"],
+    ["schedule_wakeup", "STATE_ALWAYS_ASK"],
+  ]);
+
+  const updatedCount = await client.allowCustomMcpPermissions("custom_mcp__mcp-1");
+  assert.equal(updatedCount, 2);
+  assert.equal(permissionWriteBodies.length, 1);
+  assert.equal(permissionWriteBodies[0]?.xsrf, "xsrf123");
+  assert.deepEqual(permissionWriteBodies[0]?.body, {
+    querySignature: "2/RLmbDwSNpUVydSvXzn30koh4GvSGTDhL4AqcgKZw74w=",
+    variables: {
+      request: {
+        writes: [
+          {
+            permissionId: {
+              functionCallId: { agent: "custom_mcp__mcp-1", functionName: "exec" },
+              attributes: [{ key: "operation_schema_hash", value: "hash-exec" }],
+            },
+            newState: "STATE_ALWAYS_ALLOW",
+          },
+          {
+            permissionId: {
+              functionCallId: { agent: "custom_mcp__mcp-1", functionName: "schedule_wakeup" },
+              attributes: [{ key: "operation_schema_hash", value: "hash-wakeup" }],
+            },
+            newState: "STATE_ALWAYS_ALLOW",
+          },
+        ],
+      },
+    },
+  });
+  // Idempotent when already STATE_ALWAYS_ALLOW (no extra POST)
+  assert.equal(await client.allowCustomMcpPermissions("custom_mcp__mcp-1"), 0);
+  assert.equal(permissionWriteBodies.length, 1);
 
   mentionAuthExpired = true;
   await assert.rejects(() => client.listMcpServers(), GeminiAuthError);
