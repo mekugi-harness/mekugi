@@ -431,6 +431,13 @@ just integrate --commits "COMMIT1 COMMIT2" -- \
 just integrate --merge REVIEWED_MEKUGI_REF -- just test-native
 ```
 
+For `--merge`, rebase unpublished feature commits onto the integration
+checkout's current HEAD and recheck them. The helper rejects stale bases
+and merge commits in the feature, fast-forwards a single commit and uses
+`--no-ff` for a series. It never rebases the source. Only one integration
+can run per worktree. After an interrupted run, confirm the process has
+exited before removing the empty lock directory shown in the error.
+
 Preparation does not infer acceptance or set statuses. After Main's QA,
 reuse already-completed related-batch checks by explicitly
 attesting their full HEAD and choosing the desired status:

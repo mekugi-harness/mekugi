@@ -39,6 +39,20 @@ func integrate(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Keep another landing out between the ancestry check and git merge,
+	// and while the supplied checks are running in this worktree.
+	lock, err := integrationGit(root, "rev-parse", "--path-format=absolute", "--git-path", "mekugi-integrate.lock")
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(lock, 0700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("integration in progress; retry when finished (lock: %s)", lock)
+		}
+		return err
+	}
+	defer os.Remove(lock)
+
 	if _, err := integrationGit(root, "diff", "--cached", "--quiet"); err != nil {
 		return errors.New("staged index must be resolved before integration; unrelated work was not staged or discarded")
 	}

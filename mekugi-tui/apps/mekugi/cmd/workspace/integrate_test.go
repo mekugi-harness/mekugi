@@ -87,8 +87,56 @@ func (f integrationFixture) git(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(data))
 }
 
+func TestIntegrationMergeRequiresLinearFeature(t *testing.T) {
+	for _, scenario := range []string{"stale", "merged main", "concurrent landing"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newIntegrationFixture(t)
+			want := "rebase"
+			switch scenario {
+			case "merged main":
+				// HEAD is an ancestor, but landing this would nest a merge.
+				f.git(t, "-C", f.source, "merge", "--no-edit", "main")
+			case "concurrent landing":
+				f.git(t, "-C", f.source, "rebase", "main")
+				if err := os.Mkdir(".git/mekugi-integrate.lock", 0700); err != nil {
+					t.Fatal(err)
+				}
+				want = "integration in progress"
+			}
+			before := f.git(t, "rev-parse", "HEAD")
+			err := integrate([]string{"--merge", "task/reviewed", "--accept", "--items", "MEKUGI-1", "--state", "Done", "--cleanup", f.source, "--", "check"})
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected %q refusal, got %v", want, err)
+			}
+			if f.git(t, "rev-parse", "HEAD") != before || f.git(t, "status", "--porcelain") != "" {
+				t.Fatal("refusal changed the integration checkout")
+			}
+			if _, err := os.Stat(f.events); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("refusal must skip checks and status updates")
+			}
+			if _, err := os.Stat(f.source); err != nil {
+				t.Fatalf("refusal removed source: %v", err)
+			}
+		})
+	}
+}
+
+func TestIntegrationMergeFastForwardsOneCommit(t *testing.T) {
+	f := newIntegrationFixture(t)
+	f.git(t, "-C", f.source, "rebase", "main")
+	reviewed := f.git(t, "-C", f.source, "rev-parse", "HEAD")
+	f.git(t, "config", "merge.ff", "false")
+	if err := integrate([]string{"--merge", "task/reviewed", "--", "check"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.git(t, "rev-parse", "HEAD"); got != reviewed {
+		t.Fatalf("HEAD = %s, want reviewed commit %s", got, reviewed)
+	}
+}
+
 func TestIntegrationMergeChecksOneTree(t *testing.T) {
 	f := newIntegrationFixture(t)
+	f.git(t, "-C", f.source, "rebase", "main")
 	prior := f.git(t, "rev-parse", "HEAD")
 	native := "codex-rs/runtime.txt"
 	writeWorkspaceSource(t, filepath.Join(f.source, native), "native change\n")

@@ -72,6 +72,23 @@ func mergeIntegration(root, ref string) error {
 	if err := protectIntegrationLocalFiles(root, incoming); err != nil {
 		return err
 	}
-	return integrationCommand(root, "git", "merge", "--no-ff", "--no-edit", "--no-squash",
+	// Merging HEAD into a stale feature satisfies ancestry but nests a merge.
+	merge, err := integrationGit(root, "rev-list", "--merges", "-1", "HEAD.."+incoming)
+	if err != nil {
+		return err
+	}
+	counts, err := integrationGit(root, "rev-list", "--left-right", "--count", "HEAD..."+incoming)
+	if err != nil {
+		return err
+	}
+	behind, ahead, _ := strings.Cut(counts, "\t")
+	if behind != "0" || merge != "" {
+		return fmt.Errorf("%q must be linear on current HEAD; rebase unpublished work and recheck before integration", ref)
+	}
+	mode := "--no-ff"
+	if ahead == "1" || ahead == "0" {
+		mode = "--ff-only"
+	}
+	return integrationCommand(root, "git", "merge", mode, "--no-edit", "--no-squash",
 		"--no-autostash", "--no-overwrite-ignore", "--no-rerere-autoupdate", "--", incoming)
 }
