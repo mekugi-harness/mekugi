@@ -147,6 +147,7 @@ export async function stream(
 ) {
   let { prompt, attachments } = await encode(client, request, signal);
   const continuePrompt = autoContinuePrompt(request.input);
+  const hasDevboxContext = continuePrompt !== AUTO_CONTINUE_PROMPT;
   let cursor = request.cursor;
   let continues = 0;
   const maxContinues = request.mode === "chat" ? 10 : 3;
@@ -204,7 +205,11 @@ export async function stream(
     }
     signal.throwIfAborted();
     if (!finished) throw new GeminiUpstreamError("Gemini Web stream ended early.");
-    const tail = usedTools ? stripAutoContinueMarker(answer) : { text: answer, continued: false };
+    const canAutoContinue =
+      usedTools || continues > 0 || (request.mode === "chat" && hasDevboxContext);
+    const tail = canAutoContinue
+      ? stripAutoContinueMarker(answer)
+      : { text: answer, continued: false };
     publish(tail.text, true);
     attachments = [];
     if (confirmation) {

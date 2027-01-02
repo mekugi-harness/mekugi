@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 use super::Bridge;
 
-const INVALID_TICKET: &str = "Requires a live Mekugi turn with workspace context enabled.";
+const MISSING_EXEC_RECEIPT: &str = "Missing or invalid first-line // @exec: {\"receipt\":\"...\"} pragma; copy the current turn's receipt from <codex_internal_context source=\"devbox\">.";
+const INVALID_WAIT_TICKET: &str = "Invalid wait ticket; copy the current turn's ticket verbatim from <codex_internal_context source=\"devbox\">.";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -50,11 +51,11 @@ struct Wait {
     terminate: bool,
 }
 
-fn ticket(value: &str) -> Result<Uuid, &'static str> {
+fn ticket(value: &str, err: &'static str) -> Result<Uuid, &'static str> {
     Uuid::try_parse(value)
         .ok()
         .filter(|ticket| ticket.simple().to_string() == value && !ticket.is_nil())
-        .ok_or(INVALID_TICKET)
+        .ok_or(err)
 }
 
 fn budget(tokens: Option<usize>) -> Result<usize, &'static str> {
@@ -76,7 +77,10 @@ pub(super) fn parse(
             let args: Exec = serde_json::from_slice(body).map_err(|_| "Invalid exec arguments.")?;
             let (mut source, receipt) = parse_exec_source_with_receipt(&args.code)
                 .map_err(|_| "Invalid JavaScript source or first-line receipt pragma.")?;
-            let ticket = ticket(receipt.as_deref().ok_or(INVALID_TICKET)?)?;
+            let ticket = ticket(
+                receipt.as_deref().ok_or(MISSING_EXEC_RECEIPT)?,
+                MISSING_EXEC_RECEIPT,
+            )?;
             source.yield_time_ms = Some(
                 source
                     .yield_time_ms
@@ -96,7 +100,7 @@ pub(super) fn parse(
         }
         "/wait" => {
             let args: Wait = serde_json::from_slice(body).map_err(|_| "Invalid wait arguments.")?;
-            let ticket = ticket(&args.ticket)?;
+            let ticket = ticket(&args.ticket, INVALID_WAIT_TICKET)?;
             let cell_id = bridge
                 .open_cell(ticket, &args.cell_id)
                 .ok_or("Expected a cell yielded by this turn.")?;
