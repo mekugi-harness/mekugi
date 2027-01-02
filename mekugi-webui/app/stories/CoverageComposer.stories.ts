@@ -218,7 +218,7 @@ export const GeminiCachedModel: Story = {
   async play({ canvas }) {
     await expect(
       await canvas.findByRole("button", {
-        name: "Model settings: Gemini 3 Pro",
+        name: /^Model settings: Gemini 3 Pro,/,
       }),
     ).toBeDisabled();
     await expect(canvas.queryByText("Remote write guard")).toBeNull();
@@ -229,7 +229,7 @@ export const GeminiPendingModel: Story = {
   args: { gemini: true, pendingCatalog: "cold" },
   async play({ canvas }) {
     await expect(
-      await canvas.findByRole("button", { name: "Model settings: Gemini" }),
+      await canvas.findByRole("button", { name: /^Model settings: Gemini,/ }),
     ).toBeDisabled();
     await expect(canvas.queryByText("Remote write guard")).toBeNull();
   },
@@ -240,10 +240,19 @@ export const GeminiRemoteWriteGuard: Story = {
   async play({ canvas, canvasElement, args, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await canvas.findByRole("button", { name: /^Model settings:/ }));
+    const permissions = await page.findByRole("combobox", { name: "Permissions" });
+    const approval = await page.findByRole("combobox", { name: "Approval" });
+    await expect(permissions).toHaveTextContent("Workspace");
+    await expect(approval).toHaveTextContent("On request");
+    await userEvent.click(approval);
+    await userEvent.click(await page.findByRole("option", { name: /^Never/ }));
+    await expect(args.onSettingsUpdate).toHaveBeenCalledWith({
+      threadId: "preview",
+      approvalPolicy: "never",
+    });
+    await waitFor(() => expect(approval).toHaveTextContent("Never"));
     const toggle = await page.findByRole("switch", { name: "Remote write guard" });
     await expect(toggle).toBeChecked();
-    await expect(page.queryByRole("combobox", { name: "Permissions" })).toBeNull();
-    await expect(page.queryByRole("combobox", { name: "Approval" })).toBeNull();
     await userEvent.click(toggle);
     await expect(args.onSettingsUpdate).toHaveBeenCalledWith({
       threadId: "preview",
