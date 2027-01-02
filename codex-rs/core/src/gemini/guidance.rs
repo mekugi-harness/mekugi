@@ -22,6 +22,7 @@ pub const DEVBOX_WAIT_MCP_DESCRIPTION: &str =
     "Resume a shell, build, test or other running JavaScript cell yielded by exec.";
 
 pub const GEMINI_EXEC_GUIDANCE: &str = r#"Gemini returns text. Never dump raw base64 via text(). [figure: ui] is already displayed.
+Use $SESSION_TMP for temporary files and directories instead of mktemp -d.
 Read and follow applicable instructions and the guides they reference before acting.
 Before finishing, ask yourself: if the user said "keep going", what in-scope work or verification remains? Do it now. Wait for checks, inspect results, fix failures within scope and recheck. Report anything you couldn't verify.
 If authorized work remains unfinished when stopping (including hitting a per-turn tool-call limit or 0 remaining tool calls, not waiting on the user), do not report blocked or write a final-reply summary; emit only [mekugi:continue] on its own line (optionally preceded by a brief progress line) to continue automatically."#;
