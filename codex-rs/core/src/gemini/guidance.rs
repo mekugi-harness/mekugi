@@ -26,8 +26,17 @@ Read and follow applicable instructions and the guides they reference before act
 Before finishing, ask yourself: if the user said "keep going", what in-scope work or verification remains? Do it now. Wait for checks, inspect results, fix failures within scope and recheck. Report anything you couldn't verify.
 If authorized work remains unfinished when stopping (including hitting a per-turn tool-call limit or 0 remaining tool calls, not waiting on the user), do not report blocked or write a final-reply summary; emit only [mekugi:continue] on its own line (optionally preceded by a brief progress line) to continue automatically."#;
 
+pub const GEMINI_CHAT_MODE_GUIDANCE: &str = r#"Chat mode has a tight per-turn tool-call budget.
+Batch independent reads, searches, shell commands, and edits into 1-2 `exec` calls using `Promise.all(...)` and chained commands instead of many small sequential calls.
+Avoid polling loops with `wait`: each `wait` call spends a tool call from this turn's budget, so prefer `tools.wait_for(...)` inside `exec` or longer `yield_time_ms` (up to 20000) for builds and tests."#;
+
 /// Renders the first-request guidance for a workspace-enabled Gemini Web turn.
 pub fn render_first_request_guidance(helper_guidance: &str) -> String {
+    render_first_request_guidance_for_mode(helper_guidance, "work")
+}
+
+/// Renders the first-request guidance tailored to the Gemini Web conversation mode.
+pub fn render_first_request_guidance_for_mode(helper_guidance: &str, mode: &str) -> String {
     let [exec_command, wait_for] = native_shell_tool_specs_with_guidance(helper_guidance);
     let nested = [
         exec_command,
@@ -42,7 +51,26 @@ pub fn render_first_request_guidance(helper_guidance: &str) -> String {
     let base = STRIPPED_BASE_INSTRUCTIONS.trim();
     let wait_description = codex_code_mode::build_wait_tool_description();
 
-    format!(
+    let mut rendered = format!(
         "{base}\n\n# Mekugi Devbox\n\nUse the attached Mekugi Devbox `exec` and `wait` tools for workspace operations, shell commands, file edits, inline views, and mid-turn communication.\n\n## `exec`\n\n{DEVBOX_EXEC_MCP_DESCRIPTION}\n\n```ts\nexec(args: {{ code: string; max_output_tokens?: number; yield_time_ms?: number }})\n```\n\n## `wait`\n\n{wait_description}\n\n```ts\nwait(args: {{ cell_id: string; ticket: string; max_output_tokens?: number; terminate?: boolean; yield_time_ms?: number }})\n```\n\n## Inside `exec`\n\n{exec_docs}\n\n{GEMINI_EXEC_GUIDANCE}"
-    )
+    );
+    if mode == "chat" {
+        rendered.push_str("\n\n");
+        rendered.push_str(GEMINI_CHAT_MODE_GUIDANCE);
+    }
+    rendered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GEMINI_CHAT_MODE_GUIDANCE;
+    use super::render_first_request_guidance_for_mode;
+
+    #[test]
+    fn chat_mode_guidance_appends_batching_rules() {
+        let work = render_first_request_guidance_for_mode("", "work");
+        let chat = render_first_request_guidance_for_mode("", "chat");
+        assert!(!work.contains(GEMINI_CHAT_MODE_GUIDANCE));
+        assert!(chat.contains(GEMINI_CHAT_MODE_GUIDANCE));
+    }
 }

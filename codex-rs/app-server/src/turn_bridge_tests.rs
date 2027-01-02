@@ -104,8 +104,14 @@ async fn private_routes_authenticate_and_require_live_tickets() -> Result<()> {
             ("/exec", json!({"code":"text(1)", "box":"default"})),
             ("/wait", json!({"cell_id":"1","ticket":unknown})),
         ] {
+            let check_receipt = route == "/exec" && !args.to_string().contains("box");
             let response = gateway.post(route, args).send().await?;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            if check_receipt {
+                let body = response.text().await?;
+                assert!(body.contains("// @exec:"), "unexpected body: {body}");
+                assert!(body.contains("receipt"), "unexpected body: {body}");
+            }
         }
         let url = format!("{}/exec", gateway.url);
         let post = || gateway.client.post(&url).json(&json!({"code":"text(1)"}));

@@ -1087,6 +1087,30 @@ try {
     ps.replies.push([psFrameThought, answer("Done after 5 continues")]);
     await runFresh({ ...request, mode: "chat" });
     assert.equal(visible(), "Done after 5 continues");
+
+    // Chat mode with Devbox context still auto-continues if a sub-turn emits
+    // [mekugi:continue] with 0 tool calls (for example when tool budget starts at 0).
+    const devboxContext = '<codex_internal_context source="devbox">\nStart every Mekugi Devbox exec this turn with:\n// @exec: {"receipt":"cafebabe"}\nFor wait pass ticket "cafebabe".\n</codex_internal_context>';
+    frames.length = 0;
+    ps.replies.push(
+      [psFrameThought, answer("Continuing on fresh budget\n" + AUTO_CONTINUE_MARKER)],
+      [psFrameThought, answer("Recovered after 0-tool continue")],
+    );
+    await runFresh({
+      ...request,
+      mode: "chat",
+      input: [
+        {
+          type: "message",
+          role: "developer",
+          content: [{ type: "input_text", text: devboxContext }],
+        },
+        ...request.input,
+      ],
+    });
+    assert.equal(visible(), "Continuing on fresh budget\n\nRecovered after 0-tool continue");
+    assert.ok(ps.text(-1).includes(devboxContext));
+    assert.ok(ps.text(-1).endsWith("\n\nContinue."));
   }
 
   console.log("PASS: catalog, Task uploads, summaries, confirmations, continuation, cancellation, quota, speech, watchdog");

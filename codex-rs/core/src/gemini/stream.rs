@@ -330,8 +330,9 @@ impl Transport {
                 "\n\nUse `sudo` without `-n` or `--non-interactive` when authentication may be needed.",
             );
         }
-        Some(super::guidance::render_first_request_guidance(
+        Some(super::guidance::render_first_request_guidance_for_mode(
             &helper_guidance,
+            &self.binding.mode,
         ))
     }
 
