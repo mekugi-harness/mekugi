@@ -114,9 +114,21 @@
     "model/list": { data: models, nextCursor: null },
     "permissionProfile/list": {
       data: untrack(() =>
-        fullAccess
-          ? [{ id: ":danger-full-access", label: "Full access", description: null, allowed: true }]
-          : [],
+        gemini
+          ? [
+              { id: ":workspace", label: "Workspace", description: null, allowed: true },
+              { id: ":danger-full-access", label: "Full access", description: null, allowed: true },
+            ]
+          : fullAccess
+            ? [
+                {
+                  id: ":danger-full-access",
+                  label: "Full access",
+                  description: null,
+                  allowed: true,
+                },
+              ]
+            : [],
       ),
       nextCursor: null,
     },
@@ -158,9 +170,20 @@
     }
     if (method === "thread/settings/update") {
       onSettingsUpdate?.(params);
-      const patch = params as { remoteWriteGuard?: boolean };
-      if (patch.remoteWriteGuard !== undefined && stream.session) {
-        stream.session = { ...stream.session, remoteWriteGuard: patch.remoteWriteGuard };
+      const patch = params as {
+        permissions?: string;
+        approvalPolicy?: "untrusted" | "on-request" | "never";
+        remoteWriteGuard?: boolean;
+      };
+      if (stream.session) {
+        stream.session = {
+          ...stream.session,
+          ...(patch.permissions !== undefined ? { permissionProfile: patch.permissions } : {}),
+          ...(patch.approvalPolicy !== undefined ? { approvalPolicy: patch.approvalPolicy } : {}),
+          ...(patch.remoteWriteGuard !== undefined
+            ? { remoteWriteGuard: patch.remoteWriteGuard }
+            : {}),
+        };
       }
       return { remoteWriteGuard: stream.session?.remoteWriteGuard ?? null } as T;
     }

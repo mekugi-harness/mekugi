@@ -77,7 +77,6 @@
       .catch((err) => {
         if (!signal.aborted && isGemini) profileError = errorText(err);
       });
-    if (isGemini) return () => request.abort();
     void target
       .request<PermissionProfileListResponse>("permissionProfile/list", { threadId }, { signal })
       .then((res) => {
@@ -131,9 +130,7 @@
   );
   const guard = $derived(session?.remoteWriteGuard);
   const hasPermissions = $derived(
-    isGemini
-      ? guard != null
-      : profiles.length > 0 || currentApprovalPolicy != null || guard != null,
+    profiles.length > 0 || currentApprovalPolicy != null || guard != null,
   );
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   $effect(() => onmodels?.(threadModels, modelsLoaded, geminiAccountId));
@@ -197,10 +194,10 @@
 
 {#snippet permissions(compact = false)}
   <PermissionControls
-    profiles={isGemini ? [] : profiles}
-    profile={isGemini ? "" : currentProfile}
-    approvalPolicy={isGemini ? null : currentApprovalPolicy}
-    approvalsReviewer={isGemini ? null : currentApprovalsReviewer}
+    {profiles}
+    profile={currentProfile}
+    approvalPolicy={currentApprovalPolicy}
+    approvalsReviewer={currentApprovalsReviewer}
     {guard}
     {compact}
     disabled={disabled || busy}
@@ -244,7 +241,7 @@
         {pendingLabel}
         effort={currentEffort}
         {fast}
-        profile={isGemini ? undefined : profileLabel}
+        profile={profileLabel}
         compact={available < 88}
         showEffort={available >= 170}
         disabled={disabled || busy}

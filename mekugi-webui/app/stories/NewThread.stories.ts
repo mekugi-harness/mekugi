@@ -385,12 +385,7 @@ export const GeminiThread: Story = {
       threadId: "main",
       includeHidden: false,
     });
-    for (const method of [
-      "profile/list",
-      "permissionProfile/list",
-      "hooks/list",
-      "thread/prediction/request",
-    ])
+    for (const method of ["profile/list", "hooks/list", "thread/prediction/request"])
       await expect(args.onrequest).not.toHaveBeenCalledWith(method, expect.anything());
     await expect(await canvas.findByRole("button", { name: "Dictate" })).toBeVisible();
     await userEvent.click(await canvas.findByRole("button", { name: "Thread actions" }));
